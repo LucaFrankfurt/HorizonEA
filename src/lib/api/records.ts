@@ -58,7 +58,7 @@ export async function getRecord(db: Database, key: ResourceKey, id: string): Pro
 }
 
 /** Loads and locks a record until the transaction ends, so what was validated is what gets written. */
-async function lockRecord(tx: Database, key: ResourceKey, id: string, revisions?: number[]): Promise<Row> {
+export async function lockRecord(tx: Database, key: ResourceKey, id: string, revisions?: number[]): Promise<Row> {
   if (!idSchema.safeParse(id).success) throw new ApiError(404, "Not found");
   const [row] = (await tx.select().from(table(key)).where(eq(table(key).id, id)).for("update")) as Row[];
   if (!row) throw notFound(key);

@@ -3,12 +3,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
 import { PageHeader } from "@/components/layout/page-header";
+import { EolLookupButton } from "@/components/technologies/eol-lookup";
 import { TechnologyHeaderActions } from "@/components/technologies/technology-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_DESCRIPTIONS } from "@/lib/domain";
 import { loadModel } from "@/lib/data/model";
+import { eolLookupEnabled } from "@/lib/eol-lookup";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -55,7 +57,12 @@ export default async function TechnologyDetailPage({ params }: Props) {
         breadcrumb={{ href: "/technologies", label: "Technologies & EOL" }}
         title={techLabel(tech)}
         description={`${tech.category}${tech.vendor ? ` · ${tech.vendor}` : ""}`}
-        actions={<TechnologyHeaderActions tech={tech} vendors={vendors} />}
+        actions={
+          <>
+            {eolLookupEnabled() && <EolLookupButton ids={[tech.id]} size="sm" />}
+            <TechnologyHeaderActions tech={tech} vendors={vendors} />
+          </>
+        }
       >
         <div className="flex flex-wrap gap-1.5">
           <EolBadge status={status} />
@@ -79,6 +86,15 @@ export default async function TechnologyDetailPage({ params }: Props) {
                 </span>
               </div>
             ))}
+            {tech.eolProduct && (
+              <p className="text-xs text-muted-foreground">
+                Source:{" "}
+                <a href={`https://endoflife.date/${encodeURIComponent(tech.eolProduct)}`} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  endoflife.date/{tech.eolProduct}
+                </a>
+                {tech.eolCheckedAt && `, taken over on ${formatDate(tech.eolCheckedAt.toISOString().slice(0, 10))}`}
+              </p>
+            )}
             {tech.notes && <p className="text-sm text-muted-foreground">{tech.notes}</p>}
           </CardContent>
         </Card>

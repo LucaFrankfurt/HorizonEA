@@ -56,6 +56,8 @@ export function technologyFields(vendors: string[]): FieldDef[] {
     { name: "releaseDate", label: "Release date", type: "date" },
     { name: "eolDate", label: "Official EOL date", type: "date", help: "End of standard / mainstream support" },
     { name: "extendedSupportEndDate", label: "Extended support end", type: "date", help: "Paid extended / ESU support" },
+    { name: "eolProduct", label: "Product on endoflife.date", placeholder: "e.g. postgresql", help: "Name in the address of its page; used to look up the dates" },
+    { name: "eolCycle", label: "Release cycle there", placeholder: "e.g. 17", help: "Leave empty to use the version" },
     { name: "notes", label: "Notes", type: "textarea" },
   ];
 }

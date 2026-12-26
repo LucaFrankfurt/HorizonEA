@@ -13,6 +13,7 @@ import { STANDARDIZATION_STATUSES, TECH_CATEGORIES } from "@/lib/domain";
 import type { Technology } from "@/lib/db/schema";
 import { EOL_STATUS_META, type EolStatus } from "@/lib/risk";
 import { cn } from "@/lib/utils";
+import { EolLookupButton } from "./eol-lookup";
 import { NewTechnologyButton } from "./technology-actions";
 
 export interface TechnologyRow extends Technology {
@@ -23,7 +24,7 @@ export interface TechnologyRow extends Technology {
 
 const STATUS_ORDER: EolStatus[] = ["expired", "extended", "within6", "within12", "supported", "unknown"];
 
-export function TechnologiesTable({ rows, today, vendors }: { rows: TechnologyRow[]; today: string; vendors: string[] }) {
+export function TechnologiesTable({ rows, today, vendors, eolLookup }: { rows: TechnologyRow[]; today: string; vendors: string[]; eolLookup: boolean }) {
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [standard, setStandard] = useState("");
@@ -89,7 +90,8 @@ export function TechnologiesTable({ rows, today, vendors }: { rows: TechnologyRo
           <input type="checkbox" checked={inUseOnly} onChange={(e) => setInUseOnly(e.target.checked)} className="size-4 accent-[var(--primary)]" />
           In use only
         </label>
-        <div className="lg:ml-auto">
+        <div className="flex flex-wrap gap-2 lg:ml-auto">
+          {eolLookup && <EolLookupButton />}
           <NewTechnologyButton vendors={vendors} />
         </div>
       </div>

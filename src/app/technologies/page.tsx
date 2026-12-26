@@ -3,6 +3,7 @@ import { PageHeader, SubNav } from "@/components/layout/page-header";
 import { TECH_TABS } from "@/components/technologies/tabs";
 import { TechnologiesTable, type TechnologyRow } from "@/components/technologies/technologies-table";
 import { loadModel } from "@/lib/data/model";
+import { eolLookupEnabled } from "@/lib/eol-lookup";
 import { eolStatus } from "@/lib/risk";
 
 export const metadata: Metadata = { title: "Technologies & EOL" };
@@ -24,7 +25,7 @@ export default async function TechnologiesPage() {
       >
         <SubNav items={TECH_TABS} active="/technologies" />
       </PageHeader>
-      <TechnologiesTable rows={rows} today={model.today} vendors={vendors} />
+      <TechnologiesTable rows={rows} today={model.today} vendors={vendors} eolLookup={eolLookupEnabled()} />
     </>
   );
 }

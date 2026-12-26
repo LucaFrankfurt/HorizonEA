@@ -117,6 +117,9 @@ export function assessTechnology(tech: Technology, today: string): Omit<RiskFind
         date: tech.eolDate,
       });
       break;
+    case "unknown":
+      findings.push({ severity: "low", message: `${label} has no EOL date, so its end of support would go unnoticed` });
+      break;
   }
 
   if (tech.standardizationStatus === "Prohibited") {
