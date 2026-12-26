@@ -34,4 +34,42 @@ describe("basic auth proxy", () => {
     assert.ok(passes(proxy(request(basic("ea-team", "pa:ss")))));
     assert.equal(proxy(request(basic("admin", "pa:ss"))).status, 401);
   });
+
+  it("lets the MCP endpoint do its own authentication", () => {
+    process.env.BASIC_AUTH_PASSWORD = "s3cret";
+    assert.ok(passes(proxy(new NextRequest("http://localhost/api/mcp", { method: "POST" }))));
+    assert.equal(proxy(new NextRequest("http://localhost/api/mcp/x")).status, 401);
+  });
+});
+
+describe("writes from other websites", () => {
+  const send = (headers: Record<string, string>, method = "POST") => proxy(new NextRequest("http://ea.example.com/api/applications", { method, headers: { host: "ea.example.com", ...headers } }));
+  const login = { authorization: basic("admin", "s3cret") };
+  afterEach(() => {
+    delete process.env.BASIC_AUTH_PASSWORD;
+  });
+
+  for (const password of [undefined, "s3cret"]) {
+    it(`are refused ${password ? "with a valid login" : "on an open instance"}`, () => {
+      if (password) process.env.BASIC_AUTH_PASSWORD = password;
+      const foreign: Record<string, string>[] = [
+        { origin: "https://evil.example" },
+        { origin: "null" },
+        { origin: "http://ea.example.com:8080" },
+        { "sec-fetch-site": "cross-site" },
+        { "sec-fetch-site": "same-site", origin: "https://other.example.com" },
+      ];
+      for (const headers of foreign) {
+        for (const method of ["POST", "PUT", "PATCH", "DELETE"]) assert.equal(send({ ...login, ...headers }, method).status, 403, `${method} ${JSON.stringify(headers)}`);
+        assert.ok(passes(send({ ...login, ...headers }, "GET")), "reading is not affected");
+      }
+      const own: Record<string, string>[] = [
+        {},
+        { origin: "http://ea.example.com" },
+        { origin: "https://ea.example.com", "sec-fetch-site": "same-origin" },
+        { host: "app:3000", "x-forwarded-host": "ea.example.com", origin: "https://ea.example.com" },
+      ];
+      for (const headers of own) assert.ok(passes(send({ ...login, ...headers })), JSON.stringify(headers));
+    });
+  }
 });

@@ -1,5 +1,7 @@
 import type { NextRequest } from "next/server";
-import { ApiError, errorResponse, json } from "@/lib/api/crud";
+import { ApiError, assertJson, errorResponse, json } from "@/lib/api/crud";
+import { assertRole } from "@/lib/auth/principal";
+import { authorize } from "@/lib/auth/request";
 import { getDb } from "@/lib/db/client";
 import { importData, normalizePayload, parseCsv, resourceBySlug } from "@/lib/import-export";
 
@@ -16,6 +18,7 @@ const MAX_BYTES = 20 * 1024 * 1024;
  */
 export async function POST(req: NextRequest) {
   try {
+    const by = await authorize(req, "editor");
     const contentType = req.headers.get("content-type") ?? "";
     let payload;
     let mode: string | null;
@@ -44,6 +47,7 @@ export async function POST(req: NextRequest) {
         throw new ApiError(400, error instanceof Error ? error.message : "File could not be read");
       }
     } else {
+      assertJson(req);
       mode = req.nextUrl.searchParams.get("mode") ?? "merge";
       dryRun = req.nextUrl.searchParams.get("dryRun") === "true";
       try {
@@ -54,7 +58,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (mode !== "merge" && mode !== "replace") throw new ApiError(400, 'mode must be "merge" or "replace"');
-    const report = await importData(await getDb(), payload, { mode, dryRun });
+    if (mode === "replace") assertRole(by, "admin");
+    const report = await importData(await getDb(), payload, { mode, dryRun }, by);
     return json(report, report.errors.length ? 422 : 200);
   } catch (error) {
     return errorResponse(error);

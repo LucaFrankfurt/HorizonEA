@@ -5,28 +5,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { IMPORT_ORDER, RESOURCES } from "@/lib/api/resources";
 import { loadModel } from "@/lib/data/model";
 import { csvColumns } from "@/lib/import-export";
+import { rowsOf } from "@/lib/mcp/lookup";
 
 export const metadata: Metadata = { title: "Import / Export" };
 
 export default async function ImportExportPage() {
   const model = await loadModel();
-  const counts: Record<string, number> = {
-    application: model.applications.length,
-    technology: model.technologies.length,
-    asset: model.assets.length,
-    interface: model.interfaces.length,
-    applicationTechnology: model.applicationTechnologies.length,
-    applicationAsset: model.applicationAssets.length,
-    initiative: model.initiatives.length,
-    initiativeItem: model.initiativeItems.length,
-    initiativePhase: model.initiativePhases.length,
-  };
-  const order = ["application", "technology", "asset", "interface", "applicationTechnology", "applicationAsset", "initiative", "initiativeItem", "initiativePhase"] as const;
-  const collections: CollectionInfo[] = order.map((key) => ({
+  const collections: CollectionInfo[] = IMPORT_ORDER.map((key) => ({
     key,
     slug: RESOURCES[key].slug,
     label: RESOURCES[key].label,
-    count: counts[key],
+    count: rowsOf(model, key).length,
     columns: csvColumns(key),
   }));
 

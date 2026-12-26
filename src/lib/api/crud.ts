@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { authorize } from "../auth/request";
 import { getDb } from "../db/client";
 import { ApiError, createRecord, deleteRecord, getRecord, listRecords, toApiError, updateRecord, type Row } from "./records";
 import type { ResourceKey } from "./resources";
@@ -13,10 +14,18 @@ export function json(data: unknown, init?: number | ResponseInit) {
 
 export function errorResponse(error: unknown) {
   const apiError = toApiError(error);
-  return json({ error: apiError.message, ...(apiError.issues ? { issues: apiError.issues } : {}) }, apiError.status);
+  return json({ error: apiError.message, ...(apiError.issues ? { issues: apiError.issues } : {}), ...apiError.details }, apiError.status);
 }
 
-async function readJson(req: NextRequest): Promise<Row> {
+/** A form on another website can send text, but not JSON: that takes a preflight request, which nobody answers. */
+export function assertJson(req: Request) {
+  if (!/^application\/([\w.+-]+\+)?json\b/i.test(req.headers.get("content-type") ?? "")) {
+    throw new ApiError(415, "Content-Type must be application/json");
+  }
+}
+
+export async function readJson(req: Request): Promise<Row> {
+  assertJson(req);
   try {
     const body = await req.json();
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
@@ -26,10 +35,21 @@ async function readJson(req: NextRequest): Promise<Row> {
   }
 }
 
+/** The revision of the record, as an entity tag. */
+const etag = (row: Row) => ({ ETag: `"${row.revision}"` });
+
+/** Revisions named in `If-Match`; undefined when any version may be changed. */
+function expectedRevisions(req: NextRequest): number[] | undefined {
+  const header = req.headers.get("if-match")?.trim();
+  if (!header || header === "*") return undefined;
+  return header.split(",").map((tag) => Number(/^(?:W\/)?"(\d+)"$/.exec(tag.trim())?.[1] ?? Number.NaN));
+}
+
 /** Builds `GET` (list with optional column filters) and `POST` handlers for a collection. */
 export function collectionHandlers(key: ResourceKey) {
   async function GET(req: NextRequest) {
     try {
+      await authorize(req, "viewer");
       return json(await listRecords(await getDb(), key, req.nextUrl.searchParams));
     } catch (error) {
       return errorResponse(error);
@@ -38,8 +58,9 @@ export function collectionHandlers(key: ResourceKey) {
 
   async function POST(req: NextRequest) {
     try {
-      const input = await readJson(req);
-      return json(await createRecord(await getDb(), key, input), 201);
+      const by = await authorize(req, "editor");
+      const row = await createRecord(await getDb(), key, await readJson(req), by);
+      return json(row, { status: 201, headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
@@ -50,10 +71,11 @@ export function collectionHandlers(key: ResourceKey) {
 
 /** Builds `GET`, `PATCH`/`PUT` and `DELETE` handlers for a single record. */
 export function itemHandlers(key: ResourceKey) {
-  async function GET(_req: NextRequest, ctx: Ctx) {
+  async function GET(req: NextRequest, ctx: Ctx) {
     try {
-      const { id } = await ctx.params;
-      return json(await getRecord(await getDb(), key, id));
+      await authorize(req, "viewer");
+      const row = await getRecord(await getDb(), key, (await ctx.params).id);
+      return json(row, { headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
@@ -61,18 +83,19 @@ export function itemHandlers(key: ResourceKey) {
 
   async function PATCH(req: NextRequest, ctx: Ctx) {
     try {
+      const by = await authorize(req, "editor");
       const { id } = await ctx.params;
-      const input = await readJson(req);
-      return json(await updateRecord(await getDb(), key, id, input));
+      const row = await updateRecord(await getDb(), key, id, await readJson(req), by, { revisions: expectedRevisions(req) });
+      return json(row, { headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
   }
 
-  async function DELETE(_req: NextRequest, ctx: Ctx) {
+  async function DELETE(req: NextRequest, ctx: Ctx) {
     try {
-      const { id } = await ctx.params;
-      await deleteRecord(await getDb(), key, id);
+      const by = await authorize(req, "editor");
+      await deleteRecord(await getDb(), key, (await ctx.params).id, by, { revisions: expectedRevisions(req) });
       return new NextResponse(null, { status: 204 });
     } catch (error) {
       return errorResponse(error);

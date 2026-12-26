@@ -7,6 +7,9 @@ const ALL_TABLES = [
   "initiative_phases",
   "initiative_items",
   "initiatives",
+  "application_costs",
+  "application_capabilities",
+  "capabilities",
   "application_assets",
   "application_technologies",
   "interfaces",
@@ -21,9 +24,9 @@ export async function clearDatabase(db: Database) {
 }
 
 export async function seedDatabase(db: Database, options: { reset?: boolean } = {}) {
-  if (options.reset) await clearDatabase(db);
-
   return db.transaction(async (tx) => {
+    // In the same transaction: a seed that fails halfway keeps the previous data.
+    if (options.reset) await clearDatabase(tx as unknown as Database);
     const techRows = await tx
       .insert(s.technologies)
       .values(

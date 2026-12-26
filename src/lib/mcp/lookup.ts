@@ -1,7 +1,6 @@
 import { ApiError, type Row } from "../api/records";
-import { RESOURCES, type ResourceKey } from "../api/resources";
+import { REFERENCES, RESOURCES, type Reference, type ResourceKey } from "../api/resources";
 import type { LoadedModel } from "../data/portfolio";
-import { REFERENCES } from "../import-export";
 import { techLabel } from "../risk";
 import type { Technology } from "../db/schema";
 
@@ -17,6 +16,9 @@ export function rowsOf(model: LoadedModel, key: ResourceKey): Row[] {
     initiative: model.initiatives,
     initiativeItem: model.initiativeItems,
     initiativePhase: model.initiativePhases,
+    capability: model.capabilities,
+    applicationCapability: model.applicationCapabilities,
+    applicationCost: model.applicationCosts,
   };
   return rows[key] as Row[];
 }
@@ -36,9 +38,12 @@ const singular: Record<ResourceKey, string> = {
   initiative: "initiative",
   initiativeItem: "initiative item",
   initiativePhase: "initiative phase",
+  capability: "business capability",
+  applicationCapability: "application-capability link",
+  applicationCost: "run cost line",
 };
 export const nounOf = (key: ResourceKey) => singular[key];
-const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem"];
+const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost"];
 
 /**
  * Finds one record by id or by its exact, case-insensitive name. Technologies
@@ -91,14 +96,13 @@ export function resolveReferences(model: LoadedModel, key: ResourceKey, input: R
 export function dependentsOf(model: LoadedModel, key: ResourceKey, id: string) {
   const deleted: Partial<Record<ResourceKey, Row[]>> = {};
   const unlinked: Partial<Record<ResourceKey, Row[]>> = {};
-  for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, NonNullable<(typeof REFERENCES)[ResourceKey]>][]) {
-    const fields = references.filter((r) => r.target === key).map((r) => r.field);
-    if (!fields.length) continue;
-    const rows = rowsOf(model, child).filter((row) => fields.some((field) => row[field] === id));
-    if (!rows.length) continue;
-    // The operating system of an asset is the only reference that is cleared instead of cascading.
-    if (child === "asset") unlinked[child] = rows;
-    else deleted[child] = rows;
+  for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
+    for (const { field, target, onDelete } of references) {
+      if (target !== key) continue;
+      const group = onDelete === "cascade" ? deleted : unlinked;
+      const rows = rowsOf(model, child).filter((row) => row[field] === id && !group[child]?.includes(row));
+      if (rows.length) group[child] = [...(group[child] ?? []), ...rows];
+    }
   }
   return { deleted, unlinked };
 }

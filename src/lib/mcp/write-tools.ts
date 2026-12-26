@@ -23,6 +23,9 @@ const CREATE: Record<ResourceKey, string> = {
   initiative: "Adds a transformation initiative. Add its As-Is to To-Be mappings and phases with the initiative item and phase tools.",
   initiativeItem: "Maps an As-Is application or technology to its To-Be counterpart within an initiative.",
   initiativePhase: "Adds a phase or milestone to an initiative.",
+  capability: "Adds a business capability to the capability map.",
+  applicationCapability: "Records that an application supports a business capability.",
+  applicationCost: "Adds a yearly run cost line to an application.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -36,6 +39,9 @@ const RECORD: Record<ResourceKey, string> = {
   initiative: "Name or id of the initiative to update",
   initiativeItem: "Id of the item, returned by get_initiative",
   initiativePhase: "Id of the phase, returned by get_initiative; its name works when it is unique",
+  capability: "Name or id of the capability to update",
+  applicationCapability: "Id of the link, returned by get_application",
+  applicationCost: "Id of the cost line, returned by get_application",
 };
 
 // Built once: the schemas are the same for every request.
@@ -59,7 +65,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       },
       guarded(async (args: Row) => {
-        const row = await createRecord(await ctx.getDb(), key, resolveReferences(await model(), key, args));
+        const row = await createRecord(await ctx.getDb(), key, resolveReferences(await model(), key, args), ctx.principal);
         return result({ created: await view(key, row) });
       }),
     );
@@ -75,7 +81,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
         if (!Object.keys(fields).length) throw new ApiError(400, "Nothing to update: send at least one field to change");
         const m = await model();
         const { id } = findRecord(m, key, String(record), { forWrite: true });
-        const row = await updateRecord(await ctx.getDb(), key, String(id), resolveReferences(m, key, fields));
+        const row = await updateRecord(await ctx.getDb(), key, String(id), resolveReferences(m, key, fields), ctx.principal);
         return result({ updated: await view(key, row) });
       }),
     );
@@ -106,7 +112,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
             { count: rows.length, records: rows.slice(0, 20).map((r) => describeRecord(m, child as ResourceKey, r)) },
           ]),
         );
-      if (confirm) await deleteRecord(await ctx.getDb(), key, String(row.id));
+      if (confirm) await deleteRecord(await ctx.getDb(), key, String(row.id), ctx.principal);
       return result({
         deleted: confirm,
         record: { id: row.id, name: describeRecord(m, key, row) },
@@ -142,7 +148,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
         return fields.length ? [`${RESOURCES[key].slug}: ${fields.join(", ")}`] : [];
       });
       if (ignored.length) throw new ApiError(422, `Unknown fields, nothing was imported. ${ignored.join("; ")}`);
-      const report = await importData(await ctx.getDb(), payload, { mode: "merge", dryRun });
+      const report = await importData(await ctx.getDb(), payload, { mode: "merge", dryRun }, ctx.principal);
       const errors = report.errors.map((e) => ({ ...e, issues: toolFieldNames(e.issues) }));
       return result({ ...report, errors }, errors.length > 0);
     }),
@@ -154,6 +160,6 @@ function describeRecord(m: LoadedModel, key: ResourceKey, row: Row) {
   if (row.name) return labelOf(key, row);
   const v = recordView(m, key, row);
   const from = v.application ?? v.sourceApplication ?? v.sourceTechnology;
-  const to = v.technology ?? v.asset ?? v.targetApplication ?? v.targetTechnology;
+  const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.targetApplication ?? v.targetTechnology;
   return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}`;
 }

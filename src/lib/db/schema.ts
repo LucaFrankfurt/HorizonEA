@@ -1,9 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  boolean,
   check,
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -14,6 +17,7 @@ import {
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
+  COST_CATEGORIES,
   CRITICALITIES,
   ENVIRONMENTS,
   HOSTING_MODELS,
@@ -25,7 +29,9 @@ import {
   MIGRATION_STRATEGIES,
   PHASE_STATUSES,
   RISK_LEVELS,
+  ROLES,
   STANDARDIZATION_STATUSES,
+  SUPPORT_LEVELS,
   TECH_CATEGORIES,
 } from "../domain";
 
@@ -47,6 +53,9 @@ export const initiativeStatusEnum = pgEnum("initiative_status", INITIATIVE_STATU
 export const phaseStatusEnum = pgEnum("phase_status", PHASE_STATUSES);
 export const riskLevelEnum = pgEnum("risk_level", RISK_LEVELS);
 export const itemKindEnum = pgEnum("item_kind", ITEM_KINDS);
+export const supportLevelEnum = pgEnum("support_level", SUPPORT_LEVELS);
+export const costCategoryEnum = pgEnum("cost_category", COST_CATEGORIES);
+export const roleEnum = pgEnum("role", ROLES);
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -55,6 +64,19 @@ const timestamps = {
     .defaultNow()
     .$onUpdate(() => new Date()),
 };
+
+/** Columns every architecture record carries. */
+const recordColumns = {
+  /** Counts the versions of the record; the API uses it as `ETag` to detect conflicting edits. */
+  revision: integer("revision")
+    .notNull()
+    .default(1)
+    .$onUpdate(() => sql`"revision" + 1`),
+  ...timestamps,
+};
+
+/** Date order rule. Added as NOT VALID in the migration, so existing rows never block a start. */
+const ordered = (name: string, from: AnyPgColumn, to: AnyPgColumn) => check(name, sql`${from} is null or ${to} is null or ${to} >= ${from}`);
 
 // ---------------------------------------------------------------------------
 // Core entities
@@ -73,10 +95,11 @@ export const applications = pgTable(
     goLiveDate: date("go_live_date", { mode: "string" }),
     plannedEolDate: date("planned_eol_date", { mode: "string" }),
     hostingModel: hostingModelEnum("hosting_model").notNull().default("On-Premises"),
-    ...timestamps,
+    ...recordColumns,
   },
   (t) => [
     uniqueIndex("applications_name_uq").on(t.name),
+    ordered("applications_dates_ordered", t.goLiveDate, t.plannedEolDate),
     index("applications_domain_idx").on(t.businessDomain),
   ],
 );
@@ -94,9 +117,18 @@ export const technologies = pgTable(
     extendedSupportEndDate: date("extended_support_end_date", { mode: "string" }),
     standardizationStatus: standardizationStatusEnum("standardization_status").notNull().default("Approved"),
     notes: text("notes"),
-    ...timestamps,
+    /** Product and release cycle on endoflife.date, used to look up lifecycle dates. */
+    eolProduct: text("eol_product"),
+    eolCycle: text("eol_cycle"),
+    /** When the lookup last answered for this entry. Maintained by the server. */
+    eolCheckedAt: timestamp("eol_checked_at", { withTimezone: true }),
+    ...recordColumns,
   },
-  (t) => [uniqueIndex("technologies_name_version_uq").on(t.name, t.version)],
+  (t) => [
+    uniqueIndex("technologies_name_version_uq").on(t.name, t.version),
+    ordered("technologies_eol_ordered", t.releaseDate, t.eolDate),
+    ordered("technologies_extended_support_ordered", t.eolDate, t.extendedSupportEndDate),
+  ],
 );
 
 export const assets = pgTable(
@@ -113,9 +145,9 @@ export const assets = pgTable(
     /** Hardware / contract end of support. */
     eolDate: date("eol_date", { mode: "string" }),
     description: text("description"),
-    ...timestamps,
+    ...recordColumns,
   },
-  (t) => [uniqueIndex("assets_name_uq").on(t.name)],
+  (t) => [uniqueIndex("assets_name_uq").on(t.name), index("assets_operating_system_idx").on(t.operatingSystemId)],
 );
 
 // ---------------------------------------------------------------------------
@@ -138,7 +170,7 @@ export const interfaces = pgTable(
     direction: interfaceDirectionEnum("direction").notNull().default("Unidirectional"),
     architectureState: architectureStateEnum("architecture_state").notNull().default("Both"),
     description: text("description"),
-    ...timestamps,
+    ...recordColumns,
   },
   (t) => [
     index("interfaces_source_idx").on(t.sourceApplicationId),
@@ -158,7 +190,7 @@ export const applicationTechnologies = pgTable(
       .notNull()
       .references(() => technologies.id, { onDelete: "cascade" }),
     usage: text("usage"),
-    ...timestamps,
+    ...recordColumns,
   },
   (t) => [
     uniqueIndex("application_technologies_uq").on(t.applicationId, t.technologyId),
@@ -177,7 +209,7 @@ export const applicationAssets = pgTable(
       .notNull()
       .references(() => assets.id, { onDelete: "cascade" }),
     role: text("role"),
-    ...timestamps,
+    ...recordColumns,
   },
   (t) => [
     uniqueIndex("application_assets_uq").on(t.applicationId, t.assetId),
@@ -204,9 +236,9 @@ export const initiatives = pgTable(
     effortPersonDays: integer("effort_person_days"),
     riskLevel: riskLevelEnum("risk_level").notNull().default("Medium"),
     riskNotes: text("risk_notes"),
-    ...timestamps,
+    ...recordColumns,
   },
-  (t) => [uniqueIndex("initiatives_name_uq").on(t.name)],
+  (t) => [uniqueIndex("initiatives_name_uq").on(t.name), ordered("initiatives_dates_ordered", t.startDate, t.targetDate)],
 );
 
 /**
@@ -226,9 +258,21 @@ export const initiativeItems = pgTable(
     sourceTechnologyId: uuid("source_technology_id").references(() => technologies.id, { onDelete: "cascade" }),
     targetTechnologyId: uuid("target_technology_id").references(() => technologies.id, { onDelete: "cascade" }),
     notes: text("notes"),
-    ...timestamps,
+    ...recordColumns,
   },
-  (t) => [index("initiative_items_initiative_idx").on(t.initiativeId)],
+  (t) => [
+    index("initiative_items_initiative_idx").on(t.initiativeId),
+    index("initiative_items_source_application_idx").on(t.sourceApplicationId),
+    index("initiative_items_target_application_idx").on(t.targetApplicationId),
+    index("initiative_items_source_technology_idx").on(t.sourceTechnologyId),
+    index("initiative_items_target_technology_idx").on(t.targetTechnologyId),
+    check(
+      "initiative_items_kind_matches",
+      sql`case when ${t.kind} = 'Application'
+        then ${t.sourceTechnologyId} is null and ${t.targetTechnologyId} is null and num_nonnulls(${t.sourceApplicationId}, ${t.targetApplicationId}) > 0
+        else ${t.sourceApplicationId} is null and ${t.targetApplicationId} is null and num_nonnulls(${t.sourceTechnologyId}, ${t.targetTechnologyId}) > 0 end`,
+    ),
+  ],
 );
 
 export const initiativePhases = pgTable(
@@ -243,9 +287,208 @@ export const initiativePhases = pgTable(
     endDate: date("end_date", { mode: "string" }),
     status: phaseStatusEnum("status").notNull().default("Planned"),
     sortOrder: integer("sort_order").notNull().default(0),
+    ...recordColumns,
+  },
+  (t) => [index("initiative_phases_initiative_idx").on(t.initiativeId), ordered("initiative_phases_dates_ordered", t.startDate, t.endDate)],
+);
+
+// ---------------------------------------------------------------------------
+// Business capabilities and run costs
+// ---------------------------------------------------------------------------
+export const capabilities = pgTable(
+  "capabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** Parent capability; null for the top level. */
+    parentId: uuid("parent_id").references((): AnyPgColumn => capabilities.id, { onDelete: "set null" }),
+    sortOrder: integer("sort_order").notNull().default(0),
+    ...recordColumns,
+  },
+  (t) => [
+    uniqueIndex("capabilities_name_uq").on(t.name),
+    index("capabilities_parent_idx").on(t.parentId),
+    check("capabilities_no_self_parent", sql`${t.parentId} is null or ${t.parentId} <> ${t.id}`),
+  ],
+);
+
+export const applicationCapabilities = pgTable(
+  "application_capabilities",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    capabilityId: uuid("capability_id")
+      .notNull()
+      .references(() => capabilities.id, { onDelete: "cascade" }),
+    supportLevel: supportLevelEnum("support_level").notNull().default("Full"),
+    notes: text("notes"),
+    ...recordColumns,
+  },
+  (t) => [
+    uniqueIndex("application_capabilities_uq").on(t.applicationId, t.capabilityId),
+    index("application_capabilities_capability_idx").on(t.capabilityId),
+  ],
+);
+
+/** Yearly run costs of an application. A line counts while its validity period covers today. */
+export const applicationCosts = pgTable(
+  "application_costs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    applicationId: uuid("application_id")
+      .notNull()
+      .references(() => applications.id, { onDelete: "cascade" }),
+    category: costCategoryEnum("category").notNull(),
+    /** Whole currency units per year. */
+    annualAmount: integer("annual_amount").notNull(),
+    validFrom: date("valid_from", { mode: "string" }),
+    validTo: date("valid_to", { mode: "string" }),
+    notes: text("notes"),
+    ...recordColumns,
+  },
+  (t) => [
+    index("application_costs_application_idx").on(t.applicationId),
+    ordered("application_costs_dates_ordered", t.validFrom, t.validTo),
+    check("application_costs_amount_positive", sql`${t.annualAmount} >= 0`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// People, access and history. None of these tables references an architecture
+// record: "Clear all data" truncates with CASCADE and must not reach them.
+// ---------------------------------------------------------------------------
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    role: roleEnum("role").notNull().default("viewer"),
+    active: boolean("active").notNull().default(true),
+    /** Identity at the OIDC provider; null for local accounts. */
+    oidcIssuer: text("oidc_issuer"),
+    oidcSubject: text("oidc_subject"),
+    /** scrypt hash; null for accounts that sign in through OIDC only. */
+    passwordHash: text("password_hash"),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     ...timestamps,
   },
-  (t) => [index("initiative_phases_initiative_idx").on(t.initiativeId)],
+  (t) => [uniqueIndex("users_email_uq").on(sql`lower(${t.email})`), uniqueIndex("users_oidc_uq").on(t.oidcIssuer, t.oidcSubject)],
+);
+
+export const sessions = pgTable(
+  "sessions",
+  {
+    /** SHA-256 of the cookie value; the value itself is never stored. */
+    tokenHash: text("token_hash").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("sessions_user_idx").on(t.userId), index("sessions_expires_idx").on(t.expiresAt)],
+);
+
+export const apiTokens = pgTable(
+  "api_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    /** First characters of the token, so that people can recognise it in the list. */
+    prefix: text("prefix").notNull(),
+    role: roleEnum("role").notNull().default("viewer"),
+    createdBy: text("created_by"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("api_tokens_hash_uq").on(t.tokenHash)],
+);
+
+/** One row per changed record. Rows of one operation share `changeId`. */
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
+    changeId: uuid("change_id").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** User or token id; null for the shared login and for the system. */
+    actorId: text("actor_id"),
+    actorName: text("actor_name").notNull(),
+    /** Interface the change came through: ui, api, mcp, import or system. */
+    source: text("source").notNull(),
+    /** create, update, delete, clear, seed or restore. */
+    action: text("action").notNull(),
+    /** Resource key, e.g. "application"; null when the whole repository was changed. */
+    collection: text("collection"),
+    recordId: uuid("record_id"),
+    recordName: text("record_name"),
+    /** Full rows; `before` is null on create, `after` on delete. */
+    before: jsonb("before").$type<Record<string, unknown>>(),
+    after: jsonb("after").$type<Record<string, unknown>>(),
+    /** True when the change is a consequence, e.g. an interface deleted together with its application. */
+    cascaded: boolean("cascaded").notNull().default(false),
+  },
+  (t) => [index("audit_log_record_idx").on(t.collection, t.recordId), index("audit_log_change_idx").on(t.changeId), index("audit_log_at_idx").on(t.at)],
+);
+
+export const webhooks = pgTable("webhooks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  /** Signs every delivery (HMAC-SHA256). */
+  secret: text("secret").notNull(),
+  /** Event types to deliver, e.g. "record.changed", "eol.digest"; empty = all. */
+  events: jsonb("events").$type<string[]>().notNull().default([]),
+  active: boolean("active").notNull().default(true),
+  ...timestamps,
+});
+
+/** Outbox: written in the transaction of the change, delivered afterwards with retries. */
+export const webhookDeliveries = pgTable(
+  "webhook_deliveries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    webhookId: uuid("webhook_id")
+      .notNull()
+      .references(() => webhooks.id, { onDelete: "cascade" }),
+    event: text("event").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    /** Next attempt; null once delivered or given up. */
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).defaultNow(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("webhook_deliveries_due_idx").on(t.nextAttemptAt), index("webhook_deliveries_webhook_idx").on(t.webhookId)],
+);
+
+/** Remembers which notifications went out, so that each one is sent once. */
+export const notificationLog = pgTable("notification_log", {
+  key: text("key").primaryKey(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Named filter settings of a page, shared by everyone. */
+export const savedViews = pgTable(
+  "saved_views",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** Page the view belongs to, e.g. "/applications". */
+    path: text("path").notNull(),
+    /** Query string without "?". */
+    query: text("query").notNull(),
+    createdBy: text("created_by"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("saved_views_name_uq").on(t.path, t.name)],
 );
 
 export type Application = typeof applications.$inferSelect;
@@ -262,3 +505,12 @@ export type Initiative = typeof initiatives.$inferSelect;
 export type NewInitiative = typeof initiatives.$inferInsert;
 export type InitiativeItem = typeof initiativeItems.$inferSelect;
 export type InitiativePhase = typeof initiativePhases.$inferSelect;
+export type Capability = typeof capabilities.$inferSelect;
+export type ApplicationCapability = typeof applicationCapabilities.$inferSelect;
+export type ApplicationCost = typeof applicationCosts.$inferSelect;
+export type User = typeof users.$inferSelect;
+export type ApiToken = typeof apiTokens.$inferSelect;
+export type AuditEntry = typeof auditLog.$inferSelect;
+export type Webhook = typeof webhooks.$inferSelect;
+export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
+export type SavedView = typeof savedViews.$inferSelect;

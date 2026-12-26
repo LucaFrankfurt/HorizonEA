@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { errorResponse, json } from "@/lib/api/crud";
+import { authorize } from "@/lib/auth/request";
 import { getDb } from "@/lib/db/client";
 import { exportRows, resourceBySlug, toCsv } from "@/lib/import-export";
 
@@ -10,6 +11,7 @@ import { exportRows, resourceBySlug, toCsv } from "@/lib/import-export";
  */
 export async function GET(req: NextRequest, ctx: { params: Promise<{ resource: string }> }) {
   try {
+    await authorize(req, "viewer");
     const { resource: slug } = await ctx.params;
     const resource = resourceBySlug(slug);
     if (!resource) return json({ error: `Unknown resource "${slug}"` }, 404);

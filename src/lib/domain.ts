@@ -37,6 +37,11 @@ export const INITIATIVE_STATUSES = ["Backlog", "In Progress", "Blocked", "Comple
 export const PHASE_STATUSES = ["Planned", "In Progress", "Completed"] as const;
 export const RISK_LEVELS = ["Low", "Medium", "High"] as const;
 export const ITEM_KINDS = ["Application", "Technology"] as const;
+export const SUPPORT_LEVELS = ["Full", "Partial"] as const;
+export const COST_CATEGORIES = ["Licence", "Subscription", "Infrastructure", "Operations", "Support"] as const;
+
+/** Access levels, lowest first. A higher role includes everything below it. */
+export const ROLES = ["viewer", "editor", "admin"] as const;
 
 export type Criticality = (typeof CRITICALITIES)[number];
 export type LifecycleStatus = (typeof LIFECYCLE_STATUSES)[number];
@@ -53,6 +58,9 @@ export type InitiativeStatus = (typeof INITIATIVE_STATUSES)[number];
 export type PhaseStatus = (typeof PHASE_STATUSES)[number];
 export type RiskLevel = (typeof RISK_LEVELS)[number];
 export type ItemKind = (typeof ITEM_KINDS)[number];
+export type SupportLevel = (typeof SUPPORT_LEVELS)[number];
+export type CostCategory = (typeof COST_CATEGORIES)[number];
+export type Role = (typeof ROLES)[number];
 
 /** Short explanations used for tooltips and the README. */
 export const STRATEGY_DESCRIPTIONS: Record<MigrationStrategy, string> = {

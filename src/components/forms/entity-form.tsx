@@ -181,13 +181,36 @@ export function EntityFormDialog({
   const [values, setValues] = useState<Values>(() => toValues(fields, initial));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  /** The stored record the form started from; replaced when a conflict brings a newer one. */
+  const [base, setBase] = useState<object | undefined>(initial);
+  const [conflict, setConflict] = useState(false);
 
   function onOpenChange(next: boolean) {
     if (next) {
       setValues(toValues(fields, initial));
+      setBase(initial);
       setErrors({});
+      setConflict(false);
     }
     setOpen(next);
+  }
+
+  /** Someone else saved first: keep what was edited here, take over the rest, and point out fields both changed. */
+  function rebase(current: Record<string, unknown>) {
+    const before = toValues(fields, base);
+    const theirs = toValues(fields, current);
+    const edited = fields.filter((f) => values[f.name] !== before[f.name]);
+    setValues({ ...theirs, ...Object.fromEntries(edited.map((f) => [f.name, values[f.name]])) });
+    const label = (f: FieldDef) => f.options?.find((o) => o.value === theirs[f.name])?.label ?? theirs[f.name];
+    setErrors(
+      Object.fromEntries(
+        edited
+          .filter((f) => theirs[f.name] !== before[f.name] && theirs[f.name] !== values[f.name])
+          .map((f) => [f.name, `Changed by someone else to: ${label(f) || "empty"}`]),
+      ),
+    );
+    setBase(current);
+    setConflict(true);
   }
 
   async function submit(e: React.FormEvent) {
@@ -196,7 +219,10 @@ export function EntityFormDialog({
     setErrors({});
     try {
       const payload: Record<string, unknown> = { ...extra };
+      const stored = recordId ? toValues(fields, base) : undefined;
       for (const f of fields) {
+        // An update sends only what was changed here.
+        if (stored && stored[f.name] === values[f.name] && (!f.visible || f.visible(values))) continue;
         if (f.visible && !f.visible(values)) {
           payload[f.name] = null;
           continue;
@@ -204,13 +230,14 @@ export function EntityFormDialog({
         payload[f.name] = values[f.name] === "" ? null : values[f.name];
       }
       const record = recordId
-        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload)
+        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload, { revision: (base as { revision?: number } | undefined)?.revision })
         : await api<{ id: string }>("POST", endpoint, payload);
       toast.success(recordId ? "Changes saved" : `${title.replace(/^(New|Add) /, "")} created`);
       setOpen(false);
       onSaved?.(record);
       router.refresh();
     } catch (error) {
+      if (error instanceof RequestError && error.status === 412 && error.current) return rebase(error.current);
       if (error instanceof RequestError && error.issues) setErrors(error.issues);
       toast.error(error instanceof Error ? error.message : "Saving failed");
     } finally {
@@ -228,6 +255,12 @@ export function EntityFormDialog({
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
           <DialogBody>
+            {conflict && (
+              <p role="alert" className="mb-4 rounded-md border border-ring bg-accent px-3 py-2 text-sm">
+                Someone else changed this record while you were editing. Your changes are still here, the other fields now show the stored values. Check them, then
+                save again.
+              </p>
+            )}
             <FormFields
               fields={fields}
               values={values}

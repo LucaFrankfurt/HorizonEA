@@ -9,6 +9,7 @@ const { openDatabase } = await import("../src/lib/db/client");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const schema = await import("../src/lib/db/schema");
 const io = await import("../src/lib/import-export");
+const { SYSTEM } = await import("../src/lib/auth/principal");
 
 describe("import / export (embedded PostgreSQL)", () => {
   let handle: Awaited<ReturnType<typeof openDatabase>>;
@@ -23,7 +24,7 @@ describe("import / export (embedded PostgreSQL)", () => {
 
   it("round-trips a full JSON snapshot in replace mode", async () => {
     const snapshot = await io.exportSnapshot(handle.db);
-    const report = await io.importData(handle.db, io.normalizePayload(JSON.parse(JSON.stringify(snapshot))), { mode: "replace" });
+    const report = await io.importData(handle.db, io.normalizePayload(JSON.parse(JSON.stringify(snapshot))), { mode: "replace" }, SYSTEM);
     assert.equal(report.errors.length, 0);
     assert.equal(report.applied, true);
     const [{ value }] = await handle.db.select({ value: count() }).from(schema.interfaces);
@@ -36,7 +37,7 @@ describe("import / export (embedded PostgreSQL)", () => {
       "Customer APIs,Customer Portal,API Gateway,REST/HTTPS v2,synchronous api,both",
       "Brand new flow,power bi,ServiceNow ITSM,REST,,to-be",
     ].join("\n");
-    const report = await io.importData(handle.db, { interface: io.parseCsv(csv) }, { mode: "merge" });
+    const report = await io.importData(handle.db, { interface: io.parseCsv(csv) }, { mode: "merge" }, SYSTEM);
     assert.deepEqual(report.errors, []);
     assert.deepEqual(report.summary.interface, { created: 1, updated: 1 });
     const rows = await handle.db.select().from(schema.interfaces);
@@ -49,7 +50,7 @@ describe("import / export (embedded PostgreSQL)", () => {
   it("is all-or-nothing and reports row level errors", async () => {
     const before = await handle.db.select({ value: count() }).from(schema.applications);
     const csv = "name,businessDomain,criticality\nGood App,Sales,Tier 1\nBad App,,Tier 7\n";
-    const report = await io.importData(handle.db, { application: io.parseCsv(csv) }, { mode: "merge" });
+    const report = await io.importData(handle.db, { application: io.parseCsv(csv) }, { mode: "merge" }, SYSTEM);
     assert.equal(report.applied, false);
     assert.equal(report.errors.length, 1);
     assert.equal(report.errors[0].row, 2);
@@ -59,7 +60,7 @@ describe("import / export (embedded PostgreSQL)", () => {
   });
 
   it("dry runs never write", async () => {
-    const report = await io.importData(handle.db, { technology: [{ name: "Zig", version: "0.14", category: "language" }] }, { mode: "merge", dryRun: true });
+    const report = await io.importData(handle.db, { technology: [{ name: "Zig", version: "0.14", category: "language" }] }, { mode: "merge", dryRun: true }, SYSTEM);
     assert.equal(report.applied, false);
     assert.deepEqual(report.summary.technology, { created: 1, updated: 0 });
     const rows = await handle.db.select().from(schema.technologies);

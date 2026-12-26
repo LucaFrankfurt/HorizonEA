@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { RESOURCES, type ResourceKey } from "../api/resources";
-import { REFERENCES } from "../import-export";
+import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 
 /**
  * Tool input schemas for creating and updating records, derived from the
@@ -42,6 +41,8 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     extendedSupportEndDate: `End of paid extended support; must not be before the EOL date. ${DATE}`,
     standardizationStatus: "Approved = preferred, Containment = existing use only, Sunset = migrate away, Prohibited = must not be used",
     notes: "Free text",
+    eolProduct: "Product name on endoflife.date, e.g. postgresql; enables the lookup of lifecycle dates",
+    eolCycle: "Release cycle on endoflife.date, e.g. 17",
   },
   asset: {
     name: "Unique asset name",
@@ -105,6 +106,26 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     status: "Progress of the phase",
     sortOrder: "Position in the plan, ascending",
   },
+  capability: {
+    name: "Unique capability name, e.g. Order Management",
+    description: "What the business does with it",
+    parent: "Parent capability; leave out for the top level",
+    sortOrder: "Position among its siblings, ascending",
+  },
+  applicationCapability: {
+    application: "Application that supports the capability",
+    capability: "Capability it supports",
+    supportLevel: "Whether the application covers the capability fully or only in part",
+    notes: "Free text",
+  },
+  applicationCost: {
+    application: "Application the cost belongs to",
+    category: "Kind of cost",
+    annualAmount: "Cost per year in whole currency units",
+    validFrom: `First day the cost applies; leave out when it always has. ${DATE}`,
+    validTo: `Last day the cost applies; must not be before validFrom. ${DATE}`,
+    notes: "Free text, e.g. contract number",
+  },
 };
 
 const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
@@ -112,6 +133,7 @@ const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
   technology: 'name with version (e.g. "PostgreSQL 17") or id',
   asset: "name or id",
   initiative: "name or id",
+  capability: "name or id",
 };
 
 const isNullable = (schema: JsonSchema) => !!schema.anyOf?.some((option) => option.type === "null");

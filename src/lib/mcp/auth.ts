@@ -1,6 +1,6 @@
 import { localhostAllowedOrigins, originValidationResponse } from "@modelcontextprotocol/server";
 import { safeEqual, validBasicAuth } from "../credentials";
-import type { McpAccess } from "./context";
+import type { Principal } from "../auth/principal";
 
 const refuse = (status: number, message: string, headers: Record<string, string> = {}) =>
   Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -27,15 +27,16 @@ function allowedOrigins() {
  * cross-site requests). Bearer requests skip it: a browser never attaches such
  * a token by itself, while it does send Basic credentials automatically.
  */
-export function authorizeMcp(request: Request): McpAccess | Response {
+export function authorizeMcp(request: Request): Principal | Response {
+  const principal = (name: string, role: Principal["role"]): Principal => ({ id: null, name, role, source: "mcp" });
   const { BASIC_AUTH_PASSWORD: password, MCP_TOKEN: writeToken, MCP_READ_TOKEN: readToken } = process.env;
   const header = request.headers.get("authorization") ?? "";
 
   const bearer = /^bearer\s+(.+)$/i.exec(header.trim())?.[1];
   if (bearer) {
     // Read-only wins when both variables hold the same value.
-    if (readToken && safeEqual(bearer, readToken)) return "read";
-    if (writeToken && safeEqual(bearer, writeToken)) return "write";
+    if (readToken && safeEqual(bearer, readToken)) return principal("MCP read token", "viewer");
+    if (writeToken && safeEqual(bearer, writeToken)) return principal("MCP token", "editor");
   }
 
   const authenticated = !!password && validBasicAuth(header, password);
@@ -43,5 +44,5 @@ export function authorizeMcp(request: Request): McpAccess | Response {
   if (!authenticated && !open) {
     return refuse(401, "Authentication required: send an MCP token (Authorization: Bearer) or the app login (Authorization: Basic)", { "WWW-Authenticate": 'Bearer realm="HorizonEA MCP"' });
   }
-  return originValidationResponse(request, allowedOrigins()) ?? "write";
+  return originValidationResponse(request, allowedOrigins()) ?? principal(authenticated ? process.env.BASIC_AUTH_USER || "admin" : "Anonymous", "admin");
 }

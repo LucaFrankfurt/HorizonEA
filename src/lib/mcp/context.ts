@@ -1,8 +1,9 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { toApiError } from "../api/records";
+import { toApiError } from "../api/errors";
+import type { Principal } from "../auth/principal";
 import { loadModelFrom, type LoadedModel } from "../data/portfolio";
+import { REFERENCES } from "../api/resources";
 import type { Database } from "../db/client";
-import { REFERENCES } from "../import-export";
 
 export type McpAccess = "read" | "write";
 
@@ -10,6 +11,8 @@ export interface McpContext {
   /** "read" registers no tool that changes data. */
   access: McpAccess;
   getDb: () => Promise<Database>;
+  /** Recorded as the author of every change. */
+  principal: Principal;
 }
 
 /**

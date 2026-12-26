@@ -9,6 +9,7 @@ import {
   Network,
   Route,
   Server,
+  Settings,
   Telescope,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ export const NAV = [
   { href: "/landscape", label: "Landscape Map", icon: Network },
   { href: "/transformations", label: "Transformations", icon: Route },
   { href: "/import-export", label: "Import / Export", icon: ArrowDownUp },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 function isActive(pathname: string, href: string) {

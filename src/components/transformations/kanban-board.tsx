@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { RiskLevelBadge, StrategyBadge } from "@/components/badges";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
 import { TONE_VAR } from "@/components/ui/badge";
-import { api } from "@/lib/client-api";
+import { api, RequestError } from "@/lib/client-api";
 import { formatDate } from "@/lib/dates";
 import { INITIATIVE_STATUSES, MIGRATION_STRATEGIES, type InitiativeStatus } from "@/lib/domain";
 import type { Initiative } from "@/lib/db/schema";
@@ -54,11 +54,12 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
     if (!card || card.status === status) return;
     setItems((list) => list.map((c) => (c.id === id ? { ...c, status } : c)));
     try {
-      await api("PATCH", `/api/initiatives/${id}`, { status });
+      await api("PATCH", `/api/initiatives/${id}`, { status }, { revision: card.revision });
       toast.success(`${card.name} → ${status}`);
       router.refresh();
     } catch (error) {
       setItems(previous);
+      if (error instanceof RequestError && error.status === 412) router.refresh(); // show what the other person changed
       toast.error(error instanceof Error ? error.message : "Could not update status");
     }
   }

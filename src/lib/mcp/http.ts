@@ -1,11 +1,10 @@
 import { createMcpHandler, type McpHttpHandler } from "@modelcontextprotocol/server";
 import { getDb } from "../db/client";
+import { hasRole, SYSTEM, type Principal } from "../auth/principal";
 import { onDataChange } from "../events";
 import { authorizeMcp } from "./auth";
 import { notifyClients } from "./resources";
 import { createHorizonServer } from "./server";
-
-const SCOPES = { read: ["read"], write: ["read", "write"] };
 
 declare global {
   var __horizonMcpHandler: McpHttpHandler | undefined;
@@ -20,7 +19,10 @@ let handler: McpHttpHandler | undefined;
 function getHandler(): McpHttpHandler {
   if (handler) return handler;
   handler = createMcpHandler(
-    ({ era, authInfo }) => createHorizonServer({ access: authInfo?.scopes.includes("write") ? "write" : "read", getDb }, era, "http"),
+    ({ era, authInfo }) => {
+      const principal = (authInfo?.extra?.principal as Principal | undefined) ?? { ...SYSTEM, name: "Unknown", role: "viewer" };
+      return createHorizonServer({ access: hasRole(principal, "editor") ? "write" : "read", getDb, principal }, era, "http");
+    },
     { onerror: (error) => console.error(`[horizon-ea] MCP: ${error.message}`) },
   );
   // Reaches clients subscribed on this process; clients on other replicas see the change on their next read.
@@ -52,12 +54,12 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   // A preflight never carries credentials, so it is answered before the access check.
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: PREFLIGHT });
 
-  const access = authorizeMcp(request);
+  const principal = authorizeMcp(request);
   // The token itself is not passed on: nothing behind this point needs it.
   const response =
-    access instanceof Response
-      ? access
-      : await getHandler().fetch(request, { authInfo: { token: "", clientId: `horizon-${access}`, scopes: SCOPES[access] } });
+    principal instanceof Response
+      ? principal
+      : await getHandler().fetch(request, { authInfo: { token: "", clientId: principal.name, scopes: [], extra: { principal } } });
   for (const [name, value] of Object.entries(CORS)) response.headers.set(name, value);
   return response;
 }

@@ -39,8 +39,9 @@ async function main() {
     throw new Error(`Database unavailable${code ? ` (${code})` : ""}: ${message}${hint ? `\n[horizon-ea] Hint: ${hint}` : ""}`);
   });
   const access = flags.includes("--read-only") ? "read" : "write";
+  const principal = { id: null, name: "MCP (stdio)", role: access === "read" ? ("viewer" as const) : ("admin" as const), source: "mcp" as const };
   const handle = serveStdio(({ era }) => {
-    const server = createHorizonServer({ access, getDb: async () => database.db }, era, "stdio");
+    const server = createHorizonServer({ access, getDb: async () => database.db, principal }, era, "stdio");
     // Covers changes made through this process; the app itself runs in another one.
     onDataChange("mcp", (change) =>
       notifyClients(change, {

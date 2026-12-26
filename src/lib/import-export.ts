@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import Papa from "papaparse";
 import { z } from "zod";
-import { IMPORT_ORDER, RESOURCES, type ResourceKey } from "./api/resources";
+import { IMPORT_ORDER, REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
+import type { Principal } from "./auth/principal";
+import { withChanges } from "./changes";
 import type { Database } from "./db/client";
 import { clearDatabase } from "./db/seed";
-import { emitDataChange, type RecordChange } from "./events";
 import { techLabel } from "./risk";
 import { crossRules, parsePartial, zodIssues, type Issues } from "./validation";
 
@@ -13,32 +14,7 @@ type Row = Record<string, unknown>;
 export const SNAPSHOT_FORMAT = "horizon-ea";
 export const SNAPSHOT_VERSION = 1;
 
-/** Reference columns: the id column plus a human readable label column used in CSV files. */
-export const REFERENCES: Partial<Record<ResourceKey, { field: string; label: string; target: ResourceKey }[]>> = {
-  asset: [{ field: "operatingSystemId", label: "operatingSystem", target: "technology" }],
-  interface: [
-    { field: "sourceApplicationId", label: "sourceApplication", target: "application" },
-    { field: "targetApplicationId", label: "targetApplication", target: "application" },
-  ],
-  applicationTechnology: [
-    { field: "applicationId", label: "application", target: "application" },
-    { field: "technologyId", label: "technology", target: "technology" },
-  ],
-  applicationAsset: [
-    { field: "applicationId", label: "application", target: "application" },
-    { field: "assetId", label: "asset", target: "asset" },
-  ],
-  initiativeItem: [
-    { field: "initiativeId", label: "initiative", target: "initiative" },
-    { field: "sourceApplicationId", label: "sourceApplication", target: "application" },
-    { field: "targetApplicationId", label: "targetApplication", target: "application" },
-    { field: "sourceTechnologyId", label: "sourceTechnology", target: "technology" },
-    { field: "targetTechnologyId", label: "targetTechnology", target: "technology" },
-  ],
-  initiativePhase: [{ field: "initiativeId", label: "initiative", target: "initiative" }],
-};
-
-const LABELLED: ResourceKey[] = ["application", "technology", "asset", "initiative"];
+const LABELLED: ResourceKey[] = ["application", "technology", "asset", "initiative", "capability"];
 
 function rowLabel(key: ResourceKey, row: Row): string {
   if (key === "technology") return techLabel({ name: String(row.name ?? ""), version: String(row.version ?? "") });
@@ -175,6 +151,7 @@ export async function importData(
   db: Database,
   payload: Partial<Record<ResourceKey, Row[]>>,
   options: { mode: "merge" | "replace"; dryRun?: boolean },
+  by: Principal,
 ): Promise<ImportReport> {
   const report: ImportReport = { mode: options.mode, dryRun: !!options.dryRun, applied: false, summary: {}, errors: [] };
   const existing = options.mode === "merge" ? await loadAll(db) : ({} as Record<ResourceKey, Row[]>);
@@ -309,32 +286,26 @@ export async function importData(
 
   if (report.errors.length || options.dryRun) return report;
 
-  await db.transaction(async (tx) => {
-    if (options.mode === "replace") await clearDatabase(tx as unknown as Database);
+  await withChanges(db, { ...by, source: by.source === "ui" ? "import" : by.source }, async (tx, changes) => {
+    if (options.mode === "replace") {
+      await clearDatabase(tx);
+      changes.push({ action: "import", key: null, counts: Object.fromEntries(Object.entries(report.summary).map(([key, s]) => [RESOURCES[key as ResourceKey].slug, s.created])) });
+    }
+    const log = options.mode === "merge";
+    const previous = new Map(IMPORT_ORDER.flatMap((key) => (existing[key] ?? []).map((row) => [String(row.id), row] as const)));
     for (const key of IMPORT_ORDER) {
-      const table = RESOURCES[key].table;
+      const { table } = RESOURCES[key];
       const inserts = ops.filter((o) => o.key === key && o.type === "insert").map((o) => o.data);
       for (let i = 0; i < inserts.length; i += 500) {
-        await tx.insert(table).values(inserts.slice(i, i + 500));
+        const rows = (await tx.insert(table).values(inserts.slice(i, i + 500)).returning()) as Row[];
+        if (log) changes.push(...rows.map((after) => ({ action: "create" as const, key, after })));
       }
       for (const op of ops.filter((o) => o.key === key && o.type === "update")) {
-        await tx.update(table).set(op.data).where(eq(table.id, op.id));
+        const [after] = (await tx.update(table).set(op.data).where(eq(table.id, op.id)).returning()) as Row[];
+        if (log && after) changes.push({ action: "update", key, before: previous.get(op.id), after });
       }
     }
   });
   report.applied = true;
-  const previous = new Map(IMPORT_ORDER.flatMap((key) => (existing[key] ?? []).map((row) => [String(row.id), row] as const)));
-  emitDataChange(
-    options.mode === "replace"
-      ? null
-      : ops.map(
-          (op): RecordChange => ({
-            key: op.key,
-            id: op.id,
-            before: previous.get(op.id),
-            after: records.get(op.key)!.get(op.id),
-          }),
-        ),
-  );
   return report;
 }

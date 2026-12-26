@@ -11,8 +11,8 @@ const { getDb } = await import("../src/lib/db/client");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
-const { RESOURCES } = await import("../src/lib/api/resources");
-const { REFERENCES } = await import("../src/lib/import-export");
+const { REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
+const { SYSTEM } = await import("../src/lib/auth/principal");
 const { FIELD_DESCRIPTIONS } = await import("../src/lib/mcp/schemas");
 
 type Json = Record<string, unknown>;
@@ -70,7 +70,7 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 34);
+        assert.equal((await c.listTools()).tools.length, 40);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
         assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
@@ -339,8 +339,8 @@ describe("MCP server", () => {
       const subscription = await c.listen({ resourcesListChanged: true, resourceSubscriptions: [uri, byName, "horizon://export/interfaces", "horizon://dashboard"] });
 
       const db = await getDb();
-      const app = await createRecord(db, "application", { name: "Event App", businessDomain: "Finance" });
-      await createRecord(db, "interface", { name: "Event flow", sourceApplicationId: app.id, targetApplicationId: sap.id });
+      const app = await createRecord(db, "application", { name: "Event App", businessDomain: "Finance" }, SYSTEM);
+      await createRecord(db, "interface", { name: "Event flow", sourceApplicationId: app.id, targetApplicationId: sap.id }, SYSTEM);
       const received = async (count: number) => {
         for (let i = 0; i < 100 && updated.length < count; i++) await new Promise((r) => setTimeout(r, 10));
         return updated.splice(0).sort();
@@ -348,7 +348,7 @@ describe("MCP server", () => {
       const afterCreate = await received(4);
       assert.equal(listChanged, 1, "only the new application changes the list");
       assert.deepEqual(afterCreate, [uri, "horizon://dashboard", "horizon://dashboard", "horizon://export/interfaces"].sort());
-      await updateRecord(db, "application", sap.id, { owner: "New owner" });
+      await updateRecord(db, "application", sap.id, { owner: "New owner" }, SYSTEM);
       assert.deepEqual(await received(3), [uri, byName, "horizon://dashboard"].sort());
       await subscription.close();
       await c.close();
@@ -383,8 +383,8 @@ describe("MCP server", () => {
       const read = await toolNames(await post(bearer("ro")));
       assert.equal(read.length, 14);
       assert.ok(read.every((name) => /^(get|list|search|compare)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 34);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 34);
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 40);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 40);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);

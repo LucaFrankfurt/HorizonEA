@@ -1,9 +1,11 @@
 import { and, eq, ilike, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
-import { emitDataChange } from "../events";
-import { crossRules, parsePartial, zodIssues, type Issues } from "../validation";
-import { RESOURCES, type ResourceDef, type ResourceKey } from "./resources";
+import type { Principal } from "../auth/principal";
+import { changedFields, withChanges, type Change } from "../changes";
+import { crossRules, parsePartial, zodIssues } from "../validation";
+import { ApiError } from "./errors";
+import { REFERENCES, RESOURCES, type Reference, type ResourceDef, type ResourceKey } from "./resources";
 
 /**
  * Validated record access shared by the REST API and the MCP server, so both
@@ -12,38 +14,7 @@ import { RESOURCES, type ResourceDef, type ResourceKey } from "./resources";
  */
 export type Row = Record<string, unknown>;
 
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public issues?: Issues,
-  ) {
-    super(message);
-  }
-}
-
-/** Maps PostgreSQL constraint errors (also wrapped by drizzle) to API errors. */
-export function toApiError(error: unknown): ApiError {
-  if (error instanceof ApiError) return error;
-  const e = error as { code?: string; detail?: string; constraint?: string; cause?: { code?: string; detail?: string; constraint?: string } };
-  const code = e?.code ?? e?.cause?.code;
-  const detail = e?.detail ?? e?.cause?.detail;
-  switch (code) {
-    case "23505":
-      return new ApiError(409, `A record with the same unique key already exists${detail ? ` (${detail})` : ""}`);
-    case "23503":
-      return new ApiError(422, `Referenced record does not exist or is still in use${detail ? ` (${detail})` : ""}`);
-    case "23514":
-      return new ApiError(422, "The record violates a data integrity rule");
-    case "22P02": // invalid text representation
-    case "22003": // number out of range
-    case "22007": // invalid date format
-    case "22008": // date out of range
-      return new ApiError(400, "Invalid identifier or value format");
-  }
-  console.error(error);
-  return new ApiError(500, "Unexpected server error");
-}
+export { ApiError, toApiError } from "./errors";
 
 /** Validates a full record (create) or a partial one merged onto `existing` (update). */
 export function validateRecord(resource: ResourceDef, input: Row, existing?: Row): Row {
@@ -76,41 +47,76 @@ export async function listRecords(db: Database, key: ResourceKey, params: Iterab
     .orderBy(...resource.orderBy);
 }
 
+const table = (key: ResourceKey) => RESOURCES[key].table;
+const notFound = (key: ResourceKey) => new ApiError(404, `${RESOURCES[key].label}: record not found`);
+
 export async function getRecord(db: Database, key: ResourceKey, id: string): Promise<Row> {
-  const resource = RESOURCES[key];
   if (!idSchema.safeParse(id).success) throw new ApiError(404, "Not found");
-  const [row] = await db.select().from(resource.table).where(eq(resource.table.id, id));
-  if (!row) throw new ApiError(404, `${resource.label}: record not found`);
+  const [row] = await db.select().from(table(key)).where(eq(table(key).id, id));
+  if (!row) throw notFound(key);
   return row as Row;
 }
 
-export async function createRecord(db: Database, key: ResourceKey, input: Row): Promise<Row> {
-  const resource = RESOURCES[key];
-  const data = validateRecord(resource, input);
-  const [row] = (await db.insert(resource.table).values(data).returning()) as Row[];
-  emitDataChange([{ key, id: String(row.id), after: row }]);
-  return row;
-}
-
-/** Partial update: fields that are not in `input` keep their value. */
-export async function updateRecord(db: Database, key: ResourceKey, id: string, input: Row): Promise<Row> {
-  const resource = RESOURCES[key];
-  const before = await getRecord(db, key, id);
-  const fields = { ...input };
-  delete fields.id;
-  const data = validateRecord(resource, fields, before);
-  if (Object.keys(data).length === 0) return before;
-  const [row] = (await db.update(resource.table).set(data).where(eq(resource.table.id, id)).returning()) as Row[];
-  if (!row) throw new ApiError(404, `${resource.label}: record not found`);
-  emitDataChange([{ key, id, before, after: row }]);
-  return row;
-}
-
-export async function deleteRecord(db: Database, key: ResourceKey, id: string): Promise<Row> {
-  const resource = RESOURCES[key];
+/** Loads and locks a record until the transaction ends, so what was validated is what gets written. */
+async function lockRecord(tx: Database, key: ResourceKey, id: string, revisions?: number[]): Promise<Row> {
   if (!idSchema.safeParse(id).success) throw new ApiError(404, "Not found");
-  const [row] = (await db.delete(resource.table).where(eq(resource.table.id, id)).returning()) as Row[];
-  if (!row) throw new ApiError(404, `${resource.label}: record not found`);
-  emitDataChange([{ key, id, before: row }]);
+  const [row] = (await tx.select().from(table(key)).where(eq(table(key).id, id)).for("update")) as Row[];
+  if (!row) throw notFound(key);
+  if (revisions && !revisions.includes(Number(row.revision))) {
+    throw new ApiError(412, "Someone else has changed this record in the meantime", undefined, { current: row });
+  }
   return row;
+}
+
+export interface WriteOptions {
+  /** Only write when the stored record has one of these revisions (`If-Match`). */
+  revisions?: number[];
+}
+
+export async function createRecord(db: Database, key: ResourceKey, input: Row, by: Principal): Promise<Row> {
+  const data = validateRecord(RESOURCES[key], input);
+  return withChanges(db, by, async (tx, changes) => {
+    const [after] = (await tx.insert(table(key)).values(data).returning()) as Row[];
+    changes.push({ action: "create", key, after });
+    return after;
+  });
+}
+
+/** Partial update: fields that are not in `input` keep their value. An update that changes nothing is not a change. */
+export async function updateRecord(db: Database, key: ResourceKey, id: string, input: Row, by: Principal, options: WriteOptions = {}): Promise<Row> {
+  return withChanges(db, by, async (tx, changes) => {
+    const before = await lockRecord(tx, key, id, options.revisions);
+    const fields = { ...input };
+    delete fields.id;
+    const data = validateRecord(RESOURCES[key], fields, before);
+    if (!changedFields(key, before, { ...before, ...data }).length) return before;
+    const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
+    changes.push({ action: "update", key, before, after });
+    return after;
+  });
+}
+
+/** Deletes a record. What the database removes or unlinks along with it is recorded as well. */
+export async function deleteRecord(db: Database, key: ResourceKey, id: string, by: Principal, options: WriteOptions = {}): Promise<Row> {
+  return withChanges(db, by, async (tx, changes) => {
+    const before = await lockRecord(tx, key, id, options.revisions);
+    const cascaded: Change[] = [];
+    for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
+      const seen = new Set<string>();
+      for (const { field, onDelete } of references.filter((r) => r.target === key)) {
+        const column = eq(table(child)[field], id);
+        const rows = ((await tx.select().from(table(child)).where(column).for("update")) as Row[]).filter((row) => !seen.has(String(row.id)));
+        rows.forEach((row) => seen.add(String(row.id)));
+        if (onDelete === "cascade") cascaded.push(...rows.map((row): Change => ({ action: "delete", key: child, before: row, cascaded: true })));
+        else if (rows.length) {
+          const updated = (await tx.update(table(child)).set({ [field]: null }).where(column).returning()) as Row[];
+          const byId = new Map(updated.map((row) => [row.id, row]));
+          cascaded.push(...rows.map((row): Change => ({ action: "update", key: child, before: row, after: byId.get(row.id), cascaded: true })));
+        }
+      }
+    }
+    await tx.delete(table(key)).where(eq(table(key).id, id));
+    changes.push({ action: "delete", key, before }, ...cascaded);
+    return before;
+  });
 }

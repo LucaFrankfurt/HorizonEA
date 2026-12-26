@@ -7,6 +7,9 @@ import { assessPortfolio, type ApplicationRisk, type PortfolioModel } from "../r
 
 export interface LoadedModel extends PortfolioModel {
   initiativePhases: s.InitiativePhase[];
+  capabilities: s.Capability[];
+  applicationCapabilities: s.ApplicationCapability[];
+  applicationCosts: s.ApplicationCost[];
   today: string;
   risks: Map<string, ApplicationRisk>;
   deltas: Map<string, DeltaStatus>;
@@ -27,6 +30,9 @@ export async function loadModelFrom(db: Database): Promise<LoadedModel> {
     initiatives,
     initiativeItems,
     initiativePhases,
+    capabilities,
+    applicationCapabilities,
+    applicationCosts,
   ] = await Promise.all([
     db.select().from(s.applications).orderBy(asc(s.applications.name)),
     db.select().from(s.technologies).orderBy(asc(s.technologies.name), asc(s.technologies.version)),
@@ -37,6 +43,9 @@ export async function loadModelFrom(db: Database): Promise<LoadedModel> {
     db.select().from(s.initiatives).orderBy(asc(s.initiatives.targetDate)),
     db.select().from(s.initiativeItems).orderBy(asc(s.initiativeItems.createdAt)),
     db.select().from(s.initiativePhases).orderBy(asc(s.initiativePhases.sortOrder), asc(s.initiativePhases.startDate), asc(s.initiativePhases.createdAt)),
+    db.select().from(s.capabilities).orderBy(asc(s.capabilities.sortOrder), asc(s.capabilities.name)),
+    db.select().from(s.applicationCapabilities),
+    db.select().from(s.applicationCosts).orderBy(asc(s.applicationCosts.category), asc(s.applicationCosts.validFrom)),
   ]);
 
   const model: PortfolioModel = {
@@ -53,5 +62,5 @@ export async function loadModelFrom(db: Database): Promise<LoadedModel> {
   const risks = assessPortfolio(model, today);
   const modified = modifiedApplicationIds(model);
   const deltas = new Map(applications.map((a) => [a.id, applicationDelta(a, modified)]));
-  return { ...model, initiativePhases, today, risks, deltas };
+  return { ...model, initiativePhases, capabilities, applicationCapabilities, applicationCosts, today, risks, deltas };
 }

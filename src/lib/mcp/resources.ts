@@ -1,10 +1,10 @@
 import { ProtocolError, ProtocolErrorCode, ResourceNotFoundError, ResourceTemplate, type McpServer } from "@modelcontextprotocol/server";
 import { ApiError, toApiError, type Row } from "../api/records";
-import { IMPORT_ORDER, RESOURCES, type ResourceKey } from "../api/resources";
+import { REFERENCES, IMPORT_ORDER, RESOURCES, type ResourceKey } from "../api/resources";
 import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, Initiative, Technology } from "../db/schema";
 import type { DataChange, RecordChange } from "../events";
-import { exportRows, REFERENCES, resourceBySlug, toCsv } from "../import-export";
+import { exportRows, resourceBySlug, toCsv } from "../import-export";
 import { loadContextModel, type McpContext } from "./context";
 import { dataModelGuide } from "./guide";
 import { findRecord, labelOf, nounOf, rowsOf } from "./lookup";

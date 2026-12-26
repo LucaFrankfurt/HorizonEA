@@ -3,6 +3,7 @@ import { isISODate, normalizeDate } from "./dates";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
+  COST_CATEGORIES,
   CRITICALITIES,
   ENVIRONMENTS,
   HOSTING_MODELS,
@@ -15,6 +16,7 @@ import {
   PHASE_STATUSES,
   RISK_LEVELS,
   STANDARDIZATION_STATUSES,
+  SUPPORT_LEVELS,
   TECH_CATEGORIES,
 } from "./domain";
 
@@ -47,6 +49,7 @@ const optionalInt = z.preprocess(
 );
 const id = z.guid("Must be a valid id");
 const optionalId = z.preprocess(blankToNull, id.nullable());
+const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0);
 
 /**
  * Enum that accepts case / punctuation variations, e.g. "tier1", "on premises", "AS-IS".
@@ -87,6 +90,8 @@ export const technologySchema = z.object({
   extendedSupportEndDate: optionalDate,
   standardizationStatus: looseEnum(STANDARDIZATION_STATUSES, "Approved"),
   notes: optionalText(),
+  eolProduct: optionalText(100),
+  eolCycle: optionalText(60),
 });
 
 export const assetSchema = z.object({
@@ -154,7 +159,34 @@ export const initiativePhaseSchema = z.object({
   startDate: optionalDate,
   endDate: optionalDate,
   status: looseEnum(PHASE_STATUSES, "Planned"),
-  sortOrder: z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0),
+  sortOrder,
+});
+
+
+export const capabilitySchema = z.object({
+  name: requiredText(),
+  description: optionalText(),
+  parentId: optionalId,
+  sortOrder,
+});
+
+export const applicationCapabilitySchema = z.object({
+  applicationId: id,
+  capabilityId: id,
+  supportLevel: looseEnum(SUPPORT_LEVELS, "Full"),
+  notes: optionalText(500),
+});
+
+export const applicationCostSchema = z.object({
+  applicationId: id,
+  category: looseEnum(COST_CATEGORIES),
+  annualAmount: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() !== "" ? Number(v.replace(/[\s,_']/g, "")) : v),
+    z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").max(MAX_INT, `Must be ≤ ${MAX_INT}`),
+  ),
+  validFrom: optionalDate,
+  validTo: optionalDate,
+  notes: optionalText(500),
 });
 
 // ---------------------------------------------------------------------------
@@ -196,6 +228,9 @@ export const crossRules: Record<string, (rec: Rec) => Issues> = {
     return issues;
   },
   initiativePhase: (r) => dateOrder(r, "startDate", "endDate", "End date must be after the start date"),
+  capability: (r): Issues => (r.id && r.parentId === r.id ? { parentId: "A capability cannot be its own parent" } : {}),
+  applicationCapability: () => ({}),
+  applicationCost: (r) => dateOrder(r, "validFrom", "validTo", "The end must be after the start"),
 };
 
 /**

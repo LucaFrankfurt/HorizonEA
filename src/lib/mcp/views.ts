@@ -1,10 +1,9 @@
 import type { Row } from "../api/records";
-import { RESOURCES, type ResourceKey } from "../api/resources";
+import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, Initiative, Interface, Technology } from "../db/schema";
 import { interfaceDelta, TRANSFORMING_STRATEGIES } from "../delta";
-import { REFERENCES } from "../import-export";
 import { eolStatus, techLabel } from "../risk";
 import { labelOf, rowsOf } from "./lookup";
 
