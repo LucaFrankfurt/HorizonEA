@@ -9,11 +9,13 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { ConnectionKind, Decision, ItemKind, ItemSnapshot } from "../connections/types";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
@@ -420,7 +422,7 @@ export const auditLog = pgTable(
     /** User or token id; null for the shared login and for the system. */
     actorId: text("actor_id"),
     actorName: text("actor_name").notNull(),
-    /** Interface the change came through: ui, api, mcp, import or system. */
+    /** Interface the change came through: ui, api, mcp, import, connection or system. */
     source: text("source").notNull(),
     /** create, update, delete, clear, seed or restore. */
     action: text("action").notNull(),
@@ -469,6 +471,68 @@ export const webhookDeliveries = pgTable(
   (t) => [index("webhook_deliveries_due_idx").on(t.nextAttemptAt), index("webhook_deliveries_webhook_idx").on(t.webhookId)],
 );
 
+/** Systems HorizonEA reads from: a Coolify instance or GitHub repositories. */
+export const connections = pgTable("connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<ConnectionKind>().notNull(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  /** Encrypted with ENCRYPTION_KEY, see `secret-box.ts`. */
+  token: text("token").notNull(),
+  /** GitHub only: "owner/repo". */
+  repositories: jsonb("repositories").$type<string[]>().notNull().default([]),
+  /** Read and apply once a day without asking. Only items somebody has linked are touched. */
+  automatic: boolean("automatic").notNull().default(false),
+  /** Last read that worked. */
+  lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+  /** Start of the last read; also decides which replica does the daily one. */
+  lastStartedAt: timestamp("last_started_at", { withTimezone: true }),
+  /** Last time changes were applied. */
+  lastAppliedAt: timestamp("last_applied_at", { withTimezone: true }),
+  /** Why the last read failed or was incomplete, one line each. */
+  problems: jsonb("problems").$type<string[]>().notNull().default([]),
+  ...timestamps,
+});
+
+/**
+ * What a connection has found at its source, and what somebody decided about it.
+ * `recordId` has no foreign key on purpose (see above); a record that is gone
+ * makes the item undecided again.
+ */
+export const connectionItems = pgTable(
+  "connection_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    connectionId: uuid("connection_id")
+      .notNull()
+      .references(() => connections.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<ItemKind>().notNull(),
+    externalId: text("external_id").notNull(),
+    name: text("name").notNull(),
+    snapshot: jsonb("snapshot").$type<ItemSnapshot>().notNull(),
+    decision: text("decision").$type<Decision>().notNull().default("new"),
+    /** The asset or application this item stands for, when linked. */
+    recordId: uuid("record_id"),
+    /** Since when the source no longer lists it. */
+    missingSince: timestamp("missing_since", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("connection_items_external_uq").on(t.connectionId, t.externalId), index("connection_items_record_idx").on(t.recordId)],
+);
+
+/** Links between records that a connection added, so that it removes only its own again. */
+export const connectionLinks = pgTable(
+  "connection_links",
+  {
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => connectionItems.id, { onDelete: "cascade" }),
+    collection: text("collection").$type<"applicationTechnology" | "applicationAsset">().notNull(),
+    recordId: uuid("record_id").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.collection, t.recordId] }), index("connection_links_record_idx").on(t.recordId)],
+);
+
 /** Remembers which notifications went out, so that each one is sent once. */
 export const notificationLog = pgTable("notification_log", {
   key: text("key").primaryKey(),
@@ -514,3 +578,6 @@ export type AuditEntry = typeof auditLog.$inferSelect;
 export type Webhook = typeof webhooks.$inferSelect;
 export type WebhookDelivery = typeof webhookDeliveries.$inferSelect;
 export type SavedView = typeof savedViews.$inferSelect;
+export type Connection = typeof connections.$inferSelect;
+export type ConnectionItem = typeof connectionItems.$inferSelect;
+export type ConnectionLink = typeof connectionLinks.$inferSelect;
