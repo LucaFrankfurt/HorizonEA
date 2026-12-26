@@ -9,7 +9,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { api } from "@/lib/client-api";
 import type { CompletionStep } from "@/lib/completion";
 
-const GROUPS: CompletionStep["group"][] = ["Applications", "Technologies", "Platforms", "Interfaces", "Phases"];
+const GROUPS: CompletionStep["group"][] = ["Applications", "Technologies", "Platforms", "Interfaces", "Run costs", "Phases"];
 
 /** Shows what completing an initiative changes in the landscape. Single changes can be left out. */
 export function CompleteInitiativeDialog({ initiative, onClose }: { initiative: { id: string; name: string } | null; onClose: () => void }) {

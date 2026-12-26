@@ -58,6 +58,8 @@ describe("completing an initiative", () => {
     const siebel = model.applications.find((a) => a.name === "Siebel CRM")!;
     assert.equal(model.risks.get(siebel.id)!.level, "none", "a retired application carries no risk");
     assert.ok(!model.interfaces.some((i) => i.sourceApplicationId === siebel.id || i.targetApplicationId === siebel.id));
+    const costs = model.applicationCosts.filter((c) => c.applicationId === siebel.id);
+    assert.ok(costs.length && costs.every((c) => c.validTo && c.validTo <= model.today), "its costs end");
 
     const entries = (await db.select().from(schema.auditLog)).filter((e) => e.collection);
     assert.equal(new Set(entries.map((e) => e.changeId)).size, 1, "one entry in the history");

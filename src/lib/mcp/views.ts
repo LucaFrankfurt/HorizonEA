@@ -1,11 +1,13 @@
 import type { Row } from "../api/records";
 import { planText } from "../eol-plan";
 import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
+import { annualCost } from "../costs";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, Initiative, Interface, Technology } from "../db/schema";
 import { interfaceDelta, TRANSFORMING_STRATEGIES } from "../delta";
 import { eolStatus, techLabel } from "../risk";
+import { applicationCostView, initiativeCostView, portfolioCostView } from "./cost-views";
 import { labelOf, rowsOf } from "./lookup";
 
 /**
@@ -36,13 +38,14 @@ export function recordView(model: LoadedModel, key: ResourceKey, row: Row): Row 
 
 /** The overview behind get_portfolio_summary and the dashboard resource. */
 export function portfolioSummary(model: LoadedModel) {
-  const { today, kpis, distributions, radar, upcomingEol } = buildDashboard(model);
+  const { today, kpis, distributions, radar, upcomingEol, runCosts } = buildDashboard(model);
   const businessDomains: Record<string, number> = {};
   for (const app of model.applications) businessDomains[app.businessDomain] = (businessDomains[app.businessDomain] ?? 0) + 1;
   return {
     today,
     kpis,
     distributions: { ...distributions, businessDomains },
+    runCosts: portfolioCostView(runCosts),
     topRisks: radar.slice(0, 10).map(({ id, name, businessDomain, criticality, level, score }) => ({ id, name, businessDomain, criticality, level, score })),
     nextEol: upcomingEol.slice(0, 10),
   };
@@ -63,6 +66,7 @@ export function applicationSummary(model: LoadedModel, app: Application) {
     delta: model.deltas.get(app.id),
     hostingModel: app.hostingModel,
     plannedEolDate: app.plannedEolDate,
+    annualCost: annualCost(model.applicationCosts.filter((c) => c.applicationId === app.id), model.today),
     riskLevel: risk?.level ?? "none",
     riskScore: risk?.score ?? 0,
   };
@@ -125,6 +129,7 @@ export function applicationDetail(model: LoadedModel, app: Application) {
           architectureState: i.architectureState,
         };
       }),
+    runCosts: applicationCostView(model, app),
     initiatives: initiativesFor(model, app.id),
   };
 }
@@ -270,5 +275,6 @@ export function initiativeDetail(model: LoadedModel, initiative: Initiative) {
     phases: model.initiativePhases
       .filter((p) => p.initiativeId === initiative.id)
       .map(({ id, name, startDate, endDate, status, sortOrder }) => ({ id, name, startDate, endDate, status, sortOrder })),
+    runCosts: initiativeCostView(model, initiative),
   };
 }

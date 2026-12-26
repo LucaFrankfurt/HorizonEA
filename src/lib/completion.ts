@@ -15,7 +15,7 @@ import { isOperational, techLabel } from "./risk";
 export interface CompletionStep {
   /** Identifies the step between preview and confirmation. */
   id: string;
-  group: "Applications" | "Technologies" | "Platforms" | "Interfaces" | "Phases";
+  group: "Applications" | "Technologies" | "Platforms" | "Interfaces" | "Run costs" | "Phases";
   text: string;
   /** Why the step is not ticked by default. */
   caution?: string;
@@ -109,6 +109,12 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
     } else if (iface.architectureState === "To-Be" && ends.some((id) => kept.has(id)) && ends.every(isCurrent)) {
       steps.push({ id: `current:${iface.id}`, group: "Interfaces", text: `"${iface.name}" (${between}) is in use`, key: "interface", recordId: iface.id, set: { architectureState: "Both" } });
     }
+  }
+
+  // ---- run costs ----
+  for (const cost of model.applicationCosts) {
+    if (!retired.has(cost.applicationId) || (cost.validTo && cost.validTo <= model.today) || (cost.validFrom && cost.validFrom > model.today)) continue;
+    steps.push({ id: `cost:${cost.id}`, group: "Run costs", text: `${cost.category} costs of ${applications.get(cost.applicationId)!.name} end today`, key: "applicationCost", recordId: cost.id, set: { validTo: model.today } });
   }
 
   // ---- phases ----

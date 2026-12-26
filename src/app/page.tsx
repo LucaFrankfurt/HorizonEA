@@ -3,6 +3,7 @@ import Link from "next/link";
 import { EolBadge, InitiativeStatusBadge, RiskBadge, SeverityIcon, StrategyBadge } from "@/components/badges";
 import { RiskRadar } from "@/components/charts/risk-radar";
 import { SegmentedBar } from "@/components/charts/segmented-bar";
+import { RunCostTile } from "@/components/dashboard/run-cost-tile";
 import { StatTile } from "@/components/dashboard/stat-tile";
 import { EolPlanNote } from "@/components/eol-plan";
 import { PageHeader } from "@/components/layout/page-header";
@@ -63,6 +64,8 @@ export default async function DashboardPage() {
           {kpis.criticalDependencies} critical · {kpis.applicationsAtRisk} applications at high or critical risk
         </StatTile>
       </div>
+
+      <RunCostTile costs={d.runCosts} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-5">
         <Card className="xl:col-span-3">
