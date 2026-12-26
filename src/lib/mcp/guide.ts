@@ -1,0 +1,72 @@
+import { z } from "zod";
+import { IMPORT_ORDER, RESOURCES } from "../api/resources";
+import { DELTA_META } from "../delta";
+import { STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
+import { CRITICALITY_FACTOR, EOL_STATUS_META, SEVERITY_WEIGHT } from "../risk";
+import { createSchema } from "./schemas";
+
+type Property = { description?: string; enum?: string[]; default?: unknown };
+
+const list = (entries: Record<string, string>) => Object.entries(entries).map(([name, text]) => `- **${name}**: ${text}`);
+
+/** Markdown reference generated from the schemas and rule tables, so it cannot drift from the code. */
+export function dataModelGuide(): string {
+  const collections = IMPORT_ORDER.flatMap((key) => {
+    const { properties, required = [] } = z.toJSONSchema(createSchema(key), { io: "input" }) as { properties: Record<string, Property>; required?: string[] };
+    return [
+      `### ${RESOURCES[key].label} (\`${RESOURCES[key].slug}\`)`,
+      "",
+      ...Object.entries(properties).map(([name, p]) => {
+        const facts = [
+          required.includes(name) ? "required" : null,
+          p.enum ? `one of: ${p.enum.join(", ")}` : null,
+          p.default !== undefined && p.default !== "" ? `default: ${p.default}` : null,
+        ].filter(Boolean);
+        return `- \`${name}\`: ${p.description}${facts.length ? ` (${facts.join("; ")})` : ""}`;
+      }),
+      "",
+    ];
+  });
+
+  return [
+    "# HorizonEA data model",
+    "",
+    "HorizonEA documents an application landscape, the technologies and IT assets it runs on, and the initiatives that move it from the current state (As-Is) to the target state (To-Be).",
+    "",
+    "## Collections",
+    "",
+    ...collections,
+    "## EOL status",
+    "",
+    ...list(Object.fromEntries(Object.entries(EOL_STATUS_META).map(([key, meta]) => [key, meta.label]))),
+    "",
+    "## Risk",
+    "",
+    "Findings come from the technologies an application uses, the assets it runs on (including their operating system), interfaces to retired or phased-out applications, an overdue planned EOL, and a phase-out without an open initiative. Retired applications carry no risk.",
+    "",
+    `Level = worst finding. Score = sum of severity weights (${Object.entries(SEVERITY_WEIGHT).map(([k, v]) => `${k} ${v}`).join(", ")}) times criticality factor (${Object.entries(CRITICALITY_FACTOR).map(([k, v]) => `${k} = ${v}`).join(", ")}).`,
+    "",
+    "## Impact",
+    "",
+    "analyze_impact follows who depends on whom over any number of steps. The caller of a Synchronous API depends on the called application. For every other integration pattern the receiver depends on the sender; with a Database Integration the owner of the database may depend on the reader as well. A bidirectional interface makes both sides depend on each other. Applications depend on their technologies and on the assets they run on, assets on their platform. The As-Is and the To-Be landscape are analysed separately, and retired applications are left out.",
+    "",
+    "## Delta",
+    "",
+    ...list(Object.fromEntries(Object.entries(DELTA_META).map(([key, meta]) => [key, `${meta.label}. ${meta.description}`]))),
+    "",
+    "## Run costs",
+    "",
+    "A cost line counts from validFrom to validTo, both days included; the yearly cost of an application is the sum of the lines valid today. No valid line means that the cost is unknown, not zero; a line of 0 says that it costs nothing. When an amount changes, end the line and add a new one. Imports match a line by application, category and validFrom.",
+    "",
+    "An initiative compares the applications it maps from with those it maps to: before = the day it started, or today if it has not; after = the day after the target completion, or today once that has passed. Payback = budget divided by the yearly savings. It is not calculated while a cost is missing or when run costs do not fall.",
+    "",
+    "## Migration strategies",
+    "",
+    ...list(STRATEGY_DESCRIPTIONS),
+    "",
+    "## Standardization status",
+    "",
+    ...list(STANDARDIZATION_DESCRIPTIONS),
+    "",
+  ].join("\n");
+}

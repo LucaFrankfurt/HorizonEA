@@ -17,6 +17,10 @@ const tech = (id: string, over: Partial<Technology> = {}): Technology => ({
   extendedSupportEndDate: null,
   standardizationStatus: "Approved",
   notes: null,
+  eolProduct: null,
+  eolCycle: null,
+  eolCheckedAt: null,
+  revision: 1,
   createdAt: ts,
   updatedAt: ts,
   ...over,
@@ -33,6 +37,7 @@ const app = (id: string, over: Partial<Application> = {}): Application => ({
   goLiveDate: null,
   plannedEolDate: null,
   hostingModel: "Cloud",
+  revision: 1,
   createdAt: ts,
   updatedAt: ts,
   ...over,
@@ -47,6 +52,7 @@ const asset = (id: string, over: Partial<Asset> = {}): Asset => ({
   owner: null,
   eolDate: null,
   description: null,
+  revision: 1,
   createdAt: ts,
   updatedAt: ts,
   ...over,
@@ -65,7 +71,7 @@ function model(partial: Partial<PortfolioModel>): PortfolioModel {
     ...partial,
   };
 }
-const link = (applicationId: string, technologyId: string) => ({ id: `${applicationId}-${technologyId}`, applicationId, technologyId, usage: null, createdAt: ts, updatedAt: ts });
+const link = (applicationId: string, technologyId: string) => ({ id: `${applicationId}-${technologyId}`, applicationId, technologyId, usage: null, revision: 1, createdAt: ts, updatedAt: ts });
 
 describe("eolStatus thresholds", () => {
   it("classifies relative to today", () => {
@@ -103,7 +109,7 @@ describe("assessPortfolio", () => {
       applications: [app("a1")],
       technologies: [tech("os", { category: "Operating System", standardizationStatus: "Prohibited" })],
       assets: [asset("srv", { operatingSystemId: "os", eolDate: "2027-03-01" })],
-      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, createdAt: ts, updatedAt: ts }],
+      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, revision: 1, createdAt: ts, updatedAt: ts }],
     });
     const risk = assessPortfolio(m, TODAY).get("a1")!;
     assert.equal(risk.level, "critical");

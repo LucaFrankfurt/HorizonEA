@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Gantt, LegendItem, type GanttRow, type GanttSegment } from "@/components/charts/gantt";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
 import { Card } from "@/components/ui/card";
+import { useUrlFlag, useUrlState } from "@/components/url-state";
 import { addMonths } from "@/lib/dates";
 import { TECH_CATEGORIES } from "@/lib/domain";
 import { eolStatus, EOL_STATUS_META, type EolStatus } from "@/lib/risk";
@@ -92,13 +93,24 @@ function buildSegments(item: LifecycleItem, today: string, rangeStart: string, r
   return { segments, status };
 }
 
+const KINDS: LifecycleItem["kind"][] = ["Technology", "Application", "Asset"];
+const SUPPORT_FILTERS: Record<string, EolStatus[]> = {
+  "Past or within 12 months": ["expired", "extended", "within6", "within12"],
+  Past: ["expired", "extended"],
+  "Within 6 months": ["within6"],
+  "Within 12 months": ["within6", "within12"],
+};
+
 export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; today: string }) {
-  const [kinds, setKinds] = useState<Record<LifecycleItem["kind"], boolean>>({ Technology: true, Application: true, Asset: false });
-  const [range, setRange] = useState(1);
-  const [q, setQ] = useState("");
-  const [category, setCategory] = useState("");
-  const [inUseOnly, setInUseOnly] = useState(true);
-  const [atRiskOnly, setAtRiskOnly] = useState(false);
+  const [shown, setShown] = useUrlState<string>("show", "Technology,Application");
+  const kinds = useMemo(() => Object.fromEntries(KINDS.map((k) => [k, shown.split(",").includes(k)])) as Record<LifecycleItem["kind"], boolean>, [shown]);
+  const setKind = (kind: LifecycleItem["kind"], on: boolean) => setShown(KINDS.filter((k) => (k === kind ? on : kinds[k])).join(",") || "none");
+  const [rangeLabel, setRange] = useUrlState("range", RANGES[1].label, RANGES.map((r) => r.label));
+  const range = RANGES.findIndex((r) => r.label === rangeLabel);
+  const [q, setQ] = useUrlState("q");
+  const [category, setCategory] = useUrlState("category");
+  const [inUseOnly, setInUseOnly] = useUrlFlag("inUse", true);
+  const [support, setSupport] = useUrlState<string>("support", "", Object.keys(SUPPORT_FILTERS));
 
   const year = Number(today.slice(0, 4));
   const rangeStart = `${year - RANGES[range].back}-01-01`;
@@ -114,7 +126,7 @@ export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; to
       if (category && item.kind !== "Technology") continue;
       if (inUseOnly && !item.inUse) continue;
       const { segments, status } = buildSegments(item, today, rangeStart, rangeEnd);
-      if (atRiskOnly && !(status === "expired" || status === "extended" || status === "within6" || status === "within12")) continue;
+      if (support && !SUPPORT_FILTERS[support]?.includes(status)) continue;
       out.push({
         id: `${item.kind}-${item.id}`,
         group: GROUP[item.kind],
@@ -129,17 +141,18 @@ export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; to
       });
     }
     return out.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
-  }, [items, kinds, q, category, inUseOnly, atRiskOnly, today, rangeStart, rangeEnd]);
+  }, [items, kinds, q, category, inUseOnly, support, today, rangeStart, rangeEnd]);
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
         <SearchInput value={q} onChange={setQ} placeholder="Search…" />
         <FilterSelect label="Technology categories" value={category} onChange={setCategory} options={TECH_CATEGORIES} />
+        <FilterSelect label="Support dates" value={support} onChange={setSupport} options={Object.keys(SUPPORT_FILTERS)} />
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          {(Object.keys(kinds) as LifecycleItem["kind"][]).map((k) => (
+          {KINDS.map((k) => (
             <label key={k} className="flex items-center gap-1.5">
-              <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={kinds[k]} onChange={(e) => setKinds({ ...kinds, [k]: e.target.checked })} />
+              <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={kinds[k]} onChange={(e) => setKind(k, e.target.checked)} />
               {GROUP[k]}
             </label>
           ))}
@@ -148,10 +161,6 @@ export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; to
             <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={inUseOnly} onChange={(e) => setInUseOnly(e.target.checked)} />
             In use only
           </label>
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" className="size-4 accent-[var(--primary)]" checked={atRiskOnly} onChange={(e) => setAtRiskOnly(e.target.checked)} />
-            EOL warnings only
-          </label>
         </div>
         <div className="inline-flex rounded-lg border bg-muted p-0.5 lg:ml-auto" role="radiogroup" aria-label="Time range">
           {RANGES.map((r, i) => (
@@ -159,7 +168,7 @@ export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; to
               key={r.label}
               role="radio"
               aria-checked={range === i}
-              onClick={() => setRange(i)}
+              onClick={() => setRange(r.label)}
               className={cn(
                 "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium",
                 range === i ? "bg-card shadow-sm" : "text-muted-foreground hover:text-foreground",

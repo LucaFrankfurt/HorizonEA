@@ -47,6 +47,12 @@ export function formatMonth(iso: string): string {
   return `${MONTHS[m - 1]} ${y}`;
 }
 
+/** A point in time, e.g. "26 Dec 2026, 14:03 UTC". */
+export function formatTimestamp(value: Date | string): string {
+  const iso = new Date(value).toISOString();
+  return `${formatDate(iso.slice(0, 10))}, ${iso.slice(11, 16)} UTC`;
+}
+
 /** Human friendly relative description, e.g. "in 3 months" / "14 days ago". */
 export function relativeFromToday(iso: string, today: string): string {
   const days = daysBetween(today, iso);
@@ -59,14 +65,15 @@ export function relativeFromToday(iso: string, today: string): string {
   return days > 0 ? `in ${text}` : `${text} ago`;
 }
 
-export const isISODate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parseISO(value));
+/** True for an existing calendar day; `2027-02-30` is not one. */
+export const isISODate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parseISO(value)) && toISO(parseISO(value)) === value;
 
 /** Normalises loosely formatted dates from CSV/JSON (e.g. `2027-1-5`, `2027-01-05T00:00:00Z`). */
 export function normalizeDate(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   if (!text) return null;
-  const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ]\d{2}:.*)?$/);
   if (match) {
     return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
   }

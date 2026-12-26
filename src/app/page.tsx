@@ -3,16 +3,43 @@ import Link from "next/link";
 import { EolBadge, InitiativeStatusBadge, RiskBadge, SeverityIcon, StrategyBadge } from "@/components/badges";
 import { RiskRadar } from "@/components/charts/risk-radar";
 import { SegmentedBar } from "@/components/charts/segmented-bar";
+import { RunCostTile } from "@/components/dashboard/run-cost-tile";
 import { StatTile } from "@/components/dashboard/stat-tile";
+import { EolPlanNote } from "@/components/eol-plan";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, formatMonth, relativeFromToday } from "@/lib/dates";
-import { buildDashboard } from "@/lib/data/dashboard";
+import { buildDashboard, type EolGap } from "@/lib/data/dashboard";
 import { loadModel } from "@/lib/data/model";
 import { DELTA_META, type DeltaStatus } from "@/lib/delta";
 import { formatCurrency } from "@/lib/utils";
 
 const KIND_HREF = { technology: "/technologies", asset: "/assets", application: "/applications" } as const;
+
+const SHOWN_GAPS = 8;
+
+function GapList({ gaps }: { gaps: EolGap[] }) {
+  return (
+    <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+      {gaps.map((g) => (
+        <li key={`${g.kind}-${g.id}`} className="flex flex-col gap-0.5 border-b py-2">
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Link href={`${KIND_HREF[g.kind]}/${g.id}`} className="text-sm font-medium hover:text-primary hover:underline">
+              {g.name}
+            </Link>
+            <span className="tabular text-xs text-muted-foreground">support until {formatDate(g.supportEnd)}</span>
+          </span>
+          <EolPlanNote label={g.kind === "technology" ? "Replacement" : "Plan"} plan={g.plan} />
+          {g.kind !== "application" && (
+            <span className="text-xs text-muted-foreground">
+              {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not covered in time
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default async function DashboardPage() {
   const model = await loadModel();
@@ -37,7 +64,7 @@ export default async function DashboardPage() {
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Active applications" value={kpis.activeApplications} icon={<AppWindow />} href="/applications">
+        <StatTile label="Active applications" value={kpis.activeApplications} icon={<AppWindow />} href="/applications?mode=delta&lifecycle=Active">
           {kpis.phaseOutApplications} in phase-out · {kpis.plannedApplications} planned · {kpis.totalApplications} total
         </StatTile>
         <StatTile
@@ -45,11 +72,11 @@ export default async function DashboardPage() {
           value={kpis.eolWithin6}
           icon={<CalendarClock />}
           accent="var(--status-warning)"
-          href="/technologies/timeline"
+          href={`/technologies/timeline?${new URLSearchParams({ show: "Technology,Application,Asset", support: "Within 6 months" })}`}
         >
           {kpis.eolWithin12} within 12 months · <span className="text-foreground">{kpis.pastEolInUse} past EOL still in use</span>
         </StatTile>
-        <StatTile label="Active migration initiatives" value={kpis.activeInitiatives} icon={<Route />} href="/transformations">
+        <StatTile label="Active migration initiatives" value={kpis.activeInitiatives} icon={<Route />} href="/transformations?status=In+Progress">
           {kpis.blockedInitiatives} blocked · {formatCurrency(kpis.inFlightBudget, true)} budget in flight
         </StatTile>
         <StatTile
@@ -57,11 +84,13 @@ export default async function DashboardPage() {
           value={kpis.highRiskDependencies}
           icon={<ShieldAlert />}
           accent="var(--status-critical)"
-          href="/landscape"
+          href="/applications?mode=delta&lifecycle=Operational&risk=High+or+critical&sort=risk"
         >
           {kpis.criticalDependencies} critical · {kpis.applicationsAtRisk} applications at high or critical risk
         </StatTile>
       </div>
+
+      <RunCostTile costs={d.runCosts} />
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-5">
         <Card className="xl:col-span-3">
@@ -103,7 +132,7 @@ export default async function DashboardPage() {
               ))}
             </ol>
             {d.radar.length > 8 && (
-              <Link href="/applications" className="mt-2 inline-block text-xs text-primary hover:underline">
+              <Link href="/applications?mode=delta&lifecycle=Operational&risk=With+findings&sort=risk" className="mt-2 inline-block text-xs text-primary hover:underline">
                 View all {d.radar.length} applications with findings →
               </Link>
             )}
@@ -155,6 +184,7 @@ export default async function DashboardPage() {
                 segments={(["new", "modified", "removed", "unchanged"] as DeltaStatus[]).map((k) => ({
                   label: DELTA_META[k].label,
                   value: deltaCounts[k],
+                  href: `/applications?mode=delta&lifecycle=All+except+retired&change=${DELTA_META[k].label}`,
                   color: { new: "var(--status-good)", modified: "var(--status-warning)", removed: "var(--status-critical)", unchanged: "var(--status-neutral)" }[k],
                 }))}
               />
@@ -168,10 +198,10 @@ export default async function DashboardPage() {
               <SegmentedBar
                 unit="application"
                 segments={[
-                  { label: "Planned", value: d.distributions.lifecycle.Planned ?? 0, color: "var(--status-info)" },
-                  { label: "Active", value: d.distributions.lifecycle.Active ?? 0, color: "var(--status-good)" },
-                  { label: "Phase-Out", value: d.distributions.lifecycle["Phase-Out"] ?? 0, color: "var(--status-warning)" },
-                  { label: "Retired", value: d.distributions.lifecycle.Retired ?? 0, color: "var(--status-neutral)" },
+                  { label: "Planned", value: d.distributions.lifecycle.Planned ?? 0, color: "var(--status-info)", href: "/applications?mode=delta&lifecycle=Planned" },
+                  { label: "Active", value: d.distributions.lifecycle.Active ?? 0, color: "var(--status-good)", href: "/applications?mode=delta&lifecycle=Active" },
+                  { label: "Phase-Out", value: d.distributions.lifecycle["Phase-Out"] ?? 0, color: "var(--status-warning)", href: "/applications?mode=delta&lifecycle=Phase-Out" },
+                  { label: "Retired", value: d.distributions.lifecycle.Retired ?? 0, color: "var(--status-neutral)", href: "/applications?mode=delta&lifecycle=Retired" },
                 ]}
               />
             </CardContent>
@@ -184,16 +214,40 @@ export default async function DashboardPage() {
               <SegmentedBar
                 unit="technology"
                 segments={[
-                  { label: "Approved", value: d.distributions.standardization.Approved ?? 0, color: "var(--status-good)" },
-                  { label: "Containment", value: d.distributions.standardization.Containment ?? 0, color: "var(--status-mild)" },
-                  { label: "Sunset", value: d.distributions.standardization.Sunset ?? 0, color: "var(--status-serious)" },
-                  { label: "Prohibited", value: d.distributions.standardization.Prohibited ?? 0, color: "var(--status-critical)" },
+                  { label: "Approved", value: d.distributions.standardization.Approved ?? 0, color: "var(--status-good)", href: "/technologies?standard=Approved" },
+                  { label: "Containment", value: d.distributions.standardization.Containment ?? 0, color: "var(--status-mild)", href: "/technologies?standard=Containment" },
+                  { label: "Sunset", value: d.distributions.standardization.Sunset ?? 0, color: "var(--status-serious)", href: "/technologies?standard=Sunset" },
+                  { label: "Prohibited", value: d.distributions.standardization.Prohibited ?? 0, color: "var(--status-critical)", href: "/technologies?standard=Prohibited" },
                 ]}
               />
             </CardContent>
           </Card>
         </div>
       </div>
+
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle>End of life without a timely plan ({d.eolGaps.length})</CardTitle>
+          <CardDescription>
+            Past or within 12 months, in use, and no initiative replaces it or moves all its applications before support (including extended support) ends.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {d.eolGaps.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Every upcoming end of life is covered in time.</p>
+          ) : (
+            <>
+              <GapList gaps={d.eolGaps.slice(0, SHOWN_GAPS)} />
+              {d.eolGaps.length > SHOWN_GAPS && (
+                <details>
+                  <summary className="mt-3 w-fit cursor-pointer text-xs text-primary hover:underline">Show {d.eolGaps.length - SHOWN_GAPS} more</summary>
+                  <GapList gaps={d.eolGaps.slice(SHOWN_GAPS)} />
+                </details>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="mt-4">
         <CardHeader>

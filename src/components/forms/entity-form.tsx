@@ -1,9 +1,9 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect, Textarea } from "@/components/ui/input";
+import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
 import { cn } from "@/lib/utils";
 
@@ -146,9 +147,12 @@ export function FormFields({
   );
 }
 
+const revisionOf = (record: object | undefined) => (record as { revision?: number } | undefined)?.revision ?? 0;
+
 /**
  * Create / edit dialog driven by a field configuration. Posts to `endpoint`
  * (POST for create, PATCH when `recordId` is set) and refreshes the page.
+ * Renders nothing, not even the trigger, for people who may only read.
  */
 export function EntityFormDialog({
   trigger,
@@ -176,27 +180,64 @@ export function EntityFormDialog({
   wide?: boolean;
   submitLabel?: string;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
+  const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Values>(() => toValues(fields, initial));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  /** The stored record the form started from; replaced when a conflict brings a newer one. */
+  const [base, setBase] = useState<object | undefined>(initial);
+  const [conflict, setConflict] = useState(false);
+  /** What was saved here last. The page takes a moment to show it. */
+  const [saved, setSaved] = useState<object | undefined>();
 
   function onOpenChange(next: boolean) {
     if (next) {
-      setValues(toValues(fields, initial));
+      const latest = revisionOf(saved) > revisionOf(initial) ? saved : initial;
+      setValues(toValues(fields, latest));
+      setBase(latest);
       setErrors({});
+      setConflict(false);
     }
     setOpen(next);
   }
 
-  async function submit(e: React.FormEvent) {
+  /** Someone else saved first: keep what was edited here, take over the rest, and point out fields both changed. */
+  function rebase(current: Record<string, unknown>) {
+    const before = toValues(fields, base);
+    const theirs = toValues(fields, current);
+    const edited = fields.filter((f) => values[f.name] !== before[f.name]);
+    setValues({ ...theirs, ...Object.fromEntries(edited.map((f) => [f.name, values[f.name]])) });
+    const label = (f: FieldDef) => f.options?.find((o) => o.value === theirs[f.name])?.label ?? theirs[f.name];
+    setErrors(
+      Object.fromEntries(
+        edited
+          .filter((f) => theirs[f.name] !== before[f.name] && theirs[f.name] !== values[f.name])
+          .map((f) => [f.name, `Changed by someone else to: ${label(f) || "empty"}`]),
+      ),
+    );
+    setBase(current);
+    setConflict(true);
+  }
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The browser reports a half-typed date as empty, which would delete the stored one.
+    const incomplete = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input[name]")].filter((input) => input.validity.badInput);
+    if (incomplete.length) {
+      setErrors(Object.fromEntries(incomplete.map((input) => [input.name, input.type === "date" ? "Incomplete date" : "Not a number"])));
+      incomplete[0].focus();
+      return;
+    }
     setSaving(true);
     setErrors({});
     try {
       const payload: Record<string, unknown> = { ...extra };
+      const stored = recordId ? toValues(fields, base) : undefined;
       for (const f of fields) {
+        // An update sends only what was changed here.
+        if (stored && stored[f.name] === values[f.name] && (!f.visible || f.visible(values))) continue;
         if (f.visible && !f.visible(values)) {
           payload[f.name] = null;
           continue;
@@ -204,13 +245,15 @@ export function EntityFormDialog({
         payload[f.name] = values[f.name] === "" ? null : values[f.name];
       }
       const record = recordId
-        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload)
+        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload, { revision: revisionOf(base) || undefined })
         : await api<{ id: string }>("POST", endpoint, payload);
       toast.success(recordId ? "Changes saved" : `${title.replace(/^(New|Add) /, "")} created`);
       setOpen(false);
+      if (recordId) setSaved(record);
       onSaved?.(record);
-      router.refresh();
+      refresh();
     } catch (error) {
+      if (error instanceof RequestError && error.status === 412 && error.current) return rebase(error.current);
       if (error instanceof RequestError && error.issues) setErrors(error.issues);
       toast.error(error instanceof Error ? error.message : "Saving failed");
     } finally {
@@ -218,6 +261,7 @@ export function EntityFormDialog({
     }
   }
 
+  if (!canEdit) return null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
@@ -228,6 +272,12 @@ export function EntityFormDialog({
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
           <DialogBody>
+            {conflict && (
+              <p role="alert" className="mb-4 rounded-md border border-ring bg-accent px-3 py-2 text-sm">
+                Someone else changed this record while you were editing. Your changes are still here, the other fields now show the stored values. Check them, then
+                save again.
+              </p>
+            )}
             <FormFields
               fields={fields}
               values={values}

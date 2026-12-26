@@ -3,12 +3,14 @@
 import {
   AppWindow,
   ArrowDownUp,
+  Blocks,
   Cpu,
   LayoutDashboard,
   Menu,
   Network,
   Route,
   Server,
+  Settings,
   Telescope,
   X,
 } from "lucide-react";
@@ -16,7 +18,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { SavedViews } from "@/components/saved-views";
+import { CommandPalette } from "./command-palette";
 import { ThemeToggle } from "./theme";
+import { UserMenu, type SignedInUser } from "./user-menu";
 import { ViewModeSwitcher } from "./view-mode";
 
 export const NAV = [
@@ -24,9 +29,11 @@ export const NAV = [
   { href: "/applications", label: "Applications", icon: AppWindow },
   { href: "/technologies", label: "Technologies & EOL", icon: Cpu },
   { href: "/assets", label: "IT Assets", icon: Server },
+  { href: "/capabilities", label: "Capabilities", icon: Blocks },
   { href: "/landscape", label: "Landscape Map", icon: Network },
   { href: "/transformations", label: "Transformations", icon: Route },
   { href: "/import-export", label: "Import / Export", icon: ArrowDownUp },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -73,8 +80,10 @@ function Brand() {
   );
 }
 
-export function AppShell({ children, databaseLabel }: { children: React.ReactNode; databaseLabel: string }) {
+export function AppShell({ children, databaseLabel, user }: { children: React.ReactNode; databaseLabel: string; user: SignedInUser | null }) {
   const [open, setOpen] = useState(false);
+  // When a session ends while the app is open, the sign-in page arrives without a new layout.
+  if (usePathname() === "/login") return children;
   return (
     <div className="min-h-dvh lg:pl-60">
       {/* Desktop sidebar */}
@@ -100,7 +109,7 @@ export function AppShell({ children, databaseLabel }: { children: React.ReactNod
         </div>
       )}
 
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur sm:px-6">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b bg-background/85 px-3 min-[400px]:gap-2 min-[400px]:px-4 backdrop-blur sm:px-6">
         <button
           onClick={() => setOpen(true)}
           className="-ml-1 rounded-md p-1.5 hover:bg-muted lg:hidden"
@@ -109,10 +118,13 @@ export function AppShell({ children, databaseLabel }: { children: React.ReactNod
           <Menu className="size-5" />
         </button>
         <span className="hidden text-sm font-semibold min-[420px]:inline lg:hidden">HorizonEA</span>
-        <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-xs text-muted-foreground md:inline">Architecture state</span>
+        <div className="ml-auto flex items-center gap-1 min-[400px]:gap-2">
+          <CommandPalette pages={NAV} />
+          <SavedViews />
+          <span className="hidden text-xs text-muted-foreground xl:inline">Architecture state</span>
           <ViewModeSwitcher />
           <ThemeToggle />
+          {user && <UserMenu user={user} />}
         </div>
       </header>
       <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">{children}</main>

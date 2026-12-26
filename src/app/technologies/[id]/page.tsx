@@ -2,13 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
+import { RecordHistory } from "@/components/history/record-history";
+import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
+import { EolPlanNote } from "@/components/eol-plan";
+import { EolLookupButton } from "@/components/technologies/eol-lookup";
 import { TechnologyHeaderActions } from "@/components/technologies/technology-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { formatDate, relativeFromToday } from "@/lib/dates";
+import { addMonths, formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_DESCRIPTIONS } from "@/lib/domain";
+import { eolGapFinder, listEolEntries } from "@/lib/data/dashboard";
 import { loadModel } from "@/lib/data/model";
+import { eolLookupEnabled } from "@/lib/eol-lookup";
+import { planText } from "@/lib/eol-plan";
+import { impactByLandscape } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -43,6 +51,9 @@ export default async function TechnologyDetailPage({ params }: Props) {
   const items = model.initiativeItems.filter((i) => i.sourceTechnologyId === tech.id || i.targetTechnologyId === tech.id);
   const vendors = [...new Set(model.technologies.map((t) => t.vendor).filter(Boolean) as string[])].sort();
 
+  const entry = listEolEntries(model).find((e) => e.kind === "technology" && e.id === tech.id);
+  const gap = entry && eolGapFinder(model)(entry);
+
   const dates: [string, string | null][] = [
     ["Release", tech.releaseDate],
     ["Official EOL", tech.eolDate],
@@ -55,7 +66,12 @@ export default async function TechnologyDetailPage({ params }: Props) {
         breadcrumb={{ href: "/technologies", label: "Technologies & EOL" }}
         title={techLabel(tech)}
         description={`${tech.category}${tech.vendor ? ` · ${tech.vendor}` : ""}`}
-        actions={<TechnologyHeaderActions tech={tech} vendors={vendors} />}
+        actions={
+          <>
+            {eolLookupEnabled() && <EolLookupButton ids={[tech.id]} size="sm" />}
+            <TechnologyHeaderActions tech={tech} vendors={vendors} />
+          </>
+        }
       >
         <div className="flex flex-wrap gap-1.5">
           <EolBadge status={status} />
@@ -79,6 +95,25 @@ export default async function TechnologyDetailPage({ params }: Props) {
                 </span>
               </div>
             ))}
+            {gap && gap.date <= addMonths(today, 12) && (
+              <div className="flex flex-col gap-0.5">
+                <EolPlanNote label={gap.planOf === "replacement" ? "Replacement" : "Applications leave"} plan={gap.plan} />
+                {gap.uncovered.length > 0 && (
+                  <span className="text-xs text-muted-foreground">
+                    Not covered in time: {gap.uncovered.map((a) => `${a.name} (${planText(a.plan)})`).join(", ")}
+                  </span>
+                )}
+              </div>
+            )}
+            {tech.eolProduct && (
+              <p className="text-xs text-muted-foreground">
+                Source:{" "}
+                <a href={`https://endoflife.date/${encodeURIComponent(tech.eolProduct)}`} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  endoflife.date/{tech.eolProduct}
+                </a>
+                {tech.eolCheckedAt && `, taken over on ${formatDate(tech.eolCheckedAt.toISOString().slice(0, 10))}`}
+              </p>
+            )}
             {tech.notes && <p className="text-sm text-muted-foreground">{tech.notes}</p>}
           </CardContent>
         </Card>
@@ -188,7 +223,10 @@ export default async function TechnologyDetailPage({ params }: Props) {
             )}
           </CardContent>
         </Card>
+
+        <ImpactCard noun="technology" impact={impactByLandscape(model, { type: "technology", id: tech.id })} className={hosts.length > 0 ? "xl:col-span-3" : "xl:col-span-2"} />
       </div>
+      <RecordHistory id={tech.id} />
     </>
   );
 }

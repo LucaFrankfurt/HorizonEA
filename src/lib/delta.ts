@@ -32,7 +32,7 @@ export function visibleInMode(state: ArchitectureState, mode: ViewMode): boolean
   return state === "To-Be" || state === "Both";
 }
 
-const TRANSFORMING_STRATEGIES = new Set(["Rehost", "Replatform", "Refactor", "Replace"]);
+export const TRANSFORMING_STRATEGIES: ReadonlySet<string> = new Set(["Rehost", "Replatform", "Refactor", "Replace"]);
 
 /**
  * Applications present in both states are "modified" when an open initiative

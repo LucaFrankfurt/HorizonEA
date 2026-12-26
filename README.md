@@ -8,7 +8,9 @@
 | --- | --- |
 | ![Landscape map](docs/screenshots/landscape-delta.jpg) | ![Kanban board](docs/screenshots/transformations-board.jpg) |
 
-![Lifecycle timeline](docs/screenshots/lifecycle-timeline.jpg)
+| Lifecycle timeline | Business capability map |
+| --- | --- |
+| ![Lifecycle timeline](docs/screenshots/lifecycle-timeline.jpg) | ![Capability map](docs/screenshots/capabilities.jpg) |
 
 ---
 
@@ -18,12 +20,16 @@
 - [Tech stack](#tech-stack)
 - [Quick start (local)](#quick-start-local)
 - [Docker deployment](#docker-deployment) · [Deploy with Coolify](#deploy-with-coolify)
+- [Users and sign-in](#users-and-sign-in)
 - [Configuration](#configuration)
 - [npm scripts](#npm-scripts)
 - [Domain model](#domain-model)
 - [How risk, EOL and delta are calculated](#how-risk-eol-and-delta-are-calculated)
+- [Planning tools](#planning-tools): EOL dates, impact, completing an initiative, capabilities, run costs
+- [Change history and webhooks](#change-history-and-webhooks)
 - [Import & export](#import--export)
 - [REST API](#rest-api)
+- [MCP server](#mcp-server)
 - [Project structure](#project-structure)
 - [Operational notes](#operational-notes)
 
@@ -31,14 +37,19 @@
 
 | Area | What you get |
 | --- | --- |
-| **Executive dashboard** | KPI tiles (active applications, EOL warnings in the next 6 / 12 months, active & blocked initiatives, high-risk dependencies), **Risk Radar** (rings = severity, sectors = business domain, dot size = criticality), top risks, upcoming EOL list, As-Is → To-Be delta and portfolio distributions. |
-| **As-Is / To-Be / Delta switcher** | Global toggle in the header (persisted in a cookie). Tables, interface lists and the landscape map show the current state, the target state, or a diff that highlights systems and interfaces being **introduced**, **modified** or **decommissioned**. |
-| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, deployments, interfaces (inbound/outbound) and related initiatives – all editable in place. |
-| **Technologies & EOL** | Technology catalog with vendor lifecycle dates and standardization status (*Approved → Containment → Sunset → Prohibited*), plus a **Gantt-style lifecycle timeline** for technologies, applications and assets with warning thresholds (amber within 6 months, red past EOL, hatched extended support / use past end of support). |
+| **Executive dashboard** | KPI tiles (active applications, EOL warnings in the next 6 / 12 months, active & blocked initiatives, high-risk dependencies), **Risk Radar** (rings = severity, sectors = business domain, dot size = criticality), top risks, upcoming EOL dates and those **without a timely plan**, run costs, As-Is → To-Be delta and portfolio distributions. Every figure opens the matching list. |
+| **As-Is / To-Be / Delta switcher** | Global toggle in the header. Tables, interface lists, the capability map and the landscape map show the current state, the target state, or a diff that highlights systems and interfaces being **introduced**, **modified** or **decommissioned**. |
+| **Search and views** | **Ctrl/Cmd+K** finds records of every type and runs frequent commands. Filters, sorting and the architecture state are part of the address: send a link, or save the view under a name for everyone. |
+| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, deployments, interfaces (inbound/outbound), impact, capabilities, run costs, related initiatives and change history – all editable in place. |
+| **Technologies & EOL** | Technology catalog with vendor lifecycle dates and standardization status (*Approved → Containment → Sunset → Prohibited*), plus a **Gantt-style lifecycle timeline** for technologies, applications and assets with warning thresholds (amber within 6 months, red past EOL, hatched extended support / use past end of support). Dates can be [looked up at endoflife.date](#eol-dates). |
 | **IT Assets** | Servers, clusters, cloud accounts, network & storage – with environment, location, OS/platform (linked to the catalog, so assets inherit OS EOL risk) and hardware end of support. |
-| **Landscape map** | React Flow dependency graph with auto-layout (data-flow or domain lanes), filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers, neighbourhood highlighting and a details panel. |
-| **Transformations** | Drag-and-drop **Kanban board** (Backlog / In Progress / Blocked / Completed), **roadmap timeline** with phases and milestones, and initiative pages with As-Is → To-Be mappings (applications *and* technologies), strategy (Rehost, Replatform, Refactor, Replace, Retire, Retain), budget, effort and risk notes. |
-| **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. |
+| **Landscape map** | React Flow dependency graph with auto-layout (data-flow or domain lanes), filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers, neighbourhood or [impact](#impact-analysis) highlighting and a details panel. |
+| **Transformations** | Drag-and-drop **Kanban board** (Backlog / In Progress / Blocked / Completed), **roadmap timeline** with phases and milestones, and initiative pages with As-Is → To-Be mappings (applications *and* technologies), strategy (Rehost, Replatform, Refactor, Replace, Retire, Retain), budget, effort, risk notes, and run costs before and after with the payback time. [Completing an initiative](#completing-an-initiative) carries its result over into the current landscape. |
+| **Capabilities** | [Business capability map](#capabilities) with any number of levels: which applications support what the business does, where support is missing, duplicated or at risk. |
+| **Users and roles** | [Single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
+| **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
+| **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 42 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -49,7 +60,8 @@
 - **PGlite** (PostgreSQL compiled to WASM) as the zero-dependency local database
 - **React Flow (`@xyflow/react`) + dagre** for the landscape map; custom SVG/HTML for the risk radar and Gantt timelines
 - **Zod** for request / import validation, **PapaParse** for CSV
-- Node's built-in test runner (via `tsx`) for unit & integration tests
+- **MCP TypeScript SDK v2** for the MCP endpoint, **openid-client** and **jose** for sign-in
+- Node's built-in test runner (via `tsx`) for unit & integration tests, **Playwright** with axe for end-to-end tests
 
 > **Why PGlite instead of SQLite?** The brief asked for PostgreSQL with an optional zero-dependency local mode. PGlite *is* PostgreSQL (17), embedded in-process via WASM and persisted to a local folder – so local development uses exactly the same SQL dialect, enums, constraints and migrations as production. There is no second schema to keep in sync and no native module to compile.
 
@@ -99,6 +111,8 @@ npm run build
 npm run start
 ```
 
+A production build needs a login: set `ADMIN_EMAIL` and `ADMIN_PASSWORD`, [single sign-on or a shared password](#users-and-sign-in) in `.env`. Without one it shows a setup page instead of data. To try it on your own machine only, use `AUTH_DISABLED=true`.
+
 ## Docker deployment
 
 The repository ships a multi-stage `Dockerfile` (Next.js standalone output, non-root user, health check) and a `docker-compose.yml` with the application, **PostgreSQL 17** and a persistent volume. The compose file is written for [Coolify](#deploy-with-coolify): it publishes **no host ports** and takes its secrets from generated variables. On a plain Docker host, add `docker-compose.local.yml`, which publishes the port and supplies local defaults.
@@ -109,7 +123,7 @@ The repository ships a multi-stage `Dockerfile` (Next.js standalone output, non-
 cp .env.example .env
 ```
 
-Set `SERVICE_PASSWORD_POSTGRES` (database password) and optionally `SERVICE_PASSWORD_LOGIN` (enables the login) in `.env`, then:
+In `.env`, set `SERVICE_PASSWORD_POSTGRES` (database password) and a login: `ADMIN_EMAIL` and `ADMIN_PASSWORD` for user accounts, or `SERVICE_PASSWORD_LOGIN` for one shared password. Then:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
@@ -134,7 +148,7 @@ docker build -t horizon-ea .
 ```
 
 ```bash
-docker run -d -p 3000:3000 -v horizon-data:/app/data -e BASIC_AUTH_PASSWORD=change-me horizon-ea
+docker run -d -p 3000:3000 -v horizon-data:/app/data -e ADMIN_EMAIL=you@example.com -e ADMIN_PASSWORD=<password> horizon-ea
 ```
 
 ### Deploy with Coolify
@@ -142,12 +156,52 @@ docker run -d -p 3000:3000 -v horizon-data:/app/data -e BASIC_AUTH_PASSWORD=chan
 1. In Coolify create a new resource from this Git repository and choose the **Docker Compose** build pack. Keep the compose location `/docker-compose.yml` and select the branch to deploy (e.g. `main`).
 2. Coolify reads the compose file and fills in the **Environment Variables** tab:
    - `SERVICE_PASSWORD_POSTGRES` – generated database password (the database is only reachable from the app container).
-   - `SERVICE_PASSWORD_LOGIN` – generated password for the HTTP Basic Auth login. The user name is `admin` (change it with `BASIC_AUTH_USER`). To run without a login, remove the `BASIC_AUTH_PASSWORD` line from `docker-compose.yml`.
-   - `SEED_DEMO_DATA` (default `true`), `ALLOW_DEMO_RESET` (default `true`), `NEXT_PUBLIC_CURRENCY` (default `EUR`).
+   - `SERVICE_PASSWORD_LOGIN` – generated password for one shared login with all rights. The user name is `admin` (change it with `BASIC_AUTH_USER`).
+   - For user accounts instead, add `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or `APP_URL` and the `OIDC_…` variables for [single sign-on](#users-and-sign-in). The shared login then keeps working for scripts only.
+   - `SERVICE_PASSWORD_MCP` – generated read-write token for the [MCP endpoint](#mcp-server). Add `MCP_READ_TOKEN` yourself if you want a read-only one.
+   - `SEED_DEMO_DATA` (default `true`), `ALLOW_DEMO_RESET` and `ALLOW_REPLACE_IMPORT` (default `false`; an instance deployed earlier may still have `ALLOW_DEMO_RESET=true` stored), `NEXT_PUBLIC_CURRENCY` (default `EUR`).
 3. Domain: `SERVICE_URL_APP_3000` tells Coolify to route the resource's domain to port 3000 of the `app` service. With a wildcard domain configured, Coolify generates one; otherwise enter your own for the `app` service including the internal port, e.g. `https://ea.example.com:3000`. Visitors still use normal HTTPS.
 4. Deploy. Both containers have health checks; `/api/health` stays reachable without login so the check works. The `postgres-data` volume keeps the data across deployments.
 
 > PostgreSQL only applies the password when its volume is first created. If you change `SERVICE_PASSWORD_POSTGRES` later, change it inside the database as well (or delete the volume to start over).
+
+## Users and sign-in
+
+What protects an instance follows from its settings:
+
+| Settings | Result |
+| --- | --- |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | **Single sign-on** with any OpenID Connect provider (Entra ID, Keycloak, Google, …) and an account for each person |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | **Local accounts**: the first admin is created once and adds the others. Can be combined with single sign-on |
+| `BASIC_AUTH_PASSWORD` alone | One **shared login** with all rights. Next to accounts it keeps working for scripts |
+| none of them | Development: open. Production: a page that explains what to set, and `503` from the API, unless `AUTH_DISABLED=true` |
+
+| Role | May |
+| --- | --- |
+| Viewer | read and export everything |
+| Editor | also create, change, delete and import records |
+| Admin | also replace or reset all data, manage users, API tokens and webhooks |
+
+**Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, add `ADMIN_PASSWORD` and sign in with it.
+
+**Users** (Settings → Users): add people, change roles, set passwords, deactivate. Changes count from the next request. The last active admin cannot be removed. A session ends after 7 days without a visit and after 30 days in any case.
+
+**API tokens** (Settings → API tokens) are for scripts and AI assistants, with a role and an optional end date. A token is shown once:
+
+```bash
+curl -H "Authorization: Bearer hea_…" https://ea.example.com/api/applications
+```
+
+### Sign-in from an MCP client
+
+With single sign-on, MCP clients such as claude.ai need only the URL `https://ea.example.com/api/mcp`. They find your identity provider by themselves, the person signs in, and the connection has the role and the name of that person. Requirements:
+
+- `APP_URL` is set.
+- The provider issues access tokens as JWT with the audience `https://ea.example.com/api/mcp`. If it uses another audience, set `MCP_OAUTH_AUDIENCE`, and `MCP_OAUTH_SCOPES` if the client has to request a certain scope.
+- The provider lets clients register automatically. Otherwise register one and enter its client ID in the connector.
+- If the access token contains no e-mail address, the person signs in to HorizonEA in the browser once before the first connection.
+
+API tokens, `MCP_TOKEN`, `MCP_READ_TOKEN` and the shared login still work.
 
 ## Configuration
 
@@ -159,12 +213,33 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `PGLITE_DATA_DIR` | `./data/pglite` (`/app/data/pglite` in Docker) | Storage folder of the embedded database. |
 | `DATABASE_POOL_SIZE` | `10` | Max PostgreSQL connections. |
 | `SEED_DEMO_DATA` | `true` for PGlite, `false` for PostgreSQL | Load demo data when the app starts against a **brand-new** database. |
-| `ALLOW_DEMO_RESET` | `true` | Enables “Reset demo data” / “Clear all data” and `POST /api/demo-data`. Set to `false` on shared instances. |
-| `NEXT_PUBLIC_CURRENCY` | `EUR` | Currency for budgets (build-time for client components; a Docker build arg). |
+| `ALLOW_DEMO_RESET` | `true` with the embedded database, `false` with `DATABASE_URL` | Lets admins use “Reset to demo data” / “Clear all data” and `POST /api/demo-data`. On only for `true`. |
+| `ALLOW_REPLACE_IMPORT` | `true` with the embedded database, `false` with `DATABASE_URL` | Lets admins run imports that replace everything, e.g. to restore a snapshot. On only for `true`. |
+| `NEXT_PUBLIC_CURRENCY` | `EUR` | Currency for budgets and run costs (build-time for client components; a Docker build arg). |
 | `MIGRATIONS_DIR` | `./drizzle` | Location of the SQL migrations. |
-| `BASIC_AUTH_PASSWORD` / `BASIC_AUTH_USER` | – / `admin` | Enables HTTP Basic Auth for the UI and API when a password is set (`/api/health` stays open). |
-| `SERVICE_PASSWORD_POSTGRES` / `SERVICE_PASSWORD_LOGIN` | generated by Coolify | docker compose: database password and login password (mapped to `BASIC_AUTH_PASSWORD`). Set them in `.env` for local compose runs. |
+| `APP_URL` | the forwarded host | Public address, e.g. `https://ea.example.com`. Needed for single sign-on and for MCP clients that sign in. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | – | First admin (password: at least 8 characters), created once while there is no account; switches on user accounts. With single sign-on the password may be left out: the person then signs in with this verified address. |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OpenID Connect provider and client. Together they switch on single sign-on and user accounts. |
+| `OIDC_SCOPES` | `openid profile email` | Scopes requested at sign-in. |
+| `OIDC_DEFAULT_ROLE` | `viewer` | Role of new accounts, and of everyone the role claim gives no role. |
+| `OIDC_TRUST_EMAIL` | `false` | `true` links people to prepared accounts by e-mail address although the provider does not confirm addresses. |
+| `OIDC_ROLE_CLAIM` | – | Claim that decides the role at every sign-in, by name or path, e.g. `groups` or `realm_access.roles`. Unset: admins assign roles in HorizonEA. |
+| `OIDC_ADMIN_VALUES` / `OIDC_EDITOR_VALUES` / `OIDC_VIEWER_VALUES` | `admin` / `editor` / `viewer` | Comma-separated claim values for each role. |
+| `BASIC_AUTH_PASSWORD` / `BASIC_AUTH_USER` | – / `admin` | One shared login (HTTP Basic Auth) with all rights. Next to user accounts it works for scripts only. |
+| `TRUSTED_PROXIES` | `1` | Number of proxies in front of the app, e.g. `2` for a CDN and Traefik. The limit on failed sign-ins uses the address they report. |
+| `AUTH_DISABLED` | `false` | `true` lets a production instance run without a login. Only behind an access control of your own. |
+| `MCP_TOKEN` | – | Shared bearer token for read-write access to the [MCP endpoint](#mcp-server). |
+| `MCP_READ_TOKEN` | – | Shared bearer token for read-only access to the MCP endpoint. |
+| `MCP_ALLOWED_ORIGINS` | – | Extra host names (comma-separated) of web pages that may call the MCP endpoint without a token. `localhost` is always allowed; pages that send a token are not restricted. |
+| `MCP_ENABLED` | `true` | Set to `false` to switch the MCP endpoint off. |
+| `MCP_OAUTH_AUDIENCE` / `MCP_OAUTH_SCOPES` | `<APP_URL>/api/mcp` / `OIDC_SCOPES` | Audience that access tokens must carry, and scopes that MCP clients are told to request. |
+| `EOL_LOOKUP` | `true` | `false` switches off the lookup at endoflife.date, e.g. for offline installations. |
+| `EOL_DIGEST` | `true` | `false` stops the server from sending the end-of-life digest by itself. |
+| `WEBHOOK_ALLOW_PRIVATE` | `false` | `true` allows webhook receivers on private and loopback addresses. |
+| `SERVICE_PASSWORD_POSTGRES` / `SERVICE_PASSWORD_LOGIN` / `SERVICE_PASSWORD_MCP` | generated by Coolify | docker compose: database password, login password (mapped to `BASIC_AUTH_PASSWORD`) and MCP token (mapped to `MCP_TOKEN`). Set them in `.env` for local compose runs. |
 | `APP_PORT` | `3000` | Host port used by `docker-compose.local.yml`. |
+
+Behind an outgoing HTTP proxy, start the server with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` in its environment (Node.js 22.21 or later; `.env` is read too late for this). The EOL lookup and the identity provider then go through the proxy; webhooks always connect directly.
 
 ## npm scripts
 
@@ -173,13 +248,17 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `npm run dev` | Development server with hot reload |
 | `npm run build` / `npm run start` | Production build / server |
 | `npm run typecheck` / `npm run lint` | TypeScript and ESLint checks |
-| `npm test` | Unit and integration tests (risk engine, validation, delta logic, import/export against an in-memory PostgreSQL) |
+| `npm test` / `npm run test:coverage` | Unit and integration tests against an in-memory PostgreSQL; the second one also checks the coverage of `src/lib` |
+| `npm run test:e2e` | End-to-end and accessibility tests in Chromium against the production build (`npm run build` and `npx playwright install chromium` first) |
 | `npm run db:generate` | Generate a new SQL migration after changing `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply pending migrations |
 | `npm run db:seed` | Load demo data into an empty database (`npm run db:reset` wipes and re-seeds) |
 | `npm run db:studio` | Drizzle Studio (requires `DATABASE_URL`) |
+| `npx tsx scripts/mcp.ts` | [MCP server over stdio](#local-stdio-server) (requires `DATABASE_URL`) |
 
-> The embedded database can only be opened by **one process at a time**. Stop `npm run dev` before running `db:*` scripts against PGlite – or use **Import / Export → Reset to demo data** in the running app.
+The `db:*` scripts read `.env` like the app and print which database they use.
+
+> The embedded database can only be opened by **one process at a time**; a second one stops with a message instead of losing data. Stop `npm run dev` before running `db:*` scripts against it – or use **Import / Export → Reset to demo data** in the running app.
 
 ## Domain model
 
@@ -196,6 +275,10 @@ erDiagram
     INITIATIVE  ||--o{ INITIATIVE_PHASE : "phases / milestones"
     APPLICATION |o--o{ INITIATIVE_ITEM : "source / target"
     TECHNOLOGY  |o--o{ INITIATIVE_ITEM : "source / target"
+    CAPABILITY  |o--o{ CAPABILITY : "part of"
+    CAPABILITY  ||--o{ APPLICATION_CAPABILITY : "supported by"
+    APPLICATION ||--o{ APPLICATION_CAPABILITY : supports
+    APPLICATION ||--o{ APPLICATION_COST : costs
 
     APPLICATION {
         uuid id
@@ -268,6 +351,24 @@ erDiagram
         enum status
         int sort_order
     }
+    CAPABILITY {
+        uuid id
+        text name
+        uuid parent_id
+        int sort_order
+    }
+    APPLICATION_CAPABILITY {
+        uuid id
+        enum support_level
+        text notes
+    }
+    APPLICATION_COST {
+        uuid id
+        enum category
+        int annual_amount
+        date valid_from
+        date valid_to
+    }
 ```
 
 | Enum | Values |
@@ -282,8 +383,10 @@ erDiagram
 | Integration pattern | Synchronous API, Asynchronous Messaging, Event Streaming, File Transfer, Database Integration, ETL / Batch |
 | Migration strategy | Rehost, Replatform, Refactor, Replace, Retire, Retain |
 | Initiative status | Backlog, In Progress, Blocked, Completed |
+| Capability support | Full, Partial |
+| Cost category | Licence, Subscription, Infrastructure, Operations, Support |
 
-Integrity rules are enforced in the database (unique names, foreign keys with cascades, no self-referencing interfaces) and in the API (date ordering, mapping completeness, enum values).
+Integrity rules are enforced in the database (unique names, foreign keys with cascades, no self-referencing interfaces) and in the API (date ordering, mapping completeness, enum values). Every record has a `revision` that counts up with each change, so that people cannot [overwrite each other](#rest-api) unnoticed.
 
 ## How risk, EOL and delta are calculated
 
@@ -296,7 +399,7 @@ Integrity rules are enforced in the database (unique names, foreign keys with ca
 | Uses a technology past EOL, or a *Prohibited* standard | critical |
 | Technology on extended support only, or EOL within 6 months | high |
 | Technology EOL within 12 months, or a *Sunset* standard | medium |
-| *Containment* standard | low |
+| *Containment* standard, or no EOL date recorded | low |
 | Hosting asset past / near end of support; asset OS inherits all technology rules | as above |
 | Planned EOL date passed while still Active / Phase-Out | high |
 | Phase-Out without an open initiative covering it | medium |
@@ -304,19 +407,124 @@ Integrity rules are enforced in the database (unique names, foreign keys with ca
 
 Risk **level** = worst finding; **score** = Σ severity weights (10 / 5 / 2 / 1) × criticality factor (Tier 1 = 3, Tier 2 = 2, Tier 3 = 1). **High-risk dependencies** = distinct app→technology, app→asset and app→app links of operational applications with a high or critical finding.
 
+Every EOL finding also says whether an open initiative solves it: *no plan*, *planned in time* or *planned late* with the number of days, counted against the end of the last support, including extended support. The plan for the technology itself (it gets replaced) and for the affected application (it goes away or moves) are shown separately. An initiative that names applications replaces a technology for these only, and one whose target date has passed counts as overdue.
+
 **Delta classification** (`src/lib/delta.ts`): `To-Be` only → *Introduced*; `As-Is` only → *Decommissioned*; `Both` → *Modified* when an open Rehost / Replatform / Refactor / Replace initiative maps the application, or replaces a technology it uses; otherwise *Unchanged*. Interfaces follow their own architecture state.
 
 > The demo data uses publicly announced vendor lifecycle dates as of late 2026 for illustration. Verify dates against vendor lifecycle pages (e.g. <https://endoflife.date>) before relying on them.
 
+## Planning tools
+
+### EOL dates
+
+**Look up EOL dates** (Technologies page, or a single technology) compares the catalog with <https://endoflife.date> and proposes release, end-of-life and extended-support dates. Nothing is stored until you accept a proposal. A technology is matched by its name; when that is ambiguous, enter product and cycle on the technology (**Product on endoflife.date** and **Release cycle there**, e.g. `postgresql` and `17`). Only names of products are sent, no other data; `EOL_LOOKUP=false` switches the lookup off.
+
+The dashboard lists every end of life within 12 months **without a timely plan**. The same comparison feeds the **digest**: when something enters the 12 or 6 month window or reaches the end of its support, standard and extended, webhooks that want the event `eol.digest` are told once, with the affected applications, their owners and the plan. `GET /api/jobs/eol-digest` shows what would be sent next; `POST` sends it at once.
+
+### Impact analysis
+
+"What breaks if this goes away?" Application, asset and technology pages have an **Impact** card that lists every affected application, the nearest and most critical first, with the path that leads there. In the landscape map, tick **Impact of the selected application**. The same analysis is available as `GET /api/impact?applicationId=…` (or `assetId`, `technologyId`; optional `state=As-Is|To-Be`) and as the MCP tool `analyze_impact`.
+
+| Integration pattern | Source → target | Who depends on whom |
+| --- | --- | --- |
+| Synchronous API | caller → called | the caller |
+| Asynchronous Messaging, Event Streaming, File Transfer, ETL / Batch | sender → receiver | the receiver |
+| Database Integration | owner → reader | the reader; the owner *possibly* |
+
+Bidirectional interfaces make both sides depend on each other. As-Is and To-Be are analysed separately, retired applications are left out, and losing an asset outside production is only a *possible* effect. If you entered synchronous APIs as provider → consumer, swap source and target.
+
+### Completing an initiative
+
+**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why. A completed initiative offers **Update landscape** while something is still missing.
+
+### Capabilities
+
+**Capabilities** shows what the business does as nested boxes, with the number of supporting applications and the highest risk among them, for As-Is and To-Be. Filter by *without an application* and *several applications* to find gaps and overlaps. Link applications on the capability or on the application page, or import two CSV files: `capabilities` (`name,parent,sortOrder`) and `application-capabilities` (`application,capability,supportLevel`).
+
+### Run costs
+
+Add cost lines in the **Run costs** card of an application, or import them as CSV (`application-costs`; rows match by application, category and start date).
+
+- The yearly cost is the sum of the lines valid today. No line means *unknown*, not zero; enter `0` for something that costs nothing.
+- When an amount changes, end the line and add a new one. For a planned application, let the line start at go-live.
+- An initiative compares the applications it maps from with those it maps to: **before** is the day it started, or today if it has not, **after** is the day after the target completion, or today once that has passed.
+- Payback = budget ÷ yearly savings. If a cost is missing or run costs do not fall, the page says so instead of showing a time.
+
+`GET /api/dashboard` returns the totals as `runCosts`; the MCP tools `get_application`, `get_initiative`, `get_portfolio_summary` and `list_applications` (`sortBy: "cost"`) return the same figures.
+
+## Change history and webhooks
+
+Changes made in the app, through the REST API, MCP and imports are recorded in the same transaction as the change itself. The log survives "Clear all data". Loading demo data, clearing and replace imports appear as one entry each and cannot be undone from the history; import a JSON snapshot for that.
+
+`GET /api/audit` returns `{ "entries": […], "total": 12, "nextCursor": 345 }`, newest first. Filters: `collection`, `record` (id; without `collection` it includes the links, interfaces, items, phases and costs of the record), `change`, `person`, `action`, `q` (record name), `from` / `to` (UTC, inclusive), `cascaded=false` (leaves out consequences of another change). Paging: `limit` (up to 200) and `cursor` (the `nextCursor` of the previous page).
+
+**Restore** brings a deleted record back under its old id, with everything that was deleted with it, and links again what was unlinked. If the name has been taken in the meantime, rename the other record first. Links to records that no longer exist are left out and listed.
+
+### Webhooks
+
+Admins add receivers under **Settings → Webhooks**. The signing secret is shown once. Every event is a `POST` with JSON:
+
+```json
+{
+  "id": "5cc9a620-0c2c-4328-b5c8-6f6dc26f5d6e",
+  "event": "record.changed",
+  "text": "Ana changed the application \"WMS\": Owner",
+  "changeId": "0d0c…",
+  "at": "2026-12-26T16:21:24.864Z",
+  "by": "Ana",
+  "source": "ui",
+  "total": 1,
+  "changes": [
+    {
+      "action": "update",
+      "collection": "applications",
+      "id": "52cd…",
+      "name": "WMS",
+      "fields": [{ "field": "owner", "from": null, "to": "Team Logistics" }],
+      "cascaded": false
+    }
+  ]
+}
+```
+
+- `action` is `create`, `update`, `delete` or `restore`. When the whole repository was replaced, there is one change with `clear`, `seed` or `import` and `counts`.
+- At most 200 changes are listed; `total` is the real number. `GET /api/audit?change=<changeId>` returns all of them.
+- `event` is also sent as `X-Horizon-Event`, `id` as `X-Horizon-Delivery`. The id stays the same when a delivery is repeated. Events can arrive twice or, after a failure, out of order.
+- Answer with a 2xx status within 10 seconds. Otherwise the event is repeated after 1, 5 and 30 minutes, then after 2, 6, 12 and 24 hours. Redirects are not followed. Deliveries are kept for 30 days.
+- Receivers on private or loopback addresses are refused unless `WEBHOOK_ALLOW_PRIVATE=true`. Webhooks connect directly and do not use an outgoing proxy.
+
+Check the signature, an HMAC-SHA256 over timestamp and body, before you trust an event:
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+// rawBody: the body exactly as received, before JSON.parse
+function isFromHorizon(headers, rawBody, secret) {
+  const timestamp = headers["x-horizon-timestamp"];
+  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) < 300)) return false; // an old request, sent again by someone else
+  const expected = Buffer.from("sha256=" + createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex"));
+  const received = Buffer.from(headers["x-horizon-signature"] ?? "");
+  return received.length === expected.length && timingSafeEqual(received, expected);
+}
+```
+
 ## Import & export
 
-- **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly).
+- **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks or the change history; use `pg_dump` for those.
 - **CSV per collection** (`GET /api/export/:collection?format=csv`): one row per record with `id` columns **and** readable reference columns, e.g. `sourceApplicationId, sourceApplication`.
-- **Import** (`POST /api/import`, or the Import / Export page):
-  - `merge` – rows are matched by `id`, then by natural key (application / asset / initiative name; technology name + version; interface name + source + target). Matches are updated (columns missing from the file are left untouched), the rest created.
-  - `replace` – deletes all data first, then imports.
+- **Import** (`POST /api/import`, or the Import / Export page), up to 20 MB as a file or JSON body:
+  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
+  - `replace` – deletes all data first, then imports; a snapshot is restored including its created and updated times. Needs the role `admin`, `ALLOW_REPLACE_IMPORT` and `confirmDelete=<number of records that get deleted>`. A dry run reports this number as `deletes`; the page asks for confirmation.
   - References may be given as ids **or** readable names (`sourceApplication=SAP ECC 6.0`, `technology=PostgreSQL 17`); enum values are matched case-insensitively (`tier1`, `on premises`); dates accept `YYYY-MM-DD` and `DD.MM.YYYY`.
-  - **All-or-nothing**: if any row fails validation nothing is written and the response (HTTP 422) lists every problem per row. Use `dryRun=true` to validate only.
+  - **All-or-nothing**: if any row has a problem nothing is written and the response (HTTP 422) lists every problem per row. CSV rows are numbered as in a spreadsheet, with the header in row 1. Use `dryRun=true` to validate only: it finds everything the import would run into.
+  - Unknown columns are ignored and listed under `warnings`.
+- CSV values that a spreadsheet would run as a formula are exported with an apostrophe in front, which the import removes again.
+
+```bash
+# Restore a snapshot: ask for the number of records first, then confirm it
+curl -F file=@horizon-ea.json -F mode=replace -F dryRun=true http://localhost:3000/api/import
+curl -F file=@horizon-ea.json -F mode=replace -F confirmDelete=306 http://localhost:3000/api/import
+```
 
 Example – add interfaces from a spreadsheet:
 
@@ -331,7 +539,7 @@ curl -F file=@interfaces.csv -F resource=interfaces -F mode=merge http://localho
 
 ## REST API
 
-All endpoints accept and return JSON. Validation errors return `422 { "error": "Validation failed", "issues": { "<field>": "<message>" } }`; unique-key conflicts `409`; unknown ids `404`.
+All endpoints accept and return JSON; a write needs `Content-Type: application/json` (otherwise `415`). Scripts sign in with an [API token](#users-and-sign-in). Validation errors return `422 { "error": "Validation failed", "issues": { "<field>": "<message>" } }`; unique-key conflicts `409`; unknown ids `404`; a missing role `403`.
 
 | Collection | Endpoints |
 | --- | --- |
@@ -344,10 +552,17 @@ All endpoints accept and return JSON. Validation errors return `422 { "error": "
 | Initiatives | `GET/POST /api/initiatives` · `…/:id` |
 | Initiative items (As-Is → To-Be) | `GET/POST /api/initiative-items` · `…/:id` |
 | Initiative phases | `GET/POST /api/initiative-phases` · `…/:id` |
-| Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) |
+| Capabilities | `GET/POST /api/capabilities` · `…/:id` |
+| Application ↔ capability | `GET/POST /api/application-capabilities` · `…/:id` |
+| Run costs | `GET/POST /api/application-costs` · `…/:id` |
+| Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
+| Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
+| Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
+| Administration (admin) | `/api/users` · `/api/tokens` · `/api/webhooks` |
+| Description | `GET /api/openapi.json` |
 | Bulk | `GET /api/export` · `GET /api/export/:collection?format=csv\|json` · `POST /api/import` · `POST /api/demo-data[?empty=1]` |
 
-List endpoints support equality filters on any field and `q` for a name search, e.g. `GET /api/applications?lifecycleStatus=Phase-Out&q=sap`. `PATCH` (and `PUT`) apply partial updates – fields that are not sent are left unchanged.
+`PATCH` (and `PUT`) apply partial updates – fields that are not sent are left unchanged.
 
 ```bash
 curl -X POST http://localhost:3000/api/applications \
@@ -355,11 +570,116 @@ curl -X POST http://localhost:3000/api/applications \
   -d '{"name":"Pricing Engine","businessDomain":"Sales & CRM","criticality":"Tier 2","architectureState":"To-Be","lifecycleStatus":"Planned","hostingModel":"Cloud"}'
 ```
 
+**Two people at once**: every answer with a single record carries its revision as `ETag`. Send it back as `If-Match` with a change, and you get `412` with the stored record in `current` if somebody was faster. Without `If-Match` the last write wins. The dialogs of the app always send it and then show both versions.
+
+**Other websites** cannot write with the login stored in your browser: writes with a foreign `Origin` are answered with `403`. Scripts send no `Origin` and are not affected.
+
+### Lists: filter, sort, page
+
+| Parameter | Meaning |
+| --- | --- |
+| `lifecycleStatus=Active` | Equals. Works for every field of the response, including `id`, `revision`, `createdAt` and `updatedAt`. Values may be spelled as loosely as in an import (`tier1`, `31.12.2027`). Repeat the parameter for alternatives |
+| `eolDate[lte]=2027-06-30` | Compares dates and numbers: `gt`, `gte`, `lt`, `lte` |
+| `owner[empty]=true` | Only records without a value (`false`: only with one) |
+| `q=sap` | Text in the name |
+| `sort=-criticality,name` | One or more fields, descending with `-`; missing values come last |
+| `limit=50&offset=100` | One page. Without `limit` you get everything |
+
+The body is always a plain array. `X-Total-Count` holds the number of matching records; with `limit`, `Link` holds the first, previous and next page as relative URLs.
+
+```bash
+curl -g 'http://localhost:3000/api/technologies?eolDate[lte]=2027-06-30&sort=eolDate&limit=20'
+```
+
+> **Changed:** unknown parameters and invalid values now answer `400` and name the parameter. They used to be ignored, so a misspelt filter returned the full list. Check scripts that send extra parameters.
+
+**OpenAPI:** `GET /api/openapi.json` describes the whole API (OpenAPI 3.1) and is generated from the validation schemas. A new route needs one entry in `src/lib/api/openapi.ts`; a test fails without it.
+
+## MCP server
+
+HorizonEA speaks the [Model Context Protocol](https://modelcontextprotocol.io), so Claude and other MCP clients can answer questions about your landscape and, if you allow it, maintain it. The endpoint is **`/api/mcp`** (Streamable HTTP, stateless). It serves protocol revision 2026-07-28 and clients that still use the 2025 revisions.
+
+### Connect a client
+
+**Claude Code**, against a local instance without a login:
+
+```bash
+claude mcp add --transport http horizon http://localhost:3000/api/mcp
+```
+
+Against a protected instance:
+
+```bash
+claude mcp add --transport http horizon https://ea.example.com/api/mcp --header "Authorization: Bearer <token>"
+```
+
+**claude.ai / Claude Desktop**: add a custom connector with the URL `https://ea.example.com/api/mcp`. The instance has to be reachable from the internet. With [single sign-on](#sign-in-from-an-mcp-client) each person signs in and works with their own role and name. Without it, add a request header `Authorization` with the value `Bearer <token>`; everyone who uses the connector then shares the token.
+
+**Other clients** (most accept this form):
+
+```json
+{
+  "mcpServers": {
+    "horizon": {
+      "type": "http",
+      "url": "https://ea.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+### Access
+
+| Credential | Access |
+| --- | --- |
+| Access token of your identity provider (clients [sign in](#sign-in-from-an-mcp-client) by themselves) | The role of the person |
+| [API token](#users-and-sign-in) (`hea_…`) | The role of the token |
+| `MCP_READ_TOKEN` / `MCP_TOKEN` | Read-only / read and write |
+| `Authorization: Basic …` (the shared login) | Read and write |
+| none, in development without a login | Read and write, like the rest of the app |
+
+All but the shared login are sent as `Authorization: Bearer <token>`. For viewers and read-only tokens, tools that change data do not exist on the connection. Use long random values for the `MCP_…` tokens, e.g. from `openssl rand -hex 32`; they work for `/api/mcp` only, not for the UI or the REST API. Web pages can call the endpoint with a token from any host. Without a token only pages on `localhost` and the hosts in `MCP_ALLOWED_ORIGINS` are accepted, so a foreign website cannot use the login stored in your browser.
+
+### What clients can do
+
+| Tools | |
+| --- | --- |
+| Overview and analysis | `get_portfolio_summary`, `search`, `get_eol_report`, `get_risk_report`, `compare_states`, `analyze_impact` |
+| Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_capabilities`, `list_initiatives` |
+| Details | `get_application`, `get_technology`, `get_asset`, `get_initiative` |
+| Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
+| Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
+
+- Records are addressed by **name or id**, e.g. `sourceApplication: "SAP ECC 6.0"`. Input passes the same validation as the REST API.
+- **Resources**: `horizon://data-model` (fields and rules), `horizon://dashboard`, `horizon://applications/{record}`, `…/technologies/{record}`, `…/assets/{record}`, `…/initiatives/{record}`, and `horizon://export/{collection}` (CSV).
+- **Change notifications** (revision 2026-07-28, and stdio): the resource list, the dashboard on every change, exports, and a record when it or something that refers to it is edited. Indirect effects, such as a new EOL date that raises the risk of an application, are reported through the dashboard only.
+- **Prompts**: `eol_review`, `assess_application`, `transformation_status`, `target_state_gaps`, with completion for names and domains.
+- Replacing or wiping the whole repository and resetting the demo data are deliberately **not** available through MCP.
+
+### Local stdio server
+
+For clients that start a local process instead of calling a URL:
+
+```json
+{
+  "mcpServers": {
+    "horizon": {
+      "command": "npx",
+      "args": ["--prefix", "/path/to/HorizonEA", "tsx", "/path/to/HorizonEA/scripts/mcp.ts", "--read-only"],
+      "env": { "DATABASE_URL": "postgres://horizon:horizon@localhost:5432/horizon" }
+    }
+  }
+}
+```
+
+Leave out `--read-only` for write access. Like the app, the script applies pending migrations when it starts. It refuses to run without `DATABASE_URL`, because only one process at a time can use the embedded database: connect to the running app over HTTP instead. Changes made this way appear in the history as "MCP (stdio)".
+
 ## Project structure
 
 ```
 ├── drizzle/                    SQL migrations (generated by drizzle-kit)
-├── scripts/                    migrate & seed CLIs
+├── scripts/                    migrate & seed CLIs, MCP server over stdio
 ├── src/
 │   ├── app/                    Next.js routes (pages + /api route handlers)
 │   ├── components/
@@ -370,19 +690,25 @@ curl -X POST http://localhost:3000/api/applications \
 │   │   └── …                   feature components per area
 │   └── lib/
 │       ├── db/                 schema, client (PostgreSQL / PGlite), seed data
-│       ├── api/                generic validated CRUD handlers + resource registry
-│       ├── data/               server-side read models (portfolio, dashboard)
+│       ├── api/                resource registry, validated record access, generic CRUD handlers
+│       ├── auth/               sign-in, sessions, roles, API tokens
+│       ├── data/               server-side read models (portfolio, dashboard, search)
+│       ├── mcp/                MCP server: tools, resources, prompts, access control
+│       ├── changes.ts, audit.ts, webhooks.ts   the one write path, its history and its events
 │       ├── risk.ts, delta.ts   risk / EOL engine and As-Is / To-Be logic (pure, unit tested)
+│       ├── eol-plan.ts, impact.ts, costs.ts, capabilities.ts, completion.ts   planning tools (pure)
 │       ├── validation.ts       Zod schemas and cross-field rules
 │       └── import-export.ts    JSON / CSV import & export
-├── tests/                      node:test suites
-├── src/proxy.ts                optional HTTP Basic Auth (Next.js proxy)
+├── tests/, e2e/                node:test suites, Playwright tests
+├── src/proxy.ts                sign-in and cross-site checks in front of every request (Next.js proxy)
+├── .github/                    CI workflow, Dependabot
 ├── Dockerfile, docker-compose.yml (Coolify-ready), docker-compose.local.yml, .env.example
 ```
 
 ## Operational notes
 
-- **Authentication**: a single shared login (HTTP Basic Auth via `BASIC_AUTH_PASSWORD`, enabled by default in the Coolify setup) protects the UI and API. There are no user accounts or roles – for those, put HorizonEA behind your SSO / reverse proxy (e.g. oauth2-proxy, Cloudflare Access). Set `ALLOW_DEMO_RESET=false` on shared instances.
+- **Several replicas**: with PostgreSQL, change notifications reach the MCP clients of every replica through `LISTEN` / `NOTIFY`, and webhooks and digests are sent once. This takes one more database connection per replica and does not work through a connection pooler in transaction mode. Failed sign-ins are counted per replica.
+- **Upgrading from a version without accounts**: a shared password keeps working and has admin rights. An instance that ran in production *without* a password now shows a setup page until you set up a login. Reset and replace imports are off with PostgreSQL unless you switch them on.
 - **Migrations** run automatically on start-up. When running several replicas, run `npm run db:migrate` once as a release step instead of letting replicas race.
-- **Backups**: use the JSON snapshot export, or standard PostgreSQL tooling (`pg_dump`) for the compose volume.
+- **Backups**: standard PostgreSQL tooling (`pg_dump`) for the compose volume saves everything. The JSON snapshot export holds the architecture records only.
 - **Schema changes**: edit `src/lib/db/schema.ts`, run `npm run db:generate`, commit the new file in `drizzle/`.

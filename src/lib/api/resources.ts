@@ -3,9 +3,12 @@ import type { z } from "zod";
 import * as s from "../db/schema";
 import {
   applicationAssetSchema,
+  applicationCapabilitySchema,
+  applicationCostSchema,
   applicationSchema,
   applicationTechnologySchema,
   assetSchema,
+  capabilitySchema,
   initiativeItemSchema,
   initiativePhaseSchema,
   initiativeSchema,
@@ -23,8 +26,8 @@ export interface ResourceDef {
   table: PgTableWithColumns<any>;
   schema: z.ZodObject;
   orderBy: PgColumn[];
-  /** Natural key used to match rows during CSV/JSON import when no id is given. */
-  naturalKey?: string[];
+  /** Natural key used to match rows during CSV/JSON import when no id is given. Same columns as the unique index, if the table has one. */
+  naturalKey: string[];
 }
 
 export type ResourceKey =
@@ -36,7 +39,10 @@ export type ResourceKey =
   | "applicationAsset"
   | "initiative"
   | "initiativeItem"
-  | "initiativePhase";
+  | "initiativePhase"
+  | "capability"
+  | "applicationCapability"
+  | "applicationCost";
 
 export const RESOURCES: Record<ResourceKey, ResourceDef> = {
   application: {
@@ -109,6 +115,7 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     table: s.initiativeItems,
     schema: initiativeItemSchema,
     orderBy: [s.initiativeItems.createdAt],
+    naturalKey: ["initiativeId", "kind", "sourceApplicationId", "targetApplicationId", "sourceTechnologyId", "targetTechnologyId"],
   },
   initiativePhase: {
     key: "initiativePhase",
@@ -119,6 +126,33 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     orderBy: [s.initiativePhases.initiativeId, s.initiativePhases.sortOrder],
     naturalKey: ["initiativeId", "name"],
   },
+  capability: {
+    key: "capability",
+    slug: "capabilities",
+    label: "Business capabilities",
+    table: s.capabilities,
+    schema: capabilitySchema,
+    orderBy: [s.capabilities.sortOrder, s.capabilities.name],
+    naturalKey: ["name"],
+  },
+  applicationCapability: {
+    key: "applicationCapability",
+    slug: "application-capabilities",
+    label: "Application ↔ Capability",
+    table: s.applicationCapabilities,
+    schema: applicationCapabilitySchema,
+    orderBy: [s.applicationCapabilities.createdAt],
+    naturalKey: ["applicationId", "capabilityId"],
+  },
+  applicationCost: {
+    key: "applicationCost",
+    slug: "application-costs",
+    label: "Application run costs",
+    table: s.applicationCosts,
+    schema: applicationCostSchema,
+    orderBy: [s.applicationCosts.applicationId, s.applicationCosts.category, s.applicationCosts.validFrom],
+    naturalKey: ["applicationId", "category", "validFrom"],
+  },
 };
 
 /** Insert order respecting foreign keys (reverse for deletes). */
@@ -126,10 +160,45 @@ export const IMPORT_ORDER: ResourceKey[] = [
   "technology",
   "asset",
   "application",
+  "capability",
   "interface",
   "applicationTechnology",
   "applicationAsset",
+  "applicationCapability",
+  "applicationCost",
   "initiative",
   "initiativeItem",
   "initiativePhase",
 ];
+
+export interface Reference {
+  /** Id column. */
+  field: string;
+  /** Readable column used in CSV files and MCP tools instead of the id. */
+  label: string;
+  target: ResourceKey;
+  /** What the database does with the record when the target is deleted. */
+  onDelete: "cascade" | "set null";
+}
+
+const cascade = (field: string, target: ResourceKey): Reference => ({ field, label: field.replace(/Id$/, ""), target, onDelete: "cascade" });
+const unlink = (field: string, target: ResourceKey): Reference => ({ ...cascade(field, target), onDelete: "set null" });
+
+/** Every link between collections. Must match the foreign keys in `../db/schema`. */
+export const REFERENCES: Partial<Record<ResourceKey, Reference[]>> = {
+  asset: [unlink("operatingSystemId", "technology")],
+  interface: [cascade("sourceApplicationId", "application"), cascade("targetApplicationId", "application")],
+  applicationTechnology: [cascade("applicationId", "application"), cascade("technologyId", "technology")],
+  applicationAsset: [cascade("applicationId", "application"), cascade("assetId", "asset")],
+  initiativeItem: [
+    cascade("initiativeId", "initiative"),
+    cascade("sourceApplicationId", "application"),
+    cascade("targetApplicationId", "application"),
+    cascade("sourceTechnologyId", "technology"),
+    cascade("targetTechnologyId", "technology"),
+  ],
+  initiativePhase: [cascade("initiativeId", "initiative")],
+  capability: [unlink("parentId", "capability")],
+  applicationCapability: [cascade("applicationId", "application"), cascade("capabilityId", "capability")],
+  applicationCost: [cascade("applicationId", "application")],
+};

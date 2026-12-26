@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { EolBadge, StandardBadge } from "@/components/badges";
 import { FilterSelect, SearchInput, SortableTH, useSort } from "@/components/data-table-tools";
 import { EmptyState } from "@/components/layout/page-header";
 import { TONE_VAR } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, THead, TR } from "@/components/ui/table";
+import { useUrlFlag, useUrlState } from "@/components/url-state";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_STATUSES, TECH_CATEGORIES } from "@/lib/domain";
 import type { Technology } from "@/lib/db/schema";
 import { EOL_STATUS_META, type EolStatus } from "@/lib/risk";
 import { cn } from "@/lib/utils";
+import { EolLookupButton } from "./eol-lookup";
 import { NewTechnologyButton } from "./technology-actions";
 
 export interface TechnologyRow extends Technology {
@@ -23,12 +25,12 @@ export interface TechnologyRow extends Technology {
 
 const STATUS_ORDER: EolStatus[] = ["expired", "extended", "within6", "within12", "supported", "unknown"];
 
-export function TechnologiesTable({ rows, today, vendors }: { rows: TechnologyRow[]; today: string; vendors: string[] }) {
-  const [q, setQ] = useState("");
-  const [category, setCategory] = useState("");
-  const [standard, setStandard] = useState("");
-  const [eol, setEol] = useState<EolStatus | "">("");
-  const [inUseOnly, setInUseOnly] = useState(false);
+export function TechnologiesTable({ rows, today, vendors, eolLookup }: { rows: TechnologyRow[]; today: string; vendors: string[]; eolLookup: boolean }) {
+  const [q, setQ] = useUrlState("q");
+  const [category, setCategory] = useUrlState("category");
+  const [standard, setStandard] = useUrlState("standard");
+  const [eol, setEol] = useUrlState<EolStatus | "">("eol");
+  const [inUseOnly, setInUseOnly] = useUrlFlag("inUse");
 
   const counts = useMemo(() => {
     const c = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<EolStatus, number>;
@@ -89,7 +91,8 @@ export function TechnologiesTable({ rows, today, vendors }: { rows: TechnologyRo
           <input type="checkbox" checked={inUseOnly} onChange={(e) => setInUseOnly(e.target.checked)} className="size-4 accent-[var(--primary)]" />
           In use only
         </label>
-        <div className="lg:ml-auto">
+        <div className="flex flex-wrap gap-2 lg:ml-auto">
+          {eolLookup && <EolLookupButton />}
           <NewTechnologyButton vendors={vendors} />
         </div>
       </div>

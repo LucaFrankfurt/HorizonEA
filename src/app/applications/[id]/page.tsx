@@ -8,6 +8,7 @@ import {
   ApplicationHeaderActions,
 } from "@/components/applications/application-actions";
 import { InterfaceList, type InterfaceRow } from "@/components/applications/interface-list";
+import { RunCostCard } from "@/components/applications/run-cost-card";
 import {
   CriticalityBadge,
   DeltaBadge,
@@ -20,12 +21,17 @@ import {
   StateBadge,
   StrategyBadge,
 } from "@/components/badges";
+import { EolPlanNote } from "@/components/eol-plan";
+import { CapabilityCard } from "@/components/capabilities/capability-card";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
+import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
+import { impactByLandscape } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -141,9 +147,13 @@ export default async function ApplicationDetailPage({ params }: Props) {
                   {risk.findings.map((f, i) => (
                     <li key={i} className="flex items-start gap-2.5 text-sm">
                       <SeverityIcon severity={f.severity} className="mt-0.5 size-4 shrink-0" />
-                      <span>
-                        <span className="mr-1.5 text-[11px] font-semibold uppercase text-muted-foreground">{f.severity}</span>
-                        {f.message}
+                      <span className="flex flex-col gap-0.5">
+                        <span>
+                          <span className="mr-1.5 text-[11px] font-semibold uppercase text-muted-foreground">{f.severity}</span>
+                          {f.message}
+                        </span>
+                        {f.plan?.technology && <EolPlanNote label="Technology" plan={f.plan.technology} />}
+                        {f.plan && <EolPlanNote label="Application" plan={f.plan.application} />}
                       </span>
                     </li>
                   ))}
@@ -164,6 +174,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
               <InterfaceList rows={interfaces} applications={appOpts} />
             </CardContent>
           </Card>
+
+          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(model, { type: "application", id: app.id })} />
         </div>
 
         <div className="flex flex-col gap-4">
@@ -242,6 +254,10 @@ export default async function ApplicationDetailPage({ params }: Props) {
             </CardContent>
           </Card>
 
+          <CapabilityCard app={app} model={model} />
+
+          <RunCostCard app={app} costs={model.applicationCosts.filter((c) => c.applicationId === app.id)} today={today} />
+
           <Card>
             <CardHeader>
               <CardTitle>Transformations</CardTitle>
@@ -284,6 +300,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
           </Card>
         </div>
       </div>
+      <RecordHistory id={app.id} />
     </>
   );
 }

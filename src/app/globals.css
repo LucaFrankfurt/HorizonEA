@@ -61,7 +61,7 @@
   --popover: #1f1f1f;
   --popover-foreground: #efefef;
   --primary: #338ced;
-  --primary-foreground: #ffffff;
+  --primary-foreground: #06182c;
   --secondary: #262728;
   --secondary-foreground: #efefef;
   --muted: #222324;
@@ -185,4 +185,15 @@
 }
 .react-flow__attribution a {
   color: var(--muted-foreground);
+}
+
+@layer components {
+  /* The arrow of a dropdown. As a utility class the address would be lost: class names cannot contain spaces. */
+  .native-select {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-position: right 0.5rem center;
+    background-repeat: no-repeat;
+    background-size: 16px;
+  }
 }

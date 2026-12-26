@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { InitiativeStatusBadge } from "@/components/badges";
 import { Gantt, LegendItem, type GanttRow } from "@/components/charts/gantt";
 import { FilterSelect } from "@/components/data-table-tools";
 import { Card } from "@/components/ui/card";
+import { useUrlFlag, useUrlState } from "@/components/url-state";
 import { INITIATIVE_STATUSES, MIGRATION_STRATEGIES } from "@/lib/domain";
 import type { Initiative, InitiativePhase } from "@/lib/db/schema";
 import { cn, formatCurrency } from "@/lib/utils";
@@ -17,10 +18,12 @@ export interface RoadmapInitiative extends Initiative {
   targets: string[];
 }
 
+const GROUPINGS = ["status", "strategy"] as const;
+
 export function Roadmap({ initiatives, today }: { initiatives: RoadmapInitiative[]; today: string }) {
-  const [strategy, setStrategy] = useState("");
-  const [hideCompleted, setHideCompleted] = useState(false);
-  const [groupBy, setGroupBy] = useState<"status" | "strategy">("status");
+  const [strategy, setStrategy] = useUrlState("strategy");
+  const [hideCompleted, setHideCompleted] = useUrlFlag("hideCompleted");
+  const [groupBy, setGroupBy] = useUrlState<"status" | "strategy">("group", "status", GROUPINGS);
 
   const dates = initiatives.flatMap((i) => [i.startDate, i.targetDate, ...i.phases.flatMap((p) => [p.startDate, p.endDate])]).filter(Boolean) as string[];
   const year = Number(today.slice(0, 4));
@@ -77,7 +80,7 @@ export function Roadmap({ initiatives, today }: { initiatives: RoadmapInitiative
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <FilterSelect label="Strategies" value={strategy} onChange={setStrategy} options={MIGRATION_STRATEGIES} />
         <div className="inline-flex w-fit rounded-lg border bg-muted p-0.5" role="radiogroup" aria-label="Group by">
-          {(["status", "strategy"] as const).map((g) => (
+          {GROUPINGS.map((g) => (
             <button
               key={g}
               role="radio"

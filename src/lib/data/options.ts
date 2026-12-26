@@ -1,5 +1,6 @@
 import type { Option } from "@/components/forms/entity-form";
-import type { Application, Asset, Technology } from "../db/schema";
+import { capabilityPath } from "../capabilities";
+import type { Application, Asset, Capability, Technology } from "../db/schema";
 import { techLabel } from "../risk";
 
 export const applicationOptions = (apps: Application[]): Option[] =>
@@ -16,3 +17,9 @@ export const platformOptions = (techs: Technology[]): Option[] =>
 export const assetOptions = (assets: Asset[]): Option[] =>
   assets.map((a) => ({ value: a.id, label: `${a.name} (${a.environment})`, group: a.assetType }))
     .sort((a, b) => (a.group ?? "").localeCompare(b.group ?? "") || a.label.localeCompare(b.label));
+
+/** Capabilities with their place in the tree, e.g. "Sales › Order Management". */
+export const capabilityOptions = (capabilities: Capability[]): Option[] =>
+  capabilities
+    .map((c) => ({ value: c.id, label: capabilityPath(capabilities, c.id).map((p) => p.name).join(" › ") }))
+    .sort((a, b) => a.label.localeCompare(b.label));

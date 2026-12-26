@@ -1,29 +1,14 @@
-import { sql } from "drizzle-orm";
 import type { Database } from "./client";
+import { clearDatabase } from "./collections";
 import * as s from "./schema";
+import { seedCapabilities, type SeedCapability } from "./seed-capabilities";
+import { seedCosts } from "./seed-costs";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
-const ALL_TABLES = [
-  "initiative_phases",
-  "initiative_items",
-  "initiatives",
-  "application_assets",
-  "application_technologies",
-  "interfaces",
-  "assets",
-  "technologies",
-  "applications",
-];
-
-/** Removes all data (schema stays intact). */
-export async function clearDatabase(db: Database) {
-  await db.execute(sql.raw(`TRUNCATE TABLE ${ALL_TABLES.map((t) => `"${t}"`).join(", ")} CASCADE`));
-}
-
 export async function seedDatabase(db: Database, options: { reset?: boolean } = {}) {
-  if (options.reset) await clearDatabase(db);
-
   return db.transaction(async (tx) => {
+    // In the same transaction: a seed that fails halfway keeps the previous data.
+    if (options.reset) await clearDatabase(tx as unknown as Database);
     const techRows = await tx
       .insert(s.technologies)
       .values(
@@ -102,6 +87,23 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
     );
     if (appAssets.length) await tx.insert(s.applicationAssets).values(appAssets);
 
+    const costs = Object.entries(seedCosts).flatMap(([name, lines]) =>
+      lines.map(([category, annualAmount, validFrom, validTo, notes]) => ({ applicationId: app(name), category, annualAmount, validFrom, validTo, notes })),
+    );
+    await tx.insert(s.applicationCosts).values(costs);
+
+    let capabilityCount = 0;
+    const addCapabilities = async (nodes: SeedCapability[], parentId: string | null) => {
+      for (const [sortOrder, node] of nodes.entries()) {
+        const [{ id }] = await tx.insert(s.capabilities).values({ name: node.name, description: node.description ?? null, parentId, sortOrder }).returning({ id: s.capabilities.id });
+        capabilityCount++;
+        const links = Object.entries(node.apps ?? {}).map(([name, supportLevel]) => ({ applicationId: app(name), capabilityId: id, supportLevel }));
+        if (links.length) await tx.insert(s.applicationCapabilities).values(links);
+        await addCapabilities(node.children ?? [], id);
+      }
+    };
+    await addCapabilities(seedCapabilities, null);
+
     await tx.insert(s.interfaces).values(
       seedInterfaces.map((i) => ({
         name: i.name,
@@ -168,6 +170,8 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       technologies: techRows.length,
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
+      applicationCosts: costs.length,
+      capabilities: capabilityCount,
       initiatives: seedInitiatives.length,
     };
   });

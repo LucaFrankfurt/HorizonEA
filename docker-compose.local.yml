@@ -3,7 +3,9 @@
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Publishes the app on the host and falls back to local defaults when the
-# secrets from .env are not set (see .env.example).
+# secrets from .env are not set (see .env.example). The app is reachable from
+# your network, so it needs a login: set SERVICE_PASSWORD_LOGIN or ADMIN_EMAIL
+# and ADMIN_PASSWORD in .env. Until then it shows a setup page.
 services:
   db:
     environment:
@@ -18,3 +20,4 @@ services:
     environment:
       - DATABASE_URL=postgres://horizon:${SERVICE_PASSWORD_POSTGRES:-horizon}@db:5432/horizon
       - BASIC_AUTH_PASSWORD=${SERVICE_PASSWORD_LOGIN:-}
+      - MCP_TOKEN=${SERVICE_PASSWORD_MCP:-}

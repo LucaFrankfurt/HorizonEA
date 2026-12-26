@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { normalizeDate } from "./dates";
+import { isISODate, normalizeDate } from "./dates";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
+  COST_CATEGORIES,
   CRITICALITIES,
   ENVIRONMENTS,
   HOSTING_MODELS,
@@ -15,6 +16,7 @@ import {
   PHASE_STATUSES,
   RISK_LEVELS,
   STANDARDIZATION_STATUSES,
+  SUPPORT_LEVELS,
   TECH_CATEGORIES,
 } from "./domain";
 
@@ -28,8 +30,14 @@ const requiredText = (max = 200) => z.string({ error: "Required" }).trim().min(1
 const optionalText = (max = 4000) => z.preprocess(blankToNull, z.string().trim().max(max).nullable());
 const optionalDate = z.preprocess(
   (v) => normalizeDate(v),
-  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD").nullable(),
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Use the format YYYY-MM-DD", abort: true })
+    .refine(isISODate, "This date does not exist")
+    .nullable(),
 );
+/** Largest value of a PostgreSQL integer column. */
+export const MAX_INT = 2_147_483_647;
 const optionalInt = z.preprocess(
   (v) => {
     const b = blankToNull(v);
@@ -37,16 +45,18 @@ const optionalInt = z.preprocess(
     if (typeof b === "string") return Number(b.replace(/[\s,_']/g, ""));
     return b;
   },
-  z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").nullable(),
+  z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").max(MAX_INT, `Must be ≤ ${MAX_INT}`).nullable(),
 );
-const id = z.guid("Must be a valid id");
+/** In small letters, as PostgreSQL returns them, so that ids can be compared as text. */
+const id = z.guid("Must be a valid id").toLowerCase();
 const optionalId = z.preprocess(blankToNull, id.nullable());
+const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0);
 
 /**
  * Enum that accepts case / punctuation variations, e.g. "tier1", "on premises", "AS-IS".
  * Blank values (empty CSV cells) count as "not supplied" so the default applies.
  */
-function looseEnum<const T extends readonly [string, ...string[]]>(values: T, fallback?: T[number]) {
+export function looseEnum<const T extends readonly [string, ...string[]]>(values: T, fallback?: T[number]) {
   const lookup = new Map(values.map((v) => [squash(v), v]));
   const inner = z.preprocess(
     (v) => (typeof v === "string" ? (lookup.get(squash(v)) ?? v.trim()) : v),
@@ -81,6 +91,8 @@ export const technologySchema = z.object({
   extendedSupportEndDate: optionalDate,
   standardizationStatus: looseEnum(STANDARDIZATION_STATUSES, "Approved"),
   notes: optionalText(),
+  eolProduct: optionalText(100),
+  eolCycle: optionalText(60),
 });
 
 export const assetSchema = z.object({
@@ -148,7 +160,34 @@ export const initiativePhaseSchema = z.object({
   startDate: optionalDate,
   endDate: optionalDate,
   status: looseEnum(PHASE_STATUSES, "Planned"),
-  sortOrder: z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int()).default(0),
+  sortOrder,
+});
+
+
+export const capabilitySchema = z.object({
+  name: requiredText(),
+  description: optionalText(),
+  parentId: optionalId,
+  sortOrder,
+});
+
+export const applicationCapabilitySchema = z.object({
+  applicationId: id,
+  capabilityId: id,
+  supportLevel: looseEnum(SUPPORT_LEVELS, "Full"),
+  notes: optionalText(500),
+});
+
+export const applicationCostSchema = z.object({
+  applicationId: id,
+  category: looseEnum(COST_CATEGORIES),
+  annualAmount: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() !== "" ? Number(v.replace(/[\s,_']/g, "")) : v),
+    z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").max(MAX_INT, `Must be ≤ ${MAX_INT}`),
+  ),
+  validFrom: optionalDate,
+  validTo: optionalDate,
+  notes: optionalText(500),
 });
 
 // ---------------------------------------------------------------------------
@@ -190,6 +229,9 @@ export const crossRules: Record<string, (rec: Rec) => Issues> = {
     return issues;
   },
   initiativePhase: (r) => dateOrder(r, "startDate", "endDate", "End date must be after the start date"),
+  capability: (r): Issues => (r.id && r.parentId === r.id ? { parentId: "A capability cannot be its own parent" } : {}),
+  applicationCapability: () => ({}),
+  applicationCost: (r) => dateOrder(r, "validFrom", "validTo", "The end must be after the start"),
 };
 
 /**
@@ -203,8 +245,9 @@ export function parsePartial(schema: z.ZodObject, input: Record<string, unknown>
   const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
   const data = Object.fromEntries(
     Object.entries(result.data as Record<string, unknown>).filter(
-      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) is treated as "not supplied"
-      ([key, value]) => key in input && !(isBlank(input[key]) && value !== null),
+      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) is treated as "not supplied",
+      // while one that stays blank clears the field
+      ([key, value]) => key in input && !(isBlank(input[key]) && !isBlank(value)),
     ),
   );
   return { success: true as const, data };

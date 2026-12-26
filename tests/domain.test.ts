@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { addMonths, daysBetween, formatDate, normalizeDate, relativeFromToday } from "../src/lib/dates";
 import { applicationDelta, interfaceDelta, modifiedApplicationIds, visibleInMode } from "../src/lib/delta";
-import { applicationSchema, crossRules, interfaceSchema, parsePartial } from "../src/lib/validation";
+import { applicationSchema, crossRules, initiativeSchema, interfaceSchema, parsePartial, technologySchema } from "../src/lib/validation";
 
 describe("dates", () => {
   it("adds months and clamps to the end of the month", () => {
@@ -22,6 +22,7 @@ describe("dates", () => {
     assert.equal(normalizeDate("2027-01-05T00:00:00Z"), "2027-01-05");
     assert.equal(normalizeDate("05.01.2027"), "2027-01-05");
     assert.equal(normalizeDate("  "), null);
+    assert.equal(normalizeDate("2027-01-05junk"), "2027-01-05junk", "left for validation to reject");
   });
 });
 
@@ -45,12 +46,23 @@ describe("validation", () => {
     const paths = result.error!.issues.map((i) => i.path.join("."));
     assert.deepEqual(paths.sort(), ["criticality", "goLiveDate", "name"]);
   });
+  it("rejects values the database cannot store", () => {
+    const issues = (schema: { safeParse: (v: unknown) => { error?: { issues: { path: PropertyKey[] }[] } } }, input: object) =>
+      schema.safeParse(input).error?.issues.map((i) => i.path.join(".")) ?? [];
+    for (const goLiveDate of ["2026-02-30", "2027-02-29", "2026-13-01", "2026-02-03junk"]) {
+      assert.deepEqual(issues(applicationSchema, { name: "X", businessDomain: "Y", goLiveDate }), ["goLiveDate"], goLiveDate);
+    }
+    assert.deepEqual(issues(applicationSchema, { name: "X", businessDomain: "Y", goLiveDate: "2028-02-29" }), []);
+    assert.deepEqual(issues(initiativeSchema, { name: "X", strategy: "Retire", budget: 3_000_000_000 }), ["budget"]);
+  });
   it("partial updates never overwrite fields that were not supplied", () => {
     const result = parsePartial(applicationSchema, { owner: "Team A" });
     assert.equal(result.success, true);
     assert.deepEqual(result.data, { owner: "Team A" });
     const cleared = parsePartial(applicationSchema, { description: "" });
     assert.deepEqual(cleared.data, { description: null });
+    assert.deepEqual(parsePartial(technologySchema, { version: "" }).data, { version: "" }, "a version can be cleared");
+    assert.deepEqual(parsePartial(applicationSchema, { criticality: "" }).data, {}, "a blank enum is not supplied");
   });
   it("enforces cross-field rules", () => {
     assert.deepEqual(crossRules.application({ goLiveDate: "2027-01-01", plannedEolDate: "2026-01-01" }), {

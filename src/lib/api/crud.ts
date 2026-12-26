@@ -1,55 +1,38 @@
-import { and, eq, ilike, type SQL } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
+import { authorize } from "../auth/request";
 import { getDb } from "../db/client";
-import { crossRules, parsePartial, zodIssues, type Issues } from "../validation";
-import { RESOURCES, type ResourceDef, type ResourceKey } from "./resources";
+import { readBytes } from "./body";
+import { ApiError, createRecord, deleteRecord, getRecord, listPage, toApiError, updateRecord, type Page, type Row } from "./records";
+import type { ResourceKey } from "./resources";
+
+export { ApiError, toApiError } from "./records";
 
 type Ctx = { params: Promise<{ id: string }> };
-type Row = Record<string, unknown>;
-
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    public issues?: Issues,
-  ) {
-    super(message);
-  }
-}
 
 export function json(data: unknown, init?: number | ResponseInit) {
   return NextResponse.json(data, typeof init === "number" ? { status: init } : init);
 }
 
-/** Maps PostgreSQL constraint errors (also wrapped by drizzle) to HTTP errors. */
-export function toApiError(error: unknown): ApiError {
-  if (error instanceof ApiError) return error;
-  const e = error as { code?: string; detail?: string; constraint?: string; cause?: { code?: string; detail?: string; constraint?: string } };
-  const code = e?.code ?? e?.cause?.code;
-  const detail = e?.detail ?? e?.cause?.detail;
-  switch (code) {
-    case "23505":
-      return new ApiError(409, `A record with the same unique key already exists${detail ? ` (${detail})` : ""}`);
-    case "23503":
-      return new ApiError(422, `Referenced record does not exist or is still in use${detail ? ` (${detail})` : ""}`);
-    case "23514":
-      return new ApiError(422, "The record violates a data integrity rule");
-    case "22P02":
-      return new ApiError(400, "Invalid identifier or value format");
-  }
-  console.error(error);
-  return new ApiError(500, "Unexpected server error");
-}
-
 export function errorResponse(error: unknown) {
   const apiError = toApiError(error);
-  return json({ error: apiError.message, ...(apiError.issues ? { issues: apiError.issues } : {}) }, apiError.status);
+  return json({ error: apiError.message, ...(apiError.issues ? { issues: apiError.issues } : {}), ...apiError.details }, apiError.status);
 }
 
-async function readJson(req: NextRequest): Promise<Row> {
+/** A form on another website can send text, but not JSON: that takes a preflight request, which nobody answers. */
+export function assertJson(req: Request) {
+  if (!/^application\/([\w.+-]+\+)?json\b/i.test(req.headers.get("content-type") ?? "")) {
+    throw new ApiError(415, "Content-Type must be application/json");
+  }
+}
+
+/** Far more than any single record needs. Parsing a huge body would block the server for everybody. */
+const MAX_JSON_BYTES = 1024 * 1024;
+
+export async function readJson(req: Request, limit = MAX_JSON_BYTES): Promise<Row> {
+  assertJson(req);
+  const text = new TextDecoder().decode(await readBytes(req, limit, "The request body is too large"));
   try {
-    const body = await req.json();
+    const body = JSON.parse(text);
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
     return body as Row;
   } catch {
@@ -57,43 +40,39 @@ async function readJson(req: NextRequest): Promise<Row> {
   }
 }
 
-/** Validates a full record (create) or a partial one merged onto `existing` (update). */
-export function validateRecord(resource: ResourceDef, input: Row, existing?: Row): Row {
-  const parsed = existing ? parsePartial(resource.schema, input) : resource.schema.safeParse(input);
-  if (!parsed.success) throw new ApiError(422, "Validation failed", zodIssues(parsed.error));
-  const data = parsed.data as Row;
-  const issues = crossRules[resource.key]({ ...(existing ?? {}), ...data });
-  if (Object.keys(issues).length) throw new ApiError(422, "Validation failed", issues);
-  return data;
+/** The revision of the record, as an entity tag. */
+const etag = (row: Row) => ({ ETag: `"${row.revision}"` });
+
+/** Revisions named in `If-Match`; undefined when any version may be changed. */
+export function expectedRevisions(req: NextRequest): number[] | undefined {
+  const header = req.headers.get("if-match")?.trim();
+  if (!header || header === "*") return undefined;
+  return header.split(",").map((tag) => Number(/^(?:W\/)?"(\d+)"$/.exec(tag.trim())?.[1] ?? Number.NaN));
 }
 
-const idSchema = z.guid();
-function assertId(id: string) {
-  if (!idSchema.safeParse(id).success) throw new ApiError(404, "Not found");
+/**
+ * The number of matching records, and links to the neighbouring pages (RFC 8288).
+ * They are relative, because behind a proxy the server does not know its own address.
+ */
+function pageHeaders({ pathname, searchParams }: URL, { total, limit, offset }: Page): Record<string, string> {
+  const link = (rel: string, to: number) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("offset", String(to));
+    return `<${pathname}?${params}>; rel="${rel}"`;
+  };
+  const links = [];
+  if (limit !== undefined && offset > 0) links.push(link("first", 0), link("prev", Math.max(0, Math.min(offset, total) - limit)));
+  if (limit !== undefined && offset + limit < total) links.push(link("next", offset + limit));
+  return { "X-Total-Count": String(total), ...(links.length ? { Link: links.join(", ") } : {}) };
 }
 
-/** Builds `GET` (list with optional column filters) and `POST` handlers for a collection. */
+/** Builds `GET` (list with filters, sorting and paging) and `POST` handlers for a collection. */
 export function collectionHandlers(key: ResourceKey) {
-  const resource = RESOURCES[key];
-  const columns = resource.table as unknown as Record<string, unknown>;
-
   async function GET(req: NextRequest) {
     try {
-      const db = await getDb();
-      const filters: SQL[] = [];
-      for (const [param, value] of req.nextUrl.searchParams) {
-        if (param === "q" && "name" in columns) {
-          filters.push(ilike(resource.table.name, `%${value}%`));
-        } else if (param in resource.schema.shape && param in columns) {
-          filters.push(eq(resource.table[param], value));
-        }
-      }
-      const rows = await db
-        .select()
-        .from(resource.table)
-        .where(filters.length ? and(...filters) : undefined)
-        .orderBy(...resource.orderBy);
-      return json(rows);
+      await authorize(req, "viewer");
+      const page = await listPage(await getDb(), key, req.nextUrl.searchParams);
+      return json(page.rows, { headers: pageHeaders(req.nextUrl, page) });
     } catch (error) {
       return errorResponse(error);
     }
@@ -101,10 +80,9 @@ export function collectionHandlers(key: ResourceKey) {
 
   async function POST(req: NextRequest) {
     try {
-      const data = validateRecord(resource, await readJson(req));
-      const db = await getDb();
-      const [row] = await db.insert(resource.table).values(data).returning();
-      return json(row, 201);
+      const by = await authorize(req, "editor");
+      const row = await createRecord(await getDb(), key, await readJson(req), by);
+      return json(row, { status: 201, headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
@@ -115,19 +93,11 @@ export function collectionHandlers(key: ResourceKey) {
 
 /** Builds `GET`, `PATCH`/`PUT` and `DELETE` handlers for a single record. */
 export function itemHandlers(key: ResourceKey) {
-  const resource = RESOURCES[key];
-
-  async function load(id: string) {
-    assertId(id);
-    const db = await getDb();
-    const [row] = await db.select().from(resource.table).where(eq(resource.table.id, id));
-    if (!row) throw new ApiError(404, `${resource.label}: record not found`);
-    return row as Row;
-  }
-
-  async function GET(_req: NextRequest, ctx: Ctx) {
+  async function GET(req: NextRequest, ctx: Ctx) {
     try {
-      return json(await load((await ctx.params).id));
+      await authorize(req, "viewer");
+      const row = await getRecord(await getDb(), key, (await ctx.params).id);
+      return json(row, { headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
@@ -135,27 +105,19 @@ export function itemHandlers(key: ResourceKey) {
 
   async function PATCH(req: NextRequest, ctx: Ctx) {
     try {
+      const by = await authorize(req, "editor");
       const { id } = await ctx.params;
-      const existing = await load(id);
-      const body = await readJson(req);
-      delete body.id;
-      const data = validateRecord(resource, body, existing);
-      if (Object.keys(data).length === 0) return json(existing);
-      const db = await getDb();
-      const [row] = await db.update(resource.table).set(data).where(eq(resource.table.id, id)).returning();
-      return json(row);
+      const row = await updateRecord(await getDb(), key, id, await readJson(req), by, { revisions: expectedRevisions(req) });
+      return json(row, { headers: etag(row) });
     } catch (error) {
       return errorResponse(error);
     }
   }
 
-  async function DELETE(_req: NextRequest, ctx: Ctx) {
+  async function DELETE(req: NextRequest, ctx: Ctx) {
     try {
-      const { id } = await ctx.params;
-      assertId(id);
-      const db = await getDb();
-      const deleted = await db.delete(resource.table).where(eq(resource.table.id, id)).returning({ id: resource.table.id });
-      if (!deleted.length) throw new ApiError(404, `${resource.label}: record not found`);
+      const by = await authorize(req, "editor");
+      await deleteRecord(await getDb(), key, (await ctx.params).id, by, { revisions: expectedRevisions(req) });
       return new NextResponse(null, { status: 204 });
     } catch (error) {
       return errorResponse(error);
