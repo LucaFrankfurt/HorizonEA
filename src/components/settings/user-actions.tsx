@@ -1,12 +1,12 @@
 "use client";
 
 import { KeyRound, Loader2, Pencil, UserCheck, UserPlus, UserX } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { EntityFormDialog, type FieldDef } from "@/components/forms/entity-form";
 import { Button } from "@/components/ui/button";
+import { useRefresh } from "@/components/url-state";
 import type { VisibleUser } from "@/lib/auth/users";
 import { api } from "@/lib/client-api";
 import { ROLE_OPTIONS } from "./roles";
@@ -44,7 +44,7 @@ export function AddUserButton({ withSso }: { withSso: boolean }) {
 }
 
 export function UserActions({ user, roleFromSso, withSso }: { user: VisibleUser; roleFromSso: boolean; withSso: boolean }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [busy, setBusy] = useState(false);
 
   async function setActive(active: boolean) {
@@ -52,7 +52,7 @@ export function UserActions({ user, roleFromSso, withSso }: { user: VisibleUser;
     try {
       await api("PATCH", `/api/users/${user.id}`, { active });
       toast.success(active ? `${user.name} can sign in again` : `${user.name} is signed out and can no longer sign in`);
-      router.refresh();
+      refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Saving failed");
     } finally {

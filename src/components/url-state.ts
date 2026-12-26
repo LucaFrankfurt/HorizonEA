@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 
 /**
@@ -40,7 +40,33 @@ function flush() {
   draft = null;
   if (!next || next.path !== window.location.pathname) return;
   recentWrites.push(Date.now());
-  window.history.replaceState(null, "", next.search ? `?${next.search}` : next.path);
+  // The router replaces this function to learn of changes. Before it has done so, its notes have to be kept,
+  // or it could not go back to this page.
+  const routerIsReady = window.history.replaceState !== History.prototype.replaceState;
+  window.history.replaceState(routerIsReady ? null : window.history.state, "", next.search ? `?${next.search}` : next.path);
+  repeatRefresh();
+}
+
+/** A refresh takes a moment. For this long after the last one, a change of the address may have cancelled it. */
+const REFRESH_MS = 10_000;
+const REPEAT_DELAY_MS = 300;
+let lastRefresh: { at: number; run: () => void } | null = null;
+let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Next.js drops a refresh that is under way when the address changes, and the page would go on showing old data. */
+function repeatRefresh() {
+  if (!lastRefresh || Date.now() - lastRefresh.at > REFRESH_MS) return;
+  clearTimeout(repeatTimer);
+  repeatTimer = setTimeout(lastRefresh.run, REPEAT_DELAY_MS);
+}
+
+/** Loads the data of the page again, e.g. after saving. Use this instead of `router.refresh()`, see `repeatRefresh`. */
+export function useRefresh(): () => void {
+  const router = useRouter();
+  return useCallback(function run() {
+    lastRefresh = { at: Date.now(), run };
+    router.refresh();
+  }, [router]);
 }
 
 if (typeof window !== "undefined") {

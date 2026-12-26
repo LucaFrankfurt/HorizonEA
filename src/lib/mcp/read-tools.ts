@@ -440,14 +440,14 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "compare_states",
     {
       title: "Compare As-Is and To-Be",
-      description: `What changes between the current and the target landscape: introduced, decommissioned and modified applications with the open initiatives behind each one, and the number of interfaces that change. An empty initiatives list means that no open initiative delivers the change. For the interfaces call list_interfaces with architectureState To-Be (new) or As-Is (removed). ${DELTA_HELP}.`,
+      description: `What changes between the current and the target landscape: introduced, decommissioned and modified applications with the open initiatives behind each one (retired applications are already gone and left out), and the number of interfaces that change. An empty initiatives list means that no open initiative delivers the change. For the interfaces call list_interfaces with architectureState To-Be (new) or As-Is (removed). ${DELTA_HELP}.`,
       inputSchema: z.strictObject({ businessDomain: domain }),
       annotations,
     },
     guarded(async ({ businessDomain }) => {
       const m = await model();
       assertDomain(m, businessDomain);
-      const scope = m.applications.filter((a) => same(businessDomain, a.businessDomain));
+      const scope = m.applications.filter((a) => a.lifecycleStatus !== "Retired" && same(businessDomain, a.businessDomain));
       const scopeIds = new Set(scope.map((a) => a.id));
       const interfaces = m.interfaces.filter((i) => scopeIds.has(i.sourceApplicationId) || scopeIds.has(i.targetApplicationId));
       const applications = (delta: (typeof DELTAS)[number]) =>

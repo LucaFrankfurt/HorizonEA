@@ -7,7 +7,7 @@ export const SIGN_IN_ERRORS = {
   expired: "Signing in took too long or was started again in another tab. Try again.",
   unavailable: "The identity provider does not answer. Try again in a few minutes.",
   email_missing: "Your identity provider did not share your e-mail address, which HorizonEA needs for a new account. Ask an admin.",
-  email_taken: "An account with your e-mail address exists already, and your identity provider does not confirm that the address is yours. Ask an admin.",
+  email_taken: "An account with your e-mail address exists already, and your identity provider does not confirm that the address is yours. Ask an admin; the README explains OIDC_TRUST_EMAIL.",
   inactive: "Your account is deactivated. Ask an admin.",
 } as const;
 

@@ -58,7 +58,7 @@ export function dataModelGuide(): string {
     "",
     "A cost line counts from validFrom to validTo, both days included; the yearly cost of an application is the sum of the lines valid today. No valid line means that the cost is unknown, not zero; a line of 0 says that it costs nothing. When an amount changes, end the line and add a new one. Imports match a line by application, category and validFrom.",
     "",
-    "An initiative compares the applications it maps from with those it maps to: before = today, after = the day after the target completion. Once it is completed or its target date has passed, before = its start and after = today. Payback = budget divided by the yearly savings. It is not calculated while a cost is missing or when run costs do not fall.",
+    "An initiative compares the applications it maps from with those it maps to: before = the day it started, or today if it has not; after = the day after the target completion, or today once that has passed. Payback = budget divided by the yearly savings. It is not calculated while a cost is missing or when run costs do not fall.",
     "",
     "## Migration strategies",
     "",

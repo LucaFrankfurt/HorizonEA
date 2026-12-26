@@ -33,6 +33,7 @@ export function toApiError(error: unknown): ApiError {
     case "22003": // number out of range
     case "22007": // invalid date format
     case "22008": // date out of range
+    case "22009": // time zone out of range, or a year beyond 9999
       return new ApiError(400, "Invalid identifier or value format");
   }
   console.error(error);

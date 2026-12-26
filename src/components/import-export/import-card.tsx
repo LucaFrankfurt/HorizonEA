@@ -1,13 +1,13 @@
 "use client";
 
 import { CircleCheck, FileJson, Loader2, TriangleAlert, Upload } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label, NativeSelect } from "@/components/ui/input";
+import { useRefresh } from "@/components/url-state";
 import type { ImportReport } from "@/lib/import-export";
 import { MAX_IMPORT_BYTES, MAX_IMPORT_MB } from "@/lib/import-limit";
 import { cn, formatNumber } from "@/lib/utils";
@@ -18,7 +18,7 @@ const formatSize = (bytes: number) => (bytes < 1024 * 1024 ? `${(bytes / 1024).t
 const created = (report: ImportReport) => Object.values(report.summary).reduce((sum, s) => sum + s.created, 0);
 
 export function ImportCard({ collections, allowReplace }: { collections: CollectionInfo[]; allowReplace: boolean }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [file, setFile] = useState<File | null>(null);
   const [resource, setResource] = useState(collections[0]?.slug ?? "");
   const [mode, setMode] = useState<ImportReport["mode"]>("merge");
@@ -79,7 +79,7 @@ export function ImportCard({ collections, allowReplace }: { collections: Collect
     if (result?.errors.length) toast.error(`${formatNumber(result.errors.length)} row(s) have problems – nothing was imported`);
     else if (result?.applied) {
       toast.success("Import completed");
-      router.refresh();
+      refresh();
     } else if (result) toast.success("Validation passed – ready to import");
   }
 

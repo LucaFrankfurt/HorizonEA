@@ -18,6 +18,8 @@ const { GET: callback } = await import("../src/app/api/auth/oidc/callback/route"
 const { GET: listApplications } = await import("../src/app/api/applications/route");
 const { GET: metadata, OPTIONS: preflight } = await import("../src/app/.well-known/oauth-protected-resource/api/mcp/route");
 const { createUser, updateUser } = await import("../src/lib/auth/users");
+const { ensureFirstAdmin } = await import("../src/lib/auth/accounts");
+const { verifyPassword } = await import("../src/lib/auth/passwords");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
 const { authenticate } = await import("../src/lib/auth/request");
 
@@ -152,6 +154,32 @@ describe("single sign-on", () => {
     assert.equal((await signIn()).location, "/");
     const [user, ...others] = await db.select().from(users);
     assert.deepEqual([user.role, user.oidcSubject, others.length], ["editor", "ada", 0]);
+  });
+
+  it("links by address without a confirmation only when the instance says so", async () => {
+    await createUser(db, { email: person.email, name: "Ada", role: "editor", password: "long enough" });
+    provider.person = { ...person, email_verified: undefined };
+    process.env.OIDC_TRUST_EMAIL = "true";
+    try {
+      await signIn();
+      assert.equal((await account()).role, "editor");
+    } finally {
+      delete process.env.OIDC_TRUST_EMAIL;
+    }
+  });
+
+  it("lets the first admin in with a password added later, when single sign-on does not work out", async () => {
+    process.env.ADMIN_EMAIL = person.email;
+    provider.person = { ...person, email_verified: undefined };
+    assert.equal(errorOf(await signIn()), "email_taken");
+    process.env.ADMIN_PASSWORD = "added afterwards";
+    await ensureFirstAdmin(db);
+    const [admin] = await db.select().from(users);
+    assert.deepEqual([admin.role, await verifyPassword("added afterwards", admin.passwordHash)], ["admin", true]);
+    // From then on the variables have no effect again.
+    process.env.ADMIN_PASSWORD = "changed once more";
+    await ensureFirstAdmin(db);
+    assert.equal(await verifyPassword("added afterwards", (await db.select().from(users))[0].passwordHash), true);
   });
 
   it("creates an account for an unverified address nobody has, and refuses one without an address", async () => {

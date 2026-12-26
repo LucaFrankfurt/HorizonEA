@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { nounOf } from "./api/nouns";
 import { RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
@@ -59,6 +60,18 @@ export function summarizeChanges(person: string, changes: (Change | RepositoryCh
   return `${person} ${verb} the ${nounOf(first.key)}${name ? ` "${name}"` : ""}${suffix}${fields}`;
 }
 
+/** Any number will do, as long as nothing else in the database uses it. */
+const CHANGE_LOCK = 7_264_101;
+
+interface ChangeOptions {
+  /**
+   * For work that reads and changes many records, such as an import: it waits for
+   * changes that are under way, and new ones wait for it. Ordinary changes run side
+   * by side. Taken before any other lock, so that the two never end in a deadlock.
+   */
+  exclusive?: boolean;
+}
+
 /** Webhook payloads name at most this many records; `total` always carries the real number. */
 const MAX_WEBHOOK_RECORDS = 200;
 
@@ -73,6 +86,7 @@ export async function withChanges<T>(
   db: Database,
   by: Principal,
   work: (tx: Database, changes: (Change | RepositoryChange)[]) => Promise<T>,
+  { exclusive = false }: ChangeOptions = {},
 ): Promise<T> {
   const changes: (Change | RepositoryChange)[] = [];
   const feed = (): DataChange =>
@@ -81,6 +95,7 @@ export async function withChanges<T>(
       : (changes as Change[]).map(({ key, before, after }) => ({ key, id: String((after ?? before)!.id), before, after }));
   const result = await db.transaction(async (transaction) => {
     const tx = transaction as unknown as Database;
+    await tx.execute(sql.raw(`select pg_advisory_xact_lock${exclusive ? "" : "_shared"}(${CHANGE_LOCK})`));
     const value = await work(tx, changes);
     if (!changes.length) return value;
 

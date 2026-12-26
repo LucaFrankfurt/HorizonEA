@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 import { NextRequest } from "next/server";
 
@@ -51,8 +52,16 @@ describe("search", () => {
     assert.deepEqual(names("siebel kubernetes"), []);
     assert.deepEqual(names("100% _s"), ["Applications: 100% _Special"]);
     assert.deepEqual(names("   "), []);
-    const counts = Object.values(Object.groupBy(searchRecords(model, "a"), (h) => h.type)).map((list) => list!.length);
-    assert.equal(Math.max(...counts), MAX_HITS_PER_TYPE);
+    const hits = searchRecords(model, "a");
+    assert.equal(Math.max(...hits.map(({ type }) => hits.filter((h) => h.type === type).length)), MAX_HITS_PER_TYPE);
+  });
+});
+
+describe("address and refresh", () => {
+  it("have one way to load a page again, which survives a change of the address", () => {
+    const files = (readdirSync("src", { recursive: true }) as string[]).filter((file) => /\.tsx?$/.test(file) && !file.endsWith("components/url-state.ts"));
+    assert.ok(files.length > 100);
+    assert.deepEqual(files.filter((file) => readFileSync(`src/${file}`, "utf8").includes("router.refresh(")), [], "use useRefresh() from url-state.ts");
   });
 });
 

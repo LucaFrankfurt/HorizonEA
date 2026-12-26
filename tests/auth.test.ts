@@ -14,7 +14,7 @@ reset();
 const { authSettings } = await import("../src/lib/auth/config");
 const { authenticate } = await import("../src/lib/auth/request");
 const { hashPassword, verifyPassword } = await import("../src/lib/auth/passwords");
-const { countAttempt } = await import("../src/lib/auth/throttle");
+const { clientAddress, countAttempt } = await import("../src/lib/auth/throttle");
 const { createSession } = await import("../src/lib/auth/sessions");
 const { createToken } = await import("../src/lib/auth/tokens");
 const { createUser, updateUser } = await import("../src/lib/auth/users");
@@ -227,6 +227,32 @@ describe("accounts and sessions", () => {
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers.get("retry-after")) > 800);
     assert.equal((await signIn("root@example.com", "wrong")).status, 401, "other accounts are not affected");
+    const elsewhere = { "x-forwarded-for": "198.51.100.7" };
+    assert.equal((await signIn("target@example.com", "long enough", elsewhere)).status, 200, "a stranger cannot lock the owner out");
+    for (let i = 0; i < 100; i++) countAttempt("account:target@example.com", 100);
+    assert.equal((await signIn("target@example.com", "long enough", elsewhere)).status, 429, "guessing from many addresses is limited too");
+  });
+
+  it("takes the network address from the right proxy", () => {
+    const address = (value: string, proxies?: string) => {
+      if (proxies) process.env.TRUSTED_PROXIES = proxies;
+      else delete process.env.TRUSTED_PROXIES;
+      try {
+        return clientAddress(new Headers(value ? { "x-forwarded-for": value } : {}));
+      } finally {
+        delete process.env.TRUSTED_PROXIES;
+      }
+    };
+    assert.deepEqual(
+      [address("6.6.6.6, 1.2.3.4"), address("6.6.6.6, 1.2.3.4, 172.70.1.1", "2"), address("1.2.3.4", "2"), address("1.2.3.4", "nonsense"), address("")],
+      ["1.2.3.4", "1.2.3.4", "1.2.3.4", "1.2.3.4", "unknown"],
+    );
+  });
+
+  it("reads only a small body from people who are not signed in", async () => {
+    const nested = "[".repeat(20_000) + "]".repeat(20_000);
+    const res = await login(new NextRequest("http://localhost/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: nested }));
+    assert.equal(res.status, 413);
   });
 
   it("limits an address that tries many accounts, without blocking these accounts", async () => {

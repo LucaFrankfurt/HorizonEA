@@ -24,7 +24,7 @@ export const identityFromClaims = (claims: Claims, oidc: OidcSettings): Identity
   issuer: String(claims.iss),
   subject: String(claims.sub),
   email: text(claims.email),
-  emailVerified: claims.email_verified === true || claims.email_verified === "true",
+  emailVerified: oidc.trustEmail || claims.email_verified === true || claims.email_verified === "true",
   name: text(claims.name) ?? text(claims.preferred_username),
   role: roleFromClaims(claims, oidc),
 });

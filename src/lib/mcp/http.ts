@@ -49,6 +49,44 @@ const PREFLIGHT = {
   "Access-Control-Max-Age": "86400",
 };
 
+/** How often an open subscription is checked again. */
+export const recheck = { intervalMs: 60_000 };
+
+/**
+ * A subscription is a response that stays open, so the check at its start is not
+ * enough: it ends when the token was revoked, or the account lost its role.
+ */
+function endWhenRefused(response: Response, request: Request, principal: Principal): Response {
+  if (!response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) return response;
+  const reader = response.body.getReader();
+  let timer: ReturnType<typeof setInterval>;
+  const body = new ReadableStream<Uint8Array>({
+    start() {
+      timer = setInterval(async () => {
+        const now = await authorizeMcp(request).catch(() => undefined); // e.g. the database is away: look again later
+        const refused = now instanceof Response ? now.status === 401 || now.status === 403 : now && now.role !== principal.role;
+        if (refused) await reader.cancel().catch(() => {});
+      }, recheck.intervalMs);
+      timer.unref();
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (!done) return controller.enqueue(value);
+        controller.close();
+      } catch (error) {
+        controller.error(error);
+      }
+      clearInterval(timer);
+    },
+    cancel(reason) {
+      clearInterval(timer);
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, { status: response.status, headers: response.headers });
+}
+
 export async function handleMcpRequest(request: Request): Promise<Response> {
   if (process.env.MCP_ENABLED === "false") return Response.json({ error: "The MCP endpoint is disabled on this instance" }, { status: 404 });
   // A preflight never carries credentials, so it is answered before the access check.
@@ -59,7 +97,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   const response =
     principal instanceof Response
       ? principal
-      : await getHandler().fetch(request, { authInfo: { token: "", clientId: principal.name, scopes: [], extra: { principal } } });
+      : endWhenRefused(await getHandler().fetch(request, { authInfo: { token: "", clientId: principal.name, scopes: [], extra: { principal } } }), request, principal);
   for (const [name, value] of Object.entries(CORS)) response.headers.set(name, value);
   return response;
 }

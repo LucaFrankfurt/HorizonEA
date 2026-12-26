@@ -1,10 +1,10 @@
 "use client";
 
 import { Loader2, Undo2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { useRefresh } from "@/components/url-state";
 import {
   Dialog,
   DialogBody,
@@ -21,7 +21,7 @@ import { pluralize } from "@/lib/utils";
 
 /** Restores a deleted record after a confirmation and says what could not be brought back. */
 export function RestoreButton({ entryId, name, linked }: { entryId: number; name: string; linked: number }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,7 +31,7 @@ export function RestoreButton({ entryId, name, linked }: { entryId: number; name
     setOpen(next);
     setError(null);
     // Only now: the refreshed history no longer contains this button, nor the report in its dialog.
-    if (!next && report) router.refresh();
+    if (!next && report) refresh();
   }
 
   async function restore() {
@@ -42,7 +42,7 @@ export function RestoreButton({ entryId, name, linked }: { entryId: number; name
       if (result.leftOut.length) return setReport(result);
       toast.success(`Restored ${name}`);
       setOpen(false);
-      router.refresh();
+      refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Restoring failed");
     } finally {

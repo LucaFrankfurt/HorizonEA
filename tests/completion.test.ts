@@ -38,13 +38,14 @@ describe("completing an initiative", () => {
     const initiative = model.initiatives.find((i) => i.name === name)!;
     return { model, initiative, steps: planCompletion(model, initiative.id) };
   };
+  const make = async (key: Parameters<typeof createRecord>[1], input: Record<string, unknown>) => String((await createRecord(db, key, input, SYSTEM)).id);
   const app = async (name: string) => (await loadModelFrom(db)).applications.find((a) => a.name === name)!;
 
   it("replaces the old application by the new ones", async () => {
     const { initiative, steps } = await load("Legacy CRM Replacement");
     const preview = await (await GET(new NextRequest("http://localhost/x"), params(initiative.id))).json();
     assert.deepEqual([preview.steps, preview.revision], [JSON.parse(JSON.stringify(steps)), 1]);
-    assert.ok(steps.some((s) => s.group === "Interfaces" && s.set === null), "interfaces of the old application are dropped");
+    assert.ok(steps.some((s) => s.group === "Interfaces" && s.changes[0].set === null), "interfaces of the old application are dropped");
 
     const res = await complete(initiative.id, steps.map((s) => s.id), { "if-match": '"1"' });
     assert.deepEqual([res.status, res.body.applied, res.body.initiative.status], [200, steps.length, "Completed"], JSON.stringify(res.body));
@@ -87,7 +88,6 @@ describe("completing an initiative", () => {
   });
 
   it("keeps an upgraded application active and removes a link that would be a duplicate", async () => {
-    const make = async (key: Parameters<typeof createRecord>[1], input: Record<string, unknown>) => String((await createRecord(db, key, input, SYSTEM)).id);
     const shop = await make("application", { name: "Shop", businessDomain: "Sales" });
     const other = await make("application", { name: "Other", businessDomain: "Sales" });
     const v1 = await make("technology", { name: "Lib", version: "1", category: "Framework" });
@@ -108,13 +108,60 @@ describe("completing an initiative", () => {
     assert.equal((await app("Shop")).lifecycleStatus, "Active");
   });
 
+  it("merges two technologies into one, splits one into two, and keeps a successor that is replaced itself", async () => {
+    const tech: Record<string, string> = {};
+    for (const version of ["1", "2", "3", "4"]) tech[version] = await make("technology", { name: "Lib", version, category: "Framework" });
+    const versions = async (applicationId: string) => {
+      const model = await loadModelFrom(db);
+      const names = new Map(model.technologies.map((t) => [t.id, t.version]));
+      return model.applicationTechnologies.filter((l) => l.applicationId === applicationId).map((l) => names.get(l.technologyId)).sort();
+    };
+    for (const [name, uses, moves, texts, expected] of [
+      ["merge", ["1", "2"], [["1", "3"], ["2", "3"]], ["merge uses Lib 3 instead of Lib 1 and Lib 2"], ["3"]],
+      ["split", ["1"], [["1", "2"], ["1", "3"]], ["split uses Lib 2 and Lib 3 instead of Lib 1"], ["2", "3"]],
+      ["chain", ["1", "2"], [["1", "2"], ["2", "3"]], ["chain uses Lib 2 and Lib 3 instead of Lib 1 and Lib 2"], ["2", "3"]],
+      ["swap", ["1", "2"], [["1", "2"], ["2", "1"]], [], ["1", "2"]],
+      ["drop", ["1", "4"], [["1", null]], ["drop no longer uses Lib 1"], ["4"]],
+      ["both", ["1", "3"], [["1", "2"], ["3", "4"]], ["both uses Lib 2 instead of Lib 1", "both uses Lib 4 instead of Lib 3"], ["2", "4"]],
+    ] as [string, string[], [string, string | null][], string[], string[]][]) {
+      const applicationId = await make("application", { name, businessDomain: "Sales" });
+      for (const v of uses) await make("applicationTechnology", { applicationId, technologyId: tech[v], usage: "Core" });
+      const initiativeId = await make("initiative", { name: `Upgrade ${name}`, strategy: "Replatform" });
+      await make("initiativeItem", { initiativeId, kind: "Application", sourceApplicationId: applicationId, targetApplicationId: applicationId });
+      for (const [from, to] of moves) await make("initiativeItem", { initiativeId, kind: "Technology", sourceTechnologyId: tech[from], targetTechnologyId: to && tech[to] });
+      const steps = planCompletion(await loadModelFrom(db), initiativeId);
+      assert.deepEqual(steps.map((s) => s.text).sort(), texts, name);
+      const res = await complete(initiativeId, steps.map((s) => s.id));
+      assert.deepEqual([res.status, res.body.applied], [200, steps.length], `${name}: ${JSON.stringify(res.body)}`);
+      assert.deepEqual(await versions(applicationId), expected, name);
+    }
+  });
+
+  it("removes costs that would start later, and proposes nothing for an initiative that retains", async () => {
+    const old = await make("application", { name: "Legacy", businessDomain: "Sales" });
+    await make("applicationCost", { applicationId: old, category: "Licence", annualAmount: 100, validTo: "2098-12-31" });
+    await make("applicationCost", { applicationId: old, category: "Licence", annualAmount: 110, validFrom: "2099-01-01" });
+    const id = await make("initiative", { name: "Exit", strategy: "Retire" });
+    await make("initiativeItem", { initiativeId: id, kind: "Application", sourceApplicationId: old });
+    const steps = planCompletion(await loadModelFrom(db), id);
+    assert.deepEqual(steps.map((s) => s.text), ["Legacy is retired", "Licence costs of Legacy end today", "Licence costs of Legacy planned from 01 Jan 2099 are removed"]);
+    assert.equal((await complete(id, steps.map((s) => s.id))).status, 200);
+    const model = await loadModelFrom(db);
+    assert.deepEqual(model.applicationCosts.filter((c) => c.applicationId === old).map((c) => c.validTo), [model.today]);
+
+    const keep = await make("application", { name: "Keep me", businessDomain: "Sales" });
+    const retain = await make("initiative", { name: "Keep it", strategy: "Retain" });
+    await make("initiativeItem", { initiativeId: retain, kind: "Application", sourceApplicationId: keep });
+    assert.deepEqual(planCompletion(await loadModelFrom(db), retain), []);
+  });
+
   it("warns when another open initiative also changes the old application", async () => {
     const { initiative, steps } = await load("Legacy CRM Replacement");
     const siebel = (await app("Siebel CRM")).id;
     const other = await createRecord(db, "initiative", { name: "CRM archive", strategy: "Retire" }, SYSTEM);
     await createRecord(db, "initiativeItem", { initiativeId: other.id, kind: "Application", sourceApplicationId: siebel }, SYSTEM);
-    assert.equal(steps.find((s) => s.id === `retire:${siebel}`)!.caution, undefined);
-    assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id === `retire:${siebel}`)!.caution, "Also being changed by CRM archive");
+    assert.equal(steps.find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, undefined);
+    assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Also being changed by CRM archive");
   });
 
   it("changes nothing when the landscape has moved on or a step fails", async () => {
@@ -125,6 +172,16 @@ describe("completing an initiative", () => {
     assert.deepEqual([stale.status, stale.body.error], [409, "The landscape has changed since the preview. Please review the changes again"]);
     await updateRecord(db, "initiative", initiative.id, { owner: "Someone" }, SYSTEM);
     assert.equal((await complete(initiative.id, [], { "if-match": '"1"' })).status, 412);
+    // The initiative itself is unchanged, but its mapping now means something else.
+    const shop = await make("application", { name: "Shop", businessDomain: "Sales" });
+    const [v1, v2, v3] = await Promise.all(["1", "2", "3"].map((version) => make("technology", { name: "Lib", version, category: "Framework" })));
+    await make("applicationTechnology", { applicationId: shop, technologyId: v1 });
+    const upgrade = await make("initiative", { name: "Upgrade", strategy: "Replatform" });
+    const mapping = await make("initiativeItem", { initiativeId: upgrade, kind: "Technology", sourceTechnologyId: v1, targetTechnologyId: v2 });
+    const shown = planCompletion(await loadModelFrom(db), upgrade);
+    assert.deepEqual(shown.map((s) => s.text), ["Shop uses Lib 2 instead of Lib 1"]);
+    await updateRecord(db, "initiativeItem", mapping, { targetTechnologyId: v3 }, SYSTEM);
+    assert.equal((await complete(upgrade, shown.map((s) => s.id), { "if-match": '"1"' })).status, 409);
     const now = await load("Legacy CRM Replacement");
     assert.equal(now.initiative.status, "In Progress");
     assert.equal((await app("Salesforce Sales Cloud")).lifecycleStatus, "Planned");

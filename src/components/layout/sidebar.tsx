@@ -109,7 +109,7 @@ export function AppShell({ children, databaseLabel, user }: { children: React.Re
         </div>
       )}
 
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b bg-background/85 px-4 backdrop-blur sm:px-6">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b bg-background/85 px-3 min-[400px]:gap-2 min-[400px]:px-4 backdrop-blur sm:px-6">
         <button
           onClick={() => setOpen(true)}
           className="-ml-1 rounded-md p-1.5 hover:bg-muted lg:hidden"
@@ -118,7 +118,7 @@ export function AppShell({ children, databaseLabel, user }: { children: React.Re
           <Menu className="size-5" />
         </button>
         <span className="hidden text-sm font-semibold min-[420px]:inline lg:hidden">HorizonEA</span>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1 min-[400px]:gap-2">
           <CommandPalette pages={NAV} />
           <SavedViews />
           <span className="hidden text-xs text-muted-foreground xl:inline">Architecture state</span>

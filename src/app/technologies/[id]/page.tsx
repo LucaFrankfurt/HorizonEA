@@ -98,9 +98,9 @@ export default async function TechnologyDetailPage({ params }: Props) {
             {gap && gap.date <= addMonths(today, 12) && (
               <div className="flex flex-col gap-0.5">
                 <EolPlanNote label="Replacement" plan={gap.plan} />
-                {gap.uncovered.length > 0 && gap.plan.status !== "in-time" && (
+                {gap.uncovered.length > 0 && (
                   <span className="text-xs text-muted-foreground">
-                    Not moved in time either: {gap.uncovered.map((a) => `${a.name} (${planText(a.plan)})`).join(", ")}
+                    Not covered in time: {gap.uncovered.map((a) => `${a.name} (${planText(a.plan)})`).join(", ")}
                   </span>
                 )}
               </div>

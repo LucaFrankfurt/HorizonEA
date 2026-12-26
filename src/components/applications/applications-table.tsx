@@ -34,6 +34,7 @@ const LIFECYCLE_GROUPS: Record<string, (app: ApplicationRow) => boolean> = {
   Operational: isOperational,
   "All except retired": (app) => app.lifecycleStatus !== "Retired",
 };
+const LIFECYCLES = [...Object.keys(LIFECYCLE_GROUPS), ...LIFECYCLE_STATUSES];
 const RISK_FILTERS: Record<string, RiskLevel[]> = {
   "With findings": ["critical", "high", "medium", "low"],
   "High or critical": ["critical", "high"],
@@ -49,9 +50,9 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
   const [q, setQ] = useUrlState("q");
   const [domain, setDomain] = useUrlState("domain");
   const [criticality, setCriticality] = useUrlState("criticality");
-  const [lifecycle, setLifecycle] = useUrlState("lifecycle");
+  const [lifecycle, setLifecycle] = useUrlState<string>("lifecycle", "", LIFECYCLES);
   const [hosting, setHosting] = useUrlState("hosting");
-  const [risk, setRisk] = useUrlState("risk");
+  const [risk, setRisk] = useUrlState<string>("risk", "", Object.keys(RISK_FILTERS));
   const [change, setChange] = useUrlState("change");
   const [withoutCosts, setWithoutCosts] = useUrlFlag("withoutCosts");
 
@@ -115,7 +116,7 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
         <FilterSelect label="Domains" value={domain} onChange={setDomain} options={domains} />
         <FilterSelect label="Criticalities" value={criticality} onChange={setCriticality} options={CRITICALITIES} />
-        <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={[...Object.keys(LIFECYCLE_GROUPS), ...LIFECYCLE_STATUSES]} />
+        <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={LIFECYCLES} />
         <FilterSelect label="Hosting models" value={hosting} onChange={setHosting} options={HOSTING_MODELS} />
         <FilterSelect label="Risks" value={risk} onChange={setRisk} options={Object.keys(RISK_FILTERS)} />
         <FilterSelect label="Changes" value={change} onChange={setChange} options={Object.values(DELTA_META).map((m) => m.label)} />

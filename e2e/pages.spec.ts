@@ -25,9 +25,11 @@ for (const [path, heading] of PAGES) {
 }
 
 test("the pages fit a phone", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 740 });
-  for (const [path] of PAGES) {
-    await page.goto(path);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0);
+  for (const width of [375, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const [path] of PAGES) {
+      await page.goto(path);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), `${path} at ${width}`).toBeLessThanOrEqual(0);
+    }
   }
 });

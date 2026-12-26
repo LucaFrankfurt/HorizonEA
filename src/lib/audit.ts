@@ -6,7 +6,7 @@ import { nounOf } from "./api/nouns";
 import { REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import { fieldChanges, recordName, withChanges, type Change } from "./changes";
-import { addDays, isISODate } from "./dates";
+import { isISODate } from "./dates";
 import type { Database } from "./db/client";
 import { auditLog, type AuditEntry } from "./db/schema";
 import { AUDIT_ACTIONS, fieldLabel, type AuditAction } from "./history-labels";
@@ -77,7 +77,7 @@ function conditions(query: HistoryQuery): SQL | undefined {
     action ? eq(auditLog.action, action) : undefined,
     q ? ilike(auditLog.recordName, `%${q.trim().replace(/[\\%_]/g, "\\$&")}%`) : undefined,
     from ? gte(auditLog.at, new Date(from)) : undefined,
-    to ? (isISODate(to) ? lt(auditLog.at, new Date(addDays(to, 1))) : lte(auditLog.at, new Date(to))) : undefined,
+    to ? (isISODate(to) ? sql`${auditLog.at} < ${to}::date::timestamp at time zone 'UTC' + interval '1 day'` : lte(auditLog.at, new Date(to))) : undefined,
     cascaded ? eq(auditLog.cascaded, cascaded === "true") : undefined,
   );
 }

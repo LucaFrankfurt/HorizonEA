@@ -5,9 +5,23 @@ type Row = Record<string, unknown>;
 /** Text a spreadsheet would run as a formula, also behind apostrophes that are part of the value. */
 const FORMULA = /^'*[=+\-@＝＋－＠\t\r\n]/;
 
-/** An apostrophe in front keeps such text a text. `unescapeFormula` removes exactly this one again. */
-const escapeFormula = (value: unknown) => (typeof value === "string" && FORMULA.test(value) ? `'${value}` : value);
-const unescapeFormula = (value: string) => (value.startsWith("'") && FORMULA.test(value) ? value.slice(1) : value);
+/**
+ * The same behind a character at which a spreadsheet may split the file: with
+ * European settings Excel takes semicolons, and a formula inside a text would
+ * get a cell of its own.
+ */
+const INNER_FORMULA = /([;\t|\r\n]\s*)('*)(?=[=+\-@＝＋－＠])/g;
+
+/** An apostrophe in front keeps such text a text. `unescapeFormula` removes exactly these again. */
+const escapeFormula = (value: unknown) => {
+  if (typeof value !== "string") return value;
+  const text = value.replace(INNER_FORMULA, "$1'$2");
+  return FORMULA.test(value) ? `'${text}` : text;
+};
+const unescapeFormula = (value: string) => {
+  const text = value.startsWith("'") && FORMULA.test(value) ? value.slice(1) : value;
+  return text.replace(INNER_FORMULA, (_, separator: string, apostrophes: string) => separator + apostrophes.slice(1));
+};
 
 export function toCsv(columns: string[], rows: Row[]) {
   return Papa.unparse({ fields: columns, data: rows.map((r) => columns.map((c) => escapeFormula(r[c] ?? ""))) });

@@ -3,7 +3,7 @@ import { planText, type EolPlan, type EolPlanStatus } from "@/lib/eol-plan";
 import type { Tone } from "@/lib/risk";
 import { TONE_VAR } from "@/components/ui/badge";
 
-const TONE: Record<EolPlanStatus, Tone> = { none: "red", late: "orange", undated: "amber", "in-time": "green" };
+const TONE: Record<EolPlanStatus, Tone> = { none: "red", overdue: "red", late: "orange", undated: "amber", "in-time": "green" };
 
 /** Whether an initiative covers an end of life in time, with a link to it. */
 export function EolPlanNote({ label, plan }: { label: string; plan: EolPlan }) {

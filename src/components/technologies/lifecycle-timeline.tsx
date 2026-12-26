@@ -110,7 +110,7 @@ export function LifecycleTimeline({ items, today }: { items: LifecycleItem[]; to
   const [q, setQ] = useUrlState("q");
   const [category, setCategory] = useUrlState("category");
   const [inUseOnly, setInUseOnly] = useUrlFlag("inUse", true);
-  const [support, setSupport] = useUrlState("support");
+  const [support, setSupport] = useUrlState<string>("support", "", Object.keys(SUPPORT_FILTERS));
 
   const year = Number(today.slice(0, 4));
   const rangeStart = `${year - RANGES[range].back}-01-01`;

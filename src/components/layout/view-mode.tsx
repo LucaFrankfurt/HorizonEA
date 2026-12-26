@@ -24,7 +24,14 @@ export function ViewModeProvider({ initial, children }: { initial: ViewMode; chi
   const linked = new URLSearchParams(useSearchString()).get("mode") ?? undefined;
   const mode = inAddress && isViewMode(linked) ? linked : own;
   useEffect(() => {
-    if (inAddress && linked !== mode) setUrlParams({ mode });
+    if (!inAddress || linked === mode) return;
+    // A moment later: on the first load the router is not ready for changes of the address
+    // yet, and while going back the address is already the one of the next page.
+    const timer = setTimeout(() => {
+      const { pathname, search } = window.location;
+      if (VIEW_PAGES[pathname]?.mode && !isViewMode(new URLSearchParams(search).get("mode") ?? undefined)) setUrlParams({ mode });
+    });
+    return () => clearTimeout(timer);
   }, [inAddress, linked, mode]);
   const setMode = useCallback((next: ViewMode) => {
     setModeState(next);

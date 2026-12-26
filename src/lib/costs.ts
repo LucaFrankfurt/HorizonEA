@@ -140,10 +140,11 @@ const names = (list: string[]) => (list.length > 1 ? `${list.slice(0, -1).join("
  * Compares the source with the target applications of an initiative; null when
  * it maps no application.
  *
- * "Before" is today, "after" is the day after the target completion: that is
- * when old cost lines have ended and those of a To-Be application, which may
- * start in the future, are valid. Once an initiative is completed or its target
- * date has passed, "after" is today and "before" the day it started.
+ * "Before" is the day the initiative started, or today when it has not: from then
+ * on, costs of the new applications are part of what it changes. "After" is the
+ * day after the target completion: that is when old cost lines have ended and
+ * those of a To-Be application, which may start in the future, are valid. Once
+ * the initiative is completed or its target date has passed, "after" is today.
  */
 export function initiativeCosts(model: CostModel, initiative: Initiative): InitiativeCosts | null {
   const { today } = model;
@@ -154,17 +155,27 @@ export function initiativeCosts(model: CostModel, initiative: Initiative): Initi
   if (!affected.length) return null;
 
   const { startDate, targetDate } = initiative;
-  const over = initiative.status === "Completed" || (!!targetDate && targetDate < today);
-  const beforeDate = over && startDate && startDate < today ? startDate : today;
+  const beforeDate = startDate && startDate < today ? startDate : today;
   const afterDate = targetDate && targetDate >= today ? dayAfter(targetDate) : today;
 
   const lines = costsByApplication(model.applicationCosts);
+  const guessed: string[] = [];
+  const undated: string[] = [];
   const applications = affected.map((app): AffectedApplication => {
     // A target that was running all along, e.g. a portal taking over a second one, costs money on both sides.
-    const running = app.architectureState !== "To-Be" && !!app.goLiveDate && app.goLiveDate <= beforeDate;
+    // Without a go-live date the cost lines tell: one that is valid before the initiative was not caused by it.
+    const running = isOperational(app) && app.architectureState !== "To-Be" && (app.goLiveDate ? app.goLiveDate < beforeDate : annualCost(lines.get(app.id) ?? [], beforeDate) !== null);
     const change = !targets.has(app.id) ? "removed" : sources.has(app.id) || running ? "kept" : "introduced";
     const cost = (date: string) => annualCost(lines.get(app.id) ?? [], date);
-    return { id: app.id, name: app.name, change, before: change === "introduced" ? 0 : cost(beforeDate), after: change === "removed" ? 0 : cost(afterDate) };
+    // Costs are often recorded only after an initiative has started. The first known ones are the best guess then.
+    const firstKnown = () => {
+      const starts = (lines.get(app.id) ?? []).flatMap((line) => (line.validFrom && line.validFrom > beforeDate && line.validFrom <= today ? [line.validFrom] : [])).sort();
+      return starts.length ? cost(starts[0]) : null;
+    };
+    const before = change === "introduced" ? 0 : (cost(beforeDate) ?? firstKnown());
+    if (change !== "introduced" && before !== null && cost(beforeDate) === null) guessed.push(app.name);
+    if (change === "kept" && !sources.has(app.id) && !app.goLiveDate) undated.push(app.name);
+    return { id: app.id, name: app.name, change, before, after: change === "removed" ? 0 : cost(afterDate) };
   });
   applications.sort((a, b) => CHANGE_ORDER.indexOf(a.change) - CHANGE_ORDER.indexOf(b.change));
 
@@ -187,6 +198,8 @@ export function initiativeCosts(model: CostModel, initiative: Initiative): Initi
     `Before counts the cost lines valid ${day(beforeDate)}${beforeDate === today ? "" : ", when the initiative started"}. ` +
       `After counts those valid ${day(afterDate)}${afterDate === today ? "" : ", the day after the target completion"}.`,
   ];
+  if (guessed.length) notes.push(`For ${names(guessed)}, before uses the first costs recorded after that day.`);
+  if (undated.length) notes.push(`${names(undated)} ${undated.length === 1 ? "has" : "have"} no go-live date but ${undated.length === 1 ? "costs" : "cost"} money since before the initiative, so ${undated.length === 1 ? "it counts" : "they count"} on both sides.`);
   const changing = applications.filter((app) => app.change !== "removed");
   const later = changing.filter((app) => lines.get(app.id)?.some((line) => costStatus(line, afterDate) === "future"));
   if (later.length) notes.push(`Not included are costs of ${names(later.map((app) => app.name))} that start later.`);

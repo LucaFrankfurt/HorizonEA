@@ -1,21 +1,30 @@
 import { eq } from "drizzle-orm";
-import { eolGapFinder, eolInUse, listEolEntries, usersOf, type EolEntry } from "./data/dashboard";
+import { eolGapFinder, eolInUse, gapText, listEolEntries, usersOf, type EolEntry } from "./data/dashboard";
 import { loadModelFrom, type LoadedModel } from "./data/portfolio";
 import { addMonths, formatDate } from "./dates";
 import type { Database } from "./db/client";
 import { notificationLog, webhooks } from "./db/schema";
-import { planText } from "./eol-plan";
 import { enqueueWebhooks, wakeWebhooks } from "./webhooks";
 
-/** The stage an end of life has reached. Every stage is reported once. */
-type Stage = "12 months" | "6 months" | "ended";
-const HEADINGS: Record<Stage, string> = { ended: "Support has ended", "6 months": "Support ends within 6 months", "12 months": "Support ends within 12 months" };
+/**
+ * The stage an end of life has reached. Every stage is reported once. With
+ * extended support the stages run twice: up to the end of standard support, and
+ * then up to the end of the extended one.
+ */
+type Stage = "12 months" | "6 months" | "extended" | "ended";
+const HEADINGS: Record<Stage, string> = {
+  ended: "Support has ended",
+  extended: "Standard support has ended, extended support goes on",
+  "6 months": "Support ends within 6 months",
+  "12 months": "Support ends within 12 months",
+};
 
 export interface DigestEntry {
   stage: Stage;
   kind: EolEntry["kind"];
   id: string;
   name: string;
+  /** The date the stage refers to. */
   date: string;
   applications: { id: string; name: string; owner: string | null }[];
   plan: string;
@@ -29,24 +38,31 @@ export interface EolDigest {
 
 const keyOf = (e: DigestEntry) => `eol:${e.kind}:${e.id}:${e.stage}:${e.date}`;
 
-function digestEntries(model: LoadedModel): DigestEntry[] {
+export function digestEntries(model: LoadedModel): DigestEntry[] {
   const users = usersOf(model);
   const gapOf = eolGapFinder(model);
   const applications = new Map(model.applications.map((a) => [a.id, a]));
+  const { today } = model;
+  const stageOf = (date: string): Stage => (date < today ? "ended" : date <= addMonths(today, 6) ? "6 months" : "12 months");
   return listEolEntries(model)
-    .filter((e) => eolInUse(e) && e.date <= addMonths(model.today, 12))
-    .map((e) => ({
-      stage: e.date < model.today ? "ended" : e.date <= addMonths(model.today, 6) ? "6 months" : "12 months",
-      kind: e.kind,
-      id: e.id,
-      name: e.name,
-      date: e.date,
-      applications: users(e).map((id) => {
-        const { name, owner } = applications.get(id)!;
-        return { id, name, owner };
-      }),
-      plan: planText(gapOf(e).plan),
-    }));
+    .filter((e) => eolInUse(e) && e.date <= addMonths(today, 12))
+    .map((e) => {
+      const gap = gapOf(e);
+      // Standard support is over, so the end of the extended one is what counts now.
+      const date = e.date < today ? gap.supportEnd : e.date;
+      return {
+        stage: date > addMonths(today, 12) ? "extended" : stageOf(date),
+        kind: e.kind,
+        id: e.id,
+        name: e.name,
+        date,
+        applications: users(e).map((id) => {
+          const { name, owner } = applications.get(id)!;
+          return { id, name, owner };
+        }),
+        plan: gapText(gap),
+      };
+    });
 }
 
 function digestText(entries: DigestEntry[]) {
@@ -54,7 +70,7 @@ function digestText(entries: DigestEntry[]) {
     const lines = entries.filter((e) => e.stage === stage).map((e) => {
       const names = e.applications.map((a) => a.name);
       const affected = e.kind === "application" || !names.length ? "" : `, affects ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
-      return `• ${e.name}: ${formatDate(e.date)}${affected}; ${e.plan}`;
+      return `• ${e.name}: ${e.stage === "extended" ? "until " : ""}${formatDate(e.date)}${affected}; ${e.plan}`;
     });
     return lines.length ? [`${HEADINGS[stage]}:`, ...lines, ""] : [];
   });
@@ -62,7 +78,7 @@ function digestText(entries: DigestEntry[]) {
 }
 
 /**
- * Reports what has entered the 12 or 6 month window or reached its end of life
+ * Reports what has entered the 12 or 6 month window or reached an end of support
  * since the last digest. Runs by itself (see below); calling it more often, or on
  * several replicas, sends nothing twice. Without a webhook that wants the digest
  * nothing is marked as sent, so a new webhook starts with the full picture.

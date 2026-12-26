@@ -8,7 +8,8 @@ delete process.env.SEED_DEMO_DATA;
 for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED"]) delete process.env[name];
 
 const { getDb } = await import("../src/lib/db/client");
-const { handleMcpRequest } = await import("../src/lib/mcp/http");
+const { handleMcpRequest, recheck } = await import("../src/lib/mcp/http");
+const { createToken, revokeToken } = await import("../src/lib/auth/tokens");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
 const { REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
@@ -151,7 +152,8 @@ describe("MCP server", () => {
       assert.equal(risk.total, risk.levels.critical + risk.levels.high);
       const delta = await call(client, "compare_states");
       const { applications } = delta;
-      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 30);
+      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 29);
+      assert.ok(!applications.removed.some((app: { name: string }) => app.name === "Legacy Intranet"), "retired applications are gone already");
     });
   });
 
@@ -365,6 +367,32 @@ describe("MCP server", () => {
       await c.close();
       await seedDatabase(db, { reset: true });
     });
+  });
+
+  it("ends a subscription when its token is revoked", async () => {
+    const db = await getDb();
+    const { id, token } = await createToken(db, { name: "short-lived", role: "viewer" }, SYSTEM);
+    const { intervalMs } = recheck;
+    recheck.intervalMs = 30;
+    try {
+      const c = await connect({ headers: { authorization: `Bearer ${token}` } });
+      const updated: string[] = [];
+      c.setNotificationHandler("notifications/resources/updated", (n) => void updated.push(n.params.uri));
+      await c.listen({ resourceSubscriptions: ["horizon://dashboard"] });
+      const change = async () => {
+        await createRecord(db, "application", { name: `App ${crypto.randomUUID()}`, businessDomain: "Finance" }, SYSTEM);
+        await new Promise((r) => setTimeout(r, 100));
+        return updated.splice(0).length;
+      };
+      assert.equal(await change(), 1);
+      await revokeToken(db, id);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.equal(await change(), 0);
+      await c.close();
+    } finally {
+      recheck.intervalMs = intervalMs;
+      await seedDatabase(db, { reset: true });
+    }
   });
 
   describe("access control", () => {

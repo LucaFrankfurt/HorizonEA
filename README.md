@@ -182,7 +182,7 @@ What protects an instance follows from its settings:
 | Editor | also create, change, delete and import records |
 | Admin | also replace or reset all data, manage users, API tokens and webhooks |
 
-**Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`).
+**Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, add `ADMIN_PASSWORD` and sign in with it.
 
 **Users** (Settings → Users): add people, change roles, set passwords, deactivate. Changes count from the next request. The last active admin cannot be removed. A session ends after 7 days without a visit and after 30 days in any case.
 
@@ -222,9 +222,11 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OpenID Connect provider and client. Together they switch on single sign-on and user accounts. |
 | `OIDC_SCOPES` | `openid profile email` | Scopes requested at sign-in. |
 | `OIDC_DEFAULT_ROLE` | `viewer` | Role of new accounts, and of everyone the role claim gives no role. |
+| `OIDC_TRUST_EMAIL` | `false` | `true` links people to prepared accounts by e-mail address although the provider does not confirm addresses. |
 | `OIDC_ROLE_CLAIM` | – | Claim that decides the role at every sign-in, by name or path, e.g. `groups` or `realm_access.roles`. Unset: admins assign roles in HorizonEA. |
 | `OIDC_ADMIN_VALUES` / `OIDC_EDITOR_VALUES` / `OIDC_VIEWER_VALUES` | `admin` / `editor` / `viewer` | Comma-separated claim values for each role. |
 | `BASIC_AUTH_PASSWORD` / `BASIC_AUTH_USER` | – / `admin` | One shared login (HTTP Basic Auth) with all rights. Next to user accounts it works for scripts only. |
+| `TRUSTED_PROXIES` | `1` | Number of proxies in front of the app, e.g. `2` for a CDN and Traefik. The limit on failed sign-ins uses the address they report. |
 | `AUTH_DISABLED` | `false` | `true` lets a production instance run without a login. Only behind an access control of your own. |
 | `MCP_TOKEN` | – | Shared bearer token for read-write access to the [MCP endpoint](#mcp-server). |
 | `MCP_READ_TOKEN` | – | Shared bearer token for read-only access to the MCP endpoint. |
@@ -405,7 +407,7 @@ Integrity rules are enforced in the database (unique names, foreign keys with ca
 
 Risk **level** = worst finding; **score** = Σ severity weights (10 / 5 / 2 / 1) × criticality factor (Tier 1 = 3, Tier 2 = 2, Tier 3 = 1). **High-risk dependencies** = distinct app→technology, app→asset and app→app links of operational applications with a high or critical finding.
 
-Every EOL finding also says whether an open initiative solves it: *no plan*, *planned in time* or *planned late* with the number of days, counted against the end of the last support, including extended support. The plan for the technology itself (it gets replaced) and for the affected application (it is moved off or retired) are shown separately.
+Every EOL finding also says whether an open initiative solves it: *no plan*, *planned in time* or *planned late* with the number of days, counted against the end of the last support, including extended support. The plan for the technology itself (it gets replaced) and for the affected application (it goes away or moves) are shown separately. An initiative that names applications replaces a technology for these only, and one whose target date has passed counts as overdue.
 
 **Delta classification** (`src/lib/delta.ts`): `To-Be` only → *Introduced*; `As-Is` only → *Decommissioned*; `Both` → *Modified* when an open Rehost / Replatform / Refactor / Replace initiative maps the application, or replaces a technology it uses; otherwise *Unchanged*. Interfaces follow their own architecture state.
 
@@ -417,7 +419,7 @@ Every EOL finding also says whether an open initiative solves it: *no plan*, *pl
 
 **Look up EOL dates** (Technologies page, or a single technology) compares the catalog with <https://endoflife.date> and proposes release, end-of-life and extended-support dates. Nothing is stored until you accept a proposal. A technology is matched by its name; when that is ambiguous, enter product and cycle on the technology (**Product on endoflife.date** and **Release cycle there**, e.g. `postgresql` and `17`). Only names of products are sent, no other data; `EOL_LOOKUP=false` switches the lookup off.
 
-The dashboard lists every end of life within 12 months **without a timely plan**. The same comparison feeds the **digest**: when something enters the 12 or 6 month window or reaches its end of life, webhooks that want the event `eol.digest` are told once, with the affected applications, their owners and the plan. `GET /api/jobs/eol-digest` shows what would be sent next; `POST` sends it at once.
+The dashboard lists every end of life within 12 months **without a timely plan**. The same comparison feeds the **digest**: when something enters the 12 or 6 month window or reaches the end of its support, standard and extended, webhooks that want the event `eol.digest` are told once, with the affected applications, their owners and the plan. `GET /api/jobs/eol-digest` shows what would be sent next; `POST` sends it at once.
 
 ### Impact analysis
 
@@ -433,7 +435,7 @@ Bidirectional interfaces make both sides depend on each other. As-Is and To-Be a
 
 ### Completing an initiative
 
-**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why. A completed initiative offers **Update landscape** while something is still missing.
+**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why. A completed initiative offers **Update landscape** while something is still missing.
 
 ### Capabilities
 
@@ -445,7 +447,7 @@ Add cost lines in the **Run costs** card of an application, or import them as CS
 
 - The yearly cost is the sum of the lines valid today. No line means *unknown*, not zero; enter `0` for something that costs nothing.
 - When an amount changes, end the line and add a new one. For a planned application, let the line start at go-live.
-- An initiative compares the applications it maps from with those it maps to: **before** is today, **after** is the day after the target completion. Once it is completed or its target date has passed, *before* is its start and *after* is today.
+- An initiative compares the applications it maps from with those it maps to: **before** is the day it started, or today if it has not, **after** is the day after the target completion, or today once that has passed.
 - Payback = budget ÷ yearly savings. If a cost is missing or run costs do not fall, the page says so instead of showing a time.
 
 `GET /api/dashboard` returns the totals as `runCosts`; the MCP tools `get_application`, `get_initiative`, `get_portfolio_summary` and `list_applications` (`sortBy: "cost"`) return the same figures.

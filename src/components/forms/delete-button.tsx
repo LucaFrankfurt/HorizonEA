@@ -6,6 +6,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
+import { useRefresh } from "@/components/url-state";
 import {
   Dialog,
   DialogBody,
@@ -36,6 +37,7 @@ export function DeleteButton({
   compact?: boolean;
 }) {
   const router = useRouter();
+  const refresh = useRefresh();
   const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -47,7 +49,7 @@ export function DeleteButton({
       toast.success(`Deleted ${name}`);
       setOpen(false);
       if (redirectTo) router.push(redirectTo);
-      router.refresh();
+      refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Delete failed");
     } finally {

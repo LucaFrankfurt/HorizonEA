@@ -11,6 +11,8 @@ export interface OidcSettings {
   roleValues: Record<Role, string[]>;
   /** Role of new accounts, and of everyone the claim gives no role. */
   defaultRole: Role;
+  /** Links accounts by e-mail address although the provider does not confirm the address, as Entra ID does. */
+  trustEmail: boolean;
 }
 
 export type AuthSettings =
@@ -65,6 +67,7 @@ export function authSettings(): AuthSettings {
       roleClaim: env("OIDC_ROLE_CLAIM"),
       roleValues: { admin: list("OIDC_ADMIN_VALUES", "admin"), editor: list("OIDC_EDITOR_VALUES", "editor"), viewer: list("OIDC_VIEWER_VALUES", "viewer") },
       defaultRole,
+      trustEmail: env("OIDC_TRUST_EMAIL")?.toLowerCase() === "true",
     };
   }
 

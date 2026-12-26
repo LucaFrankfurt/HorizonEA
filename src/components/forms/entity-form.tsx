@@ -1,7 +1,6 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { toast } from "sonner";
 import { useHasRole } from "@/components/layout/access";
@@ -17,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input, Label, NativeSelect, Textarea } from "@/components/ui/input";
+import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
 import { cn } from "@/lib/utils";
 
@@ -147,6 +147,8 @@ export function FormFields({
   );
 }
 
+const revisionOf = (record: object | undefined) => (record as { revision?: number } | undefined)?.revision ?? 0;
+
 /**
  * Create / edit dialog driven by a field configuration. Posts to `endpoint`
  * (POST for create, PATCH when `recordId` is set) and refreshes the page.
@@ -178,7 +180,7 @@ export function EntityFormDialog({
   wide?: boolean;
   submitLabel?: string;
 }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Values>(() => toValues(fields, initial));
@@ -187,11 +189,14 @@ export function EntityFormDialog({
   /** The stored record the form started from; replaced when a conflict brings a newer one. */
   const [base, setBase] = useState<object | undefined>(initial);
   const [conflict, setConflict] = useState(false);
+  /** What was saved here last. The page takes a moment to show it. */
+  const [saved, setSaved] = useState<object | undefined>();
 
   function onOpenChange(next: boolean) {
     if (next) {
-      setValues(toValues(fields, initial));
-      setBase(initial);
+      const latest = revisionOf(saved) > revisionOf(initial) ? saved : initial;
+      setValues(toValues(fields, latest));
+      setBase(latest);
       setErrors({});
       setConflict(false);
     }
@@ -216,8 +221,15 @@ export function EntityFormDialog({
     setConflict(true);
   }
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // The browser reports a half-typed date as empty, which would delete the stored one.
+    const incomplete = [...e.currentTarget.querySelectorAll<HTMLInputElement>("input[name]")].filter((input) => input.validity.badInput);
+    if (incomplete.length) {
+      setErrors(Object.fromEntries(incomplete.map((input) => [input.name, input.type === "date" ? "Incomplete date" : "Not a number"])));
+      incomplete[0].focus();
+      return;
+    }
     setSaving(true);
     setErrors({});
     try {
@@ -233,12 +245,13 @@ export function EntityFormDialog({
         payload[f.name] = values[f.name] === "" ? null : values[f.name];
       }
       const record = recordId
-        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload, { revision: (base as { revision?: number } | undefined)?.revision })
+        ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload, { revision: revisionOf(base) || undefined })
         : await api<{ id: string }>("POST", endpoint, payload);
       toast.success(recordId ? "Changes saved" : `${title.replace(/^(New|Add) /, "")} created`);
       setOpen(false);
+      if (recordId) setSaved(record);
       onSaved?.(record);
-      router.refresh();
+      refresh();
     } catch (error) {
       if (error instanceof RequestError && error.status === 412 && error.current) return rebase(error.current);
       if (error instanceof RequestError && error.issues) setErrors(error.issues);

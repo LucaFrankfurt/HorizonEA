@@ -1,12 +1,12 @@
 "use client";
 
 import { ArrowRight, CalendarSearch, Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { useRefresh } from "@/components/url-state";
 import { api } from "@/lib/client-api";
 import { formatDate } from "@/lib/dates";
 import type { EolProposal } from "@/lib/eol-lookup";
@@ -19,7 +19,7 @@ const FIELDS = [
 
 /** Compares lifecycle dates with endoflife.date and stores what the user accepts, row by row. */
 export function EolLookupButton({ ids, size }: { ids?: string[]; size?: "sm" }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<"lookup" | "apply" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +57,7 @@ export function EolLookupButton({ ids, size }: { ids?: string[]; size?: "sm" }) 
       const { updated } = await api<{ updated: number }>("PATCH", "/api/technologies/eol-lookup", { accept });
       toast.success(`${updated} ${updated === 1 ? "technology" : "technologies"} updated`);
       setOpen(false);
-      router.refresh();
+      refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Saving failed");
     } finally {

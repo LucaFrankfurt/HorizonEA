@@ -8,18 +8,33 @@ import { hashPassword, verifyPassword } from "./passwords";
 import { SignInError } from "./sign-in-errors";
 import { countAttempt, forgetAttempts } from "./throttle";
 
-/** Failed sign-ins allowed within 15 minutes, per account and per network address. */
-const MAX_PER_ACCOUNT = 5;
+/**
+ * Failed sign-ins allowed within 15 minutes. The strict limit counts an account
+ * together with the network address: a stranger who knows an address of a user
+ * could otherwise lock them out. Guessing from many addresses is limited by the
+ * higher number per account.
+ */
+const MAX_PER_ACCOUNT_AND_ADDRESS = 5;
 const MAX_PER_ADDRESS = 50;
+const MAX_PER_ACCOUNT = 100;
 
 export const hasEmail = (email: string) => eq(sql`lower(${users.email})`, email.trim().toLowerCase());
 
-/** Creates the admin from ADMIN_EMAIL, once: as soon as there is any account the variables have no effect. */
+/**
+ * Creates the admin from ADMIN_EMAIL, once: as soon as there is any account the
+ * variables have no effect. The exception is the admin prepared here for single
+ * sign-on who has never got in: adding ADMIN_PASSWORD later opens the door.
+ */
 export async function ensureFirstAdmin(db: Database) {
   const settings = authSettings();
   if (settings.mode !== "accounts" || !settings.firstAdmin) return;
-  if ((await db.select({ id: users.id }).from(users).limit(1)).length) return;
   const { email, password } = settings.firstAdmin;
+  if ((await db.select({ id: users.id }).from(users).limit(1)).length) {
+    if (!password) return;
+    const stranded = and(hasEmail(email), eq(users.role, "admin"), isNull(users.passwordHash), isNull(users.oidcSubject), isNull(users.lastLoginAt));
+    if ((await db.select({ id: users.id }).from(users).where(stranded)).length) await db.update(users).set({ passwordHash: await hashPassword(password) }).where(stranded);
+    return;
+  }
   // Without a password the account waits for a single sign-on with this address.
   await db
     .insert(users)
@@ -30,13 +45,15 @@ export async function ensureFirstAdmin(db: Database) {
 export async function signInWithPassword(db: Database, email: string, password: string, address: string): Promise<User> {
   const account = `account:${email.trim().toLowerCase()}`;
   const network = `address:${address}`;
-  countAttempt(network, MAX_PER_ADDRESS); // first, so that a blocked address cannot block the accounts of others
+  const both = `${account} ${network}`;
+  // The widest one last, so that a blocked address cannot use up the attempts of others.
+  countAttempt(network, MAX_PER_ADDRESS);
+  countAttempt(both, MAX_PER_ACCOUNT_AND_ADDRESS);
   countAttempt(account, MAX_PER_ACCOUNT);
   await ensureFirstAdmin(db);
   const [user] = await db.select().from(users).where(hasEmail(email));
   if (!(await verifyPassword(password, user?.active ? user.passwordHash : null))) throw new ApiError(401, "E-mail address or password is wrong");
-  forgetAttempts(account);
-  forgetAttempts(network);
+  for (const key of [account, network, both]) forgetAttempts(key);
   const [signedIn] = await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id)).returning();
   return signedIn;
 }

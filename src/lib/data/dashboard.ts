@@ -1,6 +1,6 @@
 import { costOverview } from "../costs";
 import { addMonths } from "../dates";
-import { planIndex, type EolPlan } from "../eol-plan";
+import { bestPlan, planIndex, planText, worstPlan, type EolPlan } from "../eol-plan";
 import { eolStatus, highRiskDependencies, isOperational, techLabel, type RiskLevel } from "../risk";
 import type { LoadedModel } from "./portfolio";
 
@@ -95,27 +95,41 @@ export const eolInUse = (e: EolEntry) => e.kind === "application" || e.impactedA
 export interface EolGap extends EolEntry {
   /** When the last support runs out, including paid extended support. */
   supportEnd: string;
-  /** Plan for the technology or application itself; hardware can only be left by moving its applications. */
+  /**
+   * For a technology its replacement, for hardware the way its applications leave
+   * it. Where applications are left uncovered, the worst plan among them.
+   */
   plan: EolPlan;
-  /** Affected applications that no initiative moves away in time. */
+  /** Affected applications that no initiative helps in time, with the best plan there is for each. */
   uncovered: { id: string; name: string; plan: EolPlan }[];
 }
 
 /** Returns a function that compares an entry with the roadmap. */
 export function eolGapFinder(model: LoadedModel) {
-  const plans = planIndex(model);
+  const plans = planIndex(model, model.today);
   const users = usersOf(model);
   const technologies = new Map(model.technologies.map((t) => [t.id, t]));
   const names = new Map(model.applications.map((a) => [a.id, a.name]));
   return (entry: EolEntry): EolGap => {
-    const supportEnd = (entry.kind === "technology" && technologies.get(entry.id)?.extendedSupportEndDate) || entry.date;
-    const applications = users(entry).map((id) => ({ id, name: names.get(id)!, plan: plans.application(id, supportEnd) }));
+    const isTechnology = entry.kind === "technology";
+    const supportEnd = (isTechnology && technologies.get(entry.id)?.extendedSupportEndDate) || entry.date;
+    const applications = users(entry).map((id) => {
+      const replacement = isTechnology ? plans.technology(entry.id, supportEnd, id) : undefined;
+      const own = plans.application(id, supportEnd);
+      return { id, name: names.get(id)!, replacement, plan: replacement ? bestPlan([replacement, own]) : own };
+    });
     const uncovered = applications.filter((a) => a.plan.status !== "in-time");
-    // Hardware is covered when all its applications are; otherwise the worst case counts.
-    const worst = uncovered.find((a) => a.plan.status === "none") ?? uncovered[0] ?? applications[0];
-    const plan = entry.kind === "technology" ? plans.technology(entry.id, supportEnd) : (worst?.plan ?? { status: "none" });
-    return { ...entry, supportEnd, plan, uncovered };
+    // Covered in time without a replacement: all applications leave the technology.
+    const relevant = uncovered.length ? uncovered : applications.filter((a) => a.replacement?.status !== "in-time");
+    const plan = !applications.length && isTechnology ? plans.technology(entry.id, supportEnd) : worstPlan((relevant.length ? relevant : applications).map((a) => (uncovered.length ? (a.replacement ?? a.plan) : a.plan)));
+    return { ...entry, supportEnd, plan, uncovered: uncovered.map(({ id, name, plan }) => ({ id, name, plan })) };
   };
+}
+
+/** The plan in words, and for how many applications it is all there is. */
+export function gapText({ plan, uncovered, impactedApplications }: EolGap): string {
+  const some = uncovered.length > 0 && uncovered.length < impactedApplications;
+  return some ? `${planText(plan)} (${uncovered.length} of ${impactedApplications} applications)` : planText(plan);
 }
 
 /** What runs out of support within a year, or already has, without an initiative that solves it in time. */
@@ -123,7 +137,7 @@ export const listEolGaps = (model: LoadedModel): EolGap[] =>
   listEolEntries(model)
     .filter((e) => eolInUse(e) && e.date <= addMonths(model.today, 12))
     .map(eolGapFinder(model))
-    .filter((gap) => gap.plan.status !== "in-time" && gap.uncovered.length > 0);
+    .filter((gap) => gap.uncovered.length > 0);
 
 export function buildDashboard(model: LoadedModel) {
   const { today } = model;

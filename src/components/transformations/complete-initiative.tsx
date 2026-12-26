@@ -1,12 +1,12 @@
 "use client";
 
 import { CircleCheck, Loader2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useRefresh } from "@/components/url-state";
 import { api } from "@/lib/client-api";
 import type { CompletionStep } from "@/lib/completion";
 
@@ -22,10 +22,13 @@ export function CompleteInitiativeDialog({ initiative, onClose }: { initiative: 
 }
 
 function Review({ initiative, onClose }: { initiative: { id: string; name: string }; onClose: () => void }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const url = `/api/initiatives/${initiative.id}/complete`;
   const [plan, setPlan] = useState<{ revision: number; steps: CompletionStep[] } | null>(null);
-  const [accepted, setAccepted] = useState<Set<string>>(new Set());
+  /** What was ticked or unticked by hand. Kept when the changes are worked out again after a conflict. */
+  const [choices, setChoices] = useState<Map<string, boolean>>(new Map());
+  const isAccepted = (step: CompletionStep) => choices.get(step.id) ?? !step.caution;
+  const accepted = plan?.steps.filter(isAccepted) ?? [];
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -33,11 +36,7 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
   useEffect(() => {
     let current = true;
     api<{ revision: number; steps: CompletionStep[] }>("GET", url)
-      .then((result) => {
-        if (!current) return;
-        setPlan(result);
-        setAccepted(new Set(result.steps.filter((step) => !step.caution).map((step) => step.id)));
-      })
+      .then((result) => current && setPlan(result))
       .catch((e: Error) => current && setError(e.message));
     return () => {
       current = false;
@@ -51,22 +50,15 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
       const { applied } = await api<{ applied: number }>("POST", url, { accept }, { revision: plan?.revision });
       toast.success(applied ? `${initiative.name} completed, ${applied} change${applied === 1 ? "" : "s"} applied` : `${initiative.name} completed`);
       onClose();
-      router.refresh();
+      refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Completing failed");
+      setError(`${e instanceof Error ? e.message : "Completing failed"}. Nothing was changed. Check the list, then try again.`);
       setPlan(null);
       setAttempt((n) => n + 1); // show the current state again
     } finally {
       setBusy(false);
     }
   }
-
-  const toggle = (id: string) =>
-    setAccepted((set) => {
-      const next = new Set(set);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
 
   return (
     <>
@@ -94,7 +86,7 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
               <legend className="mb-1 font-semibold">{group}</legend>
               {steps.map((step) => (
                 <label key={step.id} className="flex cursor-pointer items-start gap-2.5 py-1">
-                  <input type="checkbox" checked={accepted.has(step.id)} onChange={() => toggle(step.id)} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                  <input type="checkbox" checked={isAccepted(step)} onChange={(e) => setChoices(new Map(choices).set(step.id, e.target.checked))} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
                   <span>
                     {step.text}
                     {step.caution && <span className="block text-xs text-muted-foreground">{step.caution}</span>}
@@ -114,8 +106,8 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
             Change only the status
           </Button>
         )}
-        <Button onClick={() => complete([...accepted])} disabled={busy || !plan}>
-          {busy ? <Loader2 className="animate-spin" /> : <CircleCheck />} Complete{accepted.size ? ` and apply ${accepted.size}` : ""}
+        <Button onClick={() => complete(accepted.map((step) => step.id))} disabled={busy || !plan}>
+          {busy ? <Loader2 className="animate-spin" /> : <CircleCheck />} Complete{accepted.length ? ` and apply ${accepted.length}` : ""}
         </Button>
       </DialogFooter>
     </>

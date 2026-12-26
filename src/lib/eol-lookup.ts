@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { ApiError } from "./api/errors";
-import { lockRecord, validateRecord } from "./api/records";
+import { lockRecord, validateRecord, type Row } from "./api/records";
 import { RESOURCES } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import { changedFields, withChanges } from "./changes";
@@ -106,11 +106,13 @@ export function propose(tech: Technology, product: string, guessed: boolean, rel
     const problem = like.length ? `"${version}" fits several cycles of ${product}` : version ? `${product} has no release cycle "${version}"` : "The version is missing";
     return { ...base, status: "failed", message: `${problem}. Enter one of these as release cycle: ${cycles.join(", ")}` };
   }
+  const eolDate = release.eolFrom ?? current.eolDate;
+  // Extended support that ends with standard support, or before it, is none.
+  const extended = release.eoesFrom && release.eoesFrom !== release.eolFrom ? release.eoesFrom : current.extendedSupportEndDate;
   const proposed: Dates = {
     releaseDate: release.releaseDate ?? current.releaseDate,
-    eolDate: release.eolFrom ?? current.eolDate,
-    // Extended support that ends with standard support is none.
-    extendedSupportEndDate: release.eoesFrom && release.eoesFrom !== release.eolFrom ? release.eoesFrom : current.extendedSupportEndDate,
+    eolDate,
+    extendedSupportEndDate: extended && eolDate && extended <= eolDate ? null : extended,
   };
   const linked = tech.eolProduct === product && tech.eolCycle === release.name;
   const same = DATE_FIELDS.every((field) => proposed[field] === current[field]);
@@ -152,12 +154,22 @@ export interface AcceptedEolDates extends Dates {
   cycle: string;
 }
 
+/** Names the technology, because one bad row keeps all of them from being stored. */
+function validDates(before: Row, input: Row): Row {
+  try {
+    return validateRecord(RESOURCES.technology, input, before);
+  } catch (error) {
+    if (!(error instanceof ApiError) || !error.issues) throw error;
+    throw new ApiError(error.status, `${techLabel(before as unknown as Technology)}: ${Object.values(error.issues).join(", ")}. Nothing was stored`, error.issues);
+  }
+}
+
 /** Stores accepted proposals in one step, or none of them when a technology was changed in the meantime. */
 export async function applyEolDates(db: Database, accepted: AcceptedEolDates[], by: Principal): Promise<number> {
   return withChanges(db, by, async (tx, changes) => {
     for (const { id, revision, product, cycle, ...dates } of accepted) {
       const before = await lockRecord(tx, "technology", id, [revision]);
-      const data = validateRecord(RESOURCES.technology, { ...dates, eolProduct: product, eolCycle: cycle }, before);
+      const data = validDates(before, { ...dates, eolProduct: product, eolCycle: cycle });
       const [after] = await tx
         .update(technologies)
         .set({ ...data, eolCheckedAt: new Date() })

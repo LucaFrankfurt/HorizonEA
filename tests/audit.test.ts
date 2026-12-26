@@ -9,7 +9,7 @@ process.env.SEED_DEMO_DATA = "false";
 delete process.env.DATABASE_URL;
 
 const { getDb } = await import("../src/lib/db/client");
-const { clearDatabase } = await import("../src/lib/db/seed");
+const { clearDatabase } = await import("../src/lib/db/collections");
 const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { listHistory, listPeople, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { fieldLabel, fieldValue } = await import("../src/lib/history-labels");
@@ -121,6 +121,9 @@ describe("change history", () => {
       assert.deepEqual([res.status, Object.keys(issues)], [400, [field]], query);
     }
     assert.match((await (await get("colection=x")).json()).issues._, /colection/);
+    assert.equal((await (await get("from=1970-01-01&to=9999-12-31")).json()).entries.length, 1);
+    const today = new Date().toISOString().slice(0, 10);
+    assert.deepEqual([(await (await get(`to=${today}`)).json()).entries.length, (await (await get("to=2020-01-01")).json()).entries.length], [1, 0]);
   });
 
   it("survives clearing, seeding and replacing the repository", async () => {

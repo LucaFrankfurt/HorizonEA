@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, Copy, KeyRound, Loader2, Pause, Pencil, Play, Plus, Send } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DeleteButton } from "@/components/forms/delete-button";
@@ -9,6 +8,7 @@ import { EntityFormDialog, type FieldDef, type Option } from "@/components/forms
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { useRefresh } from "@/components/url-state";
 import { api } from "@/lib/client-api";
 import type { DeliveryView, WebhookView } from "@/lib/webhook-admin";
 
@@ -19,8 +19,12 @@ const fields = (events: Option[]): FieldDef[] => [
 ];
 
 /** Shown once after the secret was generated; the server never returns it again. */
-function SecretDialog({ secret, onClose }: { secret: string | null; onClose: () => void }) {
+function SecretDialog({ secret, onClose: close }: { secret: string | null; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
+  const onClose = () => {
+    setCopied(false); // the next secret is another one
+    close();
+  };
   return (
     <Dialog open={!!secret} onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
@@ -43,14 +47,7 @@ function SecretDialog({ secret, onClose }: { secret: string | null; onClose: () 
           </Button>
         </DialogBody>
         <DialogFooter>
-          <Button
-            onClick={() => {
-              setCopied(false);
-              onClose();
-            }}
-          >
-            Done
-          </Button>
+          <Button onClick={onClose}>Done</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -79,7 +76,7 @@ export function AddWebhook({ events }: { events: Option[] }) {
 }
 
 export function WebhookActions({ hook, events }: { hook: WebhookView; events: Option[] }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [busy, setBusy] = useState<string | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const url = `/api/webhooks/${hook.id}`;
@@ -93,7 +90,7 @@ export function WebhookActions({ hook, events }: { hook: WebhookView; events: Op
       toast.error(error instanceof Error ? error.message : "Failed");
     } finally {
       setBusy(null);
-      router.refresh();
+      refresh();
     }
   }
   const icon = (action: string, normal: React.ReactNode) => (busy === action ? <Loader2 className="animate-spin" /> : normal);

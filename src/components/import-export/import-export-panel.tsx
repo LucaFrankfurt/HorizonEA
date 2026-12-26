@@ -1,7 +1,6 @@
 "use client";
 
 import { Database, Download, FileJson, FileSpreadsheet, Loader2, RotateCcw, Trash2 } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -17,6 +16,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { useRefresh } from "@/components/url-state";
 import { api } from "@/lib/client-api";
 import { countRecords, ImportCard } from "./import-card";
 
@@ -136,7 +136,7 @@ export function ImportExportPanel({
 }
 
 function ConfirmAction({ trigger, title, description, url, success }: { trigger: React.ReactNode; title: string; description: string; url: string; success: string }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -163,7 +163,7 @@ function ConfirmAction({ trigger, title, description, url, success }: { trigger:
                 await api("POST", url);
                 toast.success(success);
                 setOpen(false);
-                router.refresh();
+                refresh();
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : "Failed");
               } finally {

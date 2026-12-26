@@ -216,7 +216,7 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
     model.assets.map((a) => [a.id, assessAsset(a, a.operatingSystemId ? techById.get(a.operatingSystemId) : undefined, today)]),
   );
 
-  const plans = planIndex(model);
+  const plans = planIndex(model, today);
   const activeInitiativeIds = new Set(model.initiatives.filter((i) => i.status !== "Completed").map((i) => i.id));
   const coveredApps = new Set(
     model.initiativeItems
@@ -297,7 +297,7 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
       if (!finding.eol) continue;
       const { supportEnd, technologyId } = finding.eol;
       finding.plan = {
-        technology: technologyId ? plans.technology(technologyId, supportEnd) : null,
+        technology: technologyId ? plans.technology(technologyId, supportEnd, app.id) : null,
         application: plans.application(app.id, supportEnd),
       };
     }

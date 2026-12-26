@@ -2,14 +2,13 @@
 
 import { CalendarClock, GripVertical, Users, Wallet } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { RiskLevelBadge, StrategyBadge } from "@/components/badges";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
 import { useHasRole } from "@/components/layout/access";
 import { TONE_VAR } from "@/components/ui/badge";
-import { useUrlState } from "@/components/url-state";
+import { useRefresh, useUrlState } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
 import { formatDate } from "@/lib/dates";
 import { INITIATIVE_STATUSES, MIGRATION_STRATEGIES, type InitiativeStatus } from "@/lib/domain";
@@ -29,7 +28,7 @@ export interface BoardCard extends Initiative {
 const COLUMN_TONE: Record<InitiativeStatus, Tone> = { Backlog: "gray", "In Progress": "blue", Blocked: "red", Completed: "green" };
 
 export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: string }) {
-  const router = useRouter();
+  const refresh = useRefresh();
   const canEdit = useHasRole("editor");
   const [items, setItems] = useState(cards);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -61,12 +60,13 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
     if (status === "Completed") return setCompleting(card); // asks what else changes with it
     setItems((list) => list.map((c) => (c.id === id ? { ...c, status } : c)));
     try {
-      await api("PATCH", `/api/initiatives/${id}`, { status }, { revision: card.revision });
+      const { revision } = await api<Initiative>("PATCH", `/api/initiatives/${id}`, { status }, { revision: card.revision });
+      setItems((list) => list.map((c) => (c.id === id ? { ...c, revision } : c))); // for the next move, which may come before the refresh
       toast.success(`${card.name} → ${status}`);
-      router.refresh();
+      refresh();
     } catch (error) {
       setItems(previous);
-      if (error instanceof RequestError && error.status === 412) router.refresh(); // show what the other person changed
+      if (error instanceof RequestError && error.status === 412) refresh(); // show what the other person changed
       toast.error(error instanceof Error ? error.message : "Could not update status");
     }
   }

@@ -60,7 +60,7 @@ function Box({ node, colorBy, level }: { node: CapabilityNode; colorBy: ColorBy;
 export function CapabilityMap({ model, risks, parents }: { model: Omit<CapabilityInput, "risks">; risks: Record<string, ApplicationRisk>; parents: Option[] }) {
   const { mode } = useViewMode();
   const [q, setQ] = useUrlState("q");
-  const [coverage, setCoverage] = useUrlState("coverage");
+  const [coverage, setCoverage] = useUrlState<string>("coverage", "", Object.keys(COVERAGE));
   const [risk, setRisk] = useUrlState("risk");
   const [colorBy, setColorBy] = useUrlState<ColorBy>("color", "risk", ["risk", "coverage"]);
 

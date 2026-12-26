@@ -317,6 +317,8 @@ function MapInner({ data }: { data: LandscapeData }) {
     const ids = new Set(visibleApps.map((a) => a.id));
     const ifaces = data.interfaces.filter((i) => visibleInMode(i.state, mode) && ids.has(i.source) && ids.has(i.target));
 
+    // A selected application that is not on the map leaves the others as they are.
+    const focus = selection?.type === "app" && !ids.has(selection.id) ? null : selection;
     const neighbours = new Set<string>();
     const distances = new Map(impact?.map((row) => [row.id, row.distance]));
     const impactPaths = new Set(impact?.flatMap((row) => row.path.map((step) => step.id)));
@@ -331,7 +333,7 @@ function MapInner({ data }: { data: LandscapeData }) {
       for (const [a, t] of data.appTech) if (a === selection.id) neighbours.add(`tech:${t}`);
       for (const [a, s] of data.appAssets) if (a === selection.id) neighbours.add(`asset:${s}`);
     }
-    const dim = (id: string) => selection?.type === "app" && !neighbours.has(id);
+    const dim = (id: string) => focus?.type === "app" && !neighbours.has(id);
 
     const nodes: Node[] = visibleApps.map((app) => ({
       id: app.id,
@@ -344,7 +346,7 @@ function MapInner({ data }: { data: LandscapeData }) {
       const stroke = mode === "delta" ? DELTA_COLOR[status] : i.pattern === "Event Streaming" ? "var(--series-7)" : "var(--axis)";
       const touched = selection?.type === "app" && (i.source === selection.id || i.target === selection.id);
       const active = selection?.type === "interface" ? selection.id === i.id : impact ? impactPaths.has(i.id) : touched;
-      const faded = selection !== null && !active;
+      const faded = focus !== null && !active;
       return {
         id: i.id,
         source: i.source,
@@ -374,7 +376,7 @@ function MapInner({ data }: { data: LandscapeData }) {
           source: a,
           target: `tech:${t}`,
           type: "default",
-          style: { stroke: "var(--axis)", strokeDasharray: "3 3", opacity: selection?.type === "app" && selection.id !== a ? 0.1 : 0.7 },
+          style: { stroke: "var(--axis)", strokeDasharray: "3 3", opacity: focus?.type === "app" && focus.id !== a ? 0.1 : 0.7 },
           selectable: false,
         });
       }
@@ -398,7 +400,7 @@ function MapInner({ data }: { data: LandscapeData }) {
           source: a,
           target: `asset:${s}`,
           type: "default",
-          style: { stroke: "var(--axis)", strokeDasharray: "1 3", opacity: selection?.type === "app" && selection.id !== a ? 0.1 : 0.7 },
+          style: { stroke: "var(--axis)", strokeDasharray: "1 3", opacity: focus?.type === "app" && focus.id !== a ? 0.1 : 0.7 },
           selectable: false,
         });
       }
@@ -572,7 +574,7 @@ function MapInner({ data }: { data: LandscapeData }) {
                 )}
                 {impact && (
                   <div className="text-xs">
-                    <p className="mb-1 font-medium">{impact.length ? `Affected if it goes away (${impact.length})` : "No application depends on it"}</p>
+                    <p className="mb-1 font-medium">{!visibleInMode(selectedApp.architectureState, mode) ? "Not part of this architecture state" : impact.length ? `Affected if it goes away (${impact.length})` : "No application depends on it"}</p>
                     <ol className="flex flex-col gap-1">
                       {impact.map((row) => (
                         <li key={row.id} className="flex items-baseline justify-between gap-2">

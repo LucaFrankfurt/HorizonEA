@@ -110,6 +110,12 @@ test("an API token works for scripts and MCP until it is revoked", async ({ page
 test("signing out ends the session", async ({ page }) => {
   await page.goto("/");
   await signIn(page, ADMIN);
+  await expect(page.getByRole("button", { name: /Account of/ })).toBeVisible();
+  // With the account button the header is at its widest.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/applications");
+  await expect(page.getByRole("heading", { level: 1, name: "Applications" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: /Account of/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();

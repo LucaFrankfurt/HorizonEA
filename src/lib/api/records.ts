@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
 import { capabilities } from "../db/schema";
@@ -71,9 +71,7 @@ export async function lockRecord(tx: Database, key: ResourceKey, id: string, rev
   return row;
 }
 
-/** Locks the table first: two people moving capabilities at the same time could otherwise close a circle together. */
 async function assertNoCycle(tx: Database, id: string, parentId: string) {
-  await tx.execute(sql`lock table ${capabilities} in share row exclusive mode`);
   const rows = await tx.select({ id: capabilities.id, name: capabilities.name, parentId: capabilities.parentId }).from(capabilities);
   if (wouldCycle(rows, id, parentId)) throw new ApiError(422, "Validation failed", { parentId: "A capability cannot be placed below itself" });
 }
@@ -83,18 +81,21 @@ export interface WriteOptions {
   revisions?: number[];
 }
 
-export async function createRecord(db: Database, key: ResourceKey, input: Row, by: Principal): Promise<Row> {
-  const data = validateRecord(RESOURCES[key], input);
-  return withChanges(db, by, async (tx, changes) => {
-    const [after] = (await tx.insert(table(key)).values(data).returning()) as Row[];
-    changes.push({ action: "create", key, after });
-    return after;
-  });
+export const createRecord = (db: Database, key: ResourceKey, input: Row, by: Principal): Promise<Row> => withChanges(db, by, (tx, changes) => createIn(tx, changes, key, input));
+
+/** `createRecord` as one step of a larger change. */
+export async function createIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, input: Row): Promise<Row> {
+  const [after] = (await tx.insert(table(key)).values(validateRecord(RESOURCES[key], input)).returning()) as Row[];
+  changes.push({ action: "create", key, after });
+  return after;
 }
 
 /** Partial update: fields that are not in `input` keep their value. An update that changes nothing is not a change. */
 export const updateRecord = (db: Database, key: ResourceKey, id: string, input: Row, by: Principal, options: WriteOptions = {}): Promise<Row> =>
-  withChanges(db, by, (tx, changes) => updateIn(tx, changes, key, id, input, options));
+  withChanges(db, by, (tx, changes) => updateIn(tx, changes, key, id, input, options), {
+    // Two people moving capabilities at the same time could otherwise close a circle together.
+    exclusive: key === "capability" && input.parentId !== undefined,
+  });
 
 /** `updateRecord` as one step of a larger change. */
 export async function updateIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, id: string, input: Row, options: WriteOptions = {}): Promise<Row> {
@@ -103,7 +104,7 @@ export async function updateIn(tx: Database, changes: (Change | RepositoryChange
   delete fields.id;
   const data = validateRecord(RESOURCES[key], fields, before);
   if (!changedFields(key, before, { ...before, ...data }).length) return before;
-  if (key === "capability" && data.parentId) await assertNoCycle(tx, id, String(data.parentId));
+  if (key === "capability" && data.parentId) await assertNoCycle(tx, String(before.id), String(data.parentId));
   const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
   changes.push({ action: "update", key, before, after });
   return after;

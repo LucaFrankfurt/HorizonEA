@@ -77,6 +77,11 @@ describe("capabilities in the repository", () => {
     for (const parentId of [a, b, c]) {
       await assert.rejects(updateRecord(db, "capability", a, { parentId }, SYSTEM), (e: { status: number; issues: object }) => e.status === 422 && "parentId" in e.issues);
     }
+    // PostgreSQL accepts ids in capital letters, as SQL Server writes them.
+    await assert.rejects(updateRecord(db, "capability", a, { parentId: c.toUpperCase() }, SYSTEM), { status: 422 });
+    await assert.rejects(updateRecord(db, "capability", a.toUpperCase(), { parentId: c }, SYSTEM), { status: 422 });
+    const { revision } = await updateRecord(db, "capability", b, { parentId: a.toUpperCase() }, SYSTEM);
+    assert.equal(revision, 1, "the same parent in capitals is no change");
     const x = await make("X");
     const y = await make("Y");
     const moves = await Promise.allSettled([updateRecord(db, "capability", x, { parentId: y }, SYSTEM), updateRecord(db, "capability", y, { parentId: x }, SYSTEM)]);

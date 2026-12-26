@@ -12,7 +12,7 @@ process.env.WEBHOOK_ALLOW_PRIVATE = "true";
 delete process.env.DATABASE_URL;
 
 const { getDb } = await import("../src/lib/db/client");
-const { clearDatabase } = await import("../src/lib/db/seed");
+const { clearDatabase } = await import("../src/lib/db/collections");
 const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { withChanges } = await import("../src/lib/changes");

@@ -96,3 +96,54 @@ test("a deleted application can be restored from the history", async ({ page }) 
   if (await confirm.isVisible()) await confirm.click();
   await expect.poll(async () => (await applications())[0]?.id).toBe(id);
 });
+
+test("a half-typed date is an error and does not delete the stored one", async ({ page }) => {
+  const read = async () => (await (await page.request.get("/api/applications?name=Payroll+Engine")).json())[0];
+  const before = await read();
+  await page.goto(`/applications/${before.id}`);
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  const date = dialog.getByLabel("Planned EOL");
+  await date.focus();
+  await page.keyboard.press("Backspace");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog.getByText("Incomplete date")).toBeVisible();
+  expect((await read()).plannedEolDate).toBe(before.plannedEolDate);
+
+  // Two edits in quick succession are no conflict with somebody else.
+  await date.fill("2026-07-31");
+  for (const owner of ["First", "Second"]) {
+    if (owner === "Second") await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+    await dialog.getByLabel("Owner / team").fill(owner);
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+    await expect(dialog).toBeHidden();
+  }
+  const after = await read();
+  expect([after.owner, after.plannedEolDate]).toEqual(["Second", "2026-07-31"]);
+});
+
+test("a card can be moved twice in a row", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 }); // phones have a list to choose from instead of dragging
+  await page.goto("/transformations");
+  const status = page.getByLabel("Move Fleet Management Runtime Upgrade");
+  await status.selectOption("In Progress");
+  await expect(page.getByText("Fleet Management Runtime Upgrade → In Progress")).toBeVisible();
+  await status.selectOption("Blocked");
+  await expect(page.getByText("Fleet Management Runtime Upgrade → Blocked")).toBeVisible();
+});
+
+test("completing keeps what was unticked when somebody else changes the initiative", async ({ page }) => {
+  const [initiative] = await (await page.request.get("/api/initiatives?name=S/4HANA+Transformation")).json();
+  await page.goto(`/transformations/${initiative.id}`);
+  await page.getByRole("button", { name: "Complete", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("SAP ECC 6.0 is retired").uncheck();
+  await page.request.patch(`/api/initiatives/${initiative.id}`, { data: { owner: "Somebody else" } });
+  await dialog.getByRole("button", { name: /Complete and apply/ }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Someone else has changed this record");
+  await expect(dialog.getByLabel("SAP ECC 6.0 is retired")).not.toBeChecked();
+  await dialog.getByRole("button", { name: /Complete and apply/ }).click();
+  await expect(dialog).toBeHidden();
+  const [sap] = await (await page.request.get("/api/applications?name=SAP+ECC+6.0")).json();
+  expect(sap.lifecycleStatus).toBe("Phase-Out");
+});

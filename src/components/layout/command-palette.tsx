@@ -3,7 +3,7 @@
 import { Loader2, Search } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog as D } from "radix-ui";
 import { useViewMode } from "@/components/layout/view-mode";
 import { api } from "@/lib/client-api";
@@ -29,6 +29,9 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [found, setFound] = useState<{ query: string; hits: SearchHit[]; error?: string }>({ query: "", hits: [] });
+  /** Enter was pressed before the results were there. */
+  const waiting = useRef(false);
+  const firstCommand = useRef<Entry | undefined>(undefined);
   const text = query.trim();
   const loading = open && !!text && found.query !== text;
 
@@ -47,14 +50,23 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
     let current = true;
     const timer = setTimeout(() => {
       api<{ hits: SearchHit[] }>("GET", `/api/search?q=${encodeURIComponent(text)}`)
-        .then(({ hits }) => current && setFound({ query: text, hits }))
+        .then(({ hits }) => {
+          if (!current) return;
+          setFound({ query: text, hits });
+          if (!waiting.current) return;
+          waiting.current = false;
+          const run = hits.length ? () => router.push(hits[0].href) : firstCommand.current?.run;
+          if (!run) return;
+          setOpen(false);
+          run();
+        })
         .catch((error: Error) => current && setFound({ query: text, hits: [], error: error.message }));
     }, 150);
     return () => {
       current = false;
       clearTimeout(timer);
     };
-  }, [open, text]);
+  }, [open, text, router]);
 
   const go = (href: string) => () => router.push(href);
   const commands: Entry[] = [
@@ -62,6 +74,9 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
     ...VIEW_MODES.map((mode) => ({ id: `mode:${mode.value}`, group: "Show", label: mode.label, run: () => setMode(mode.value) })),
     { id: "theme", group: "Show", label: resolvedTheme === "dark" ? "Light theme" : "Dark theme", run: () => setTheme(resolvedTheme === "dark" ? "light" : "dark") },
   ].filter((entry) => text.toLowerCase().split(/\s+/).every((word) => entry.label.toLowerCase().includes(word)));
+  useEffect(() => {
+    firstCommand.current = commands[0];
+  });
   const hits: Entry[] = text ? found.hits.map((hit) => ({ id: `${hit.type}:${hit.id}`, group: hit.type, label: hit.name, detail: hit.detail, run: go(hit.href) })) : [];
   const entries = [...hits, ...commands];
   const selected = Math.min(active, entries.length - 1);
@@ -80,7 +95,8 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
       document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      choose(entries[selected]);
+      if (loading) waiting.current = true; // what is on the screen belongs to the text before
+      else choose(entries[selected]);
     }
   }
 
@@ -88,6 +104,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
     <D.Root
       open={open}
       onOpenChange={(next) => {
+        waiting.current = false;
         setOpen(next);
         setQuery("");
         setActive(0);
@@ -110,6 +127,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
             <input
               value={query}
               onChange={(e) => {
+                waiting.current = false;
                 setQuery(e.target.value);
                 setActive(0);
               }}
@@ -127,7 +145,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
               spellCheck={false}
             />
           </div>
-          <div id={listId} role="listbox" aria-label="Results" className="overflow-y-auto p-2">
+          <div id={listId} role="listbox" aria-label="Results" aria-busy={loading} className={cn("overflow-y-auto p-2", loading && "opacity-60")}>
             {entries.map((entry, i) => (
               <div key={entry.id} role="presentation">
                 {entry.group !== entries[i - 1]?.group && (

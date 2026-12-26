@@ -6,7 +6,7 @@ import type { Principal } from "./auth/principal";
 import { recordName, withChanges, type Change, type RepositoryChange } from "./changes";
 import { parseCsv } from "./csv";
 import type { Database } from "./db/client";
-import { clearDatabase, lockCollections } from "./db/seed";
+import { clearDatabase, lockCollections, readConsistently } from "./db/collections";
 import { hasUniqueKey, naturalKey, planImport, SERVER_FIELDS, type CollectionPlan, type ImportFile, type ImportPlan, type Row } from "./import-plan";
 
 export { toCsv } from "./csv";
@@ -35,17 +35,7 @@ async function loadAll(db: Database, keys: ResourceKey[] = IMPORT_ORDER) {
   return all;
 }
 
-/** Reads one state of the repository: a write in between cannot mix old and new records. */
-function loadConsistently(db: Database, keys?: ResourceKey[]) {
-  return db.transaction(
-    async (transaction) => {
-      const tx = transaction as unknown as Database;
-      await lockCollections(tx, "ACCESS SHARE");
-      return loadAll(tx, keys);
-    },
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
-}
+const loadConsistently = (db: Database, keys?: ResourceKey[]) => readConsistently(db, (tx) => loadAll(tx, keys));
 
 export async function exportSnapshot(db: Database) {
   const all = await loadConsistently(db);
@@ -215,7 +205,7 @@ export async function importData(db: Database, file: ImportFile, options: Import
       for (const collection of plan.collections) await mergeCollection(tx, collection, changes);
     }
     return { ...report, applied: true };
-  });
+  }, { exclusive: true });
 }
 
 async function replaceAll(tx: Database, plan: ImportPlan, stored: Partial<Record<ResourceKey, Row[]>>, changes: (Change | RepositoryChange)[]) {

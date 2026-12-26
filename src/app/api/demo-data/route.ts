@@ -2,7 +2,8 @@ import { ApiError, errorResponse, json } from "@/lib/api/crud";
 import { authorize } from "@/lib/auth/request";
 import { withChanges } from "@/lib/changes";
 import { getDb } from "@/lib/db/client";
-import { clearDatabase, seedDatabase } from "@/lib/db/seed";
+import { clearDatabase } from "@/lib/db/collections";
+import { seedDatabase } from "@/lib/db/seed";
 import { demoResetAllowed } from "@/lib/env";
 
 /**
@@ -19,14 +20,14 @@ export async function POST(req: Request) {
       await withChanges(db, by, async (tx, changes) => {
         await clearDatabase(tx);
         changes.push({ action: "clear", key: null, counts: {} });
-      });
+      }, { exclusive: true });
       return json({ cleared: true });
     }
     const seeded = await withChanges(db, by, async (tx, changes) => {
       const counts = await seedDatabase(tx, { reset: true });
       changes.push({ action: "seed", key: null, counts });
       return counts;
-    });
+    }, { exclusive: true });
     return json({ seeded });
   } catch (error) {
     return errorResponse(error);

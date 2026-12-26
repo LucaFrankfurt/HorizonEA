@@ -96,13 +96,39 @@ describe("run costs before and after an initiative", () => {
       ...initiative,
     } as Initiative);
 
-  it("compares today's source with the target after completion, when its costs have started", () => {
-    const costs = compare([app("old"), planned("new")], [["old", "new"]], [line("old", 600, null, "2027-09-30"), line("new", 200, "2027-10-01")])!;
+  it("compares the source at the start with the target after completion, when its costs have started", () => {
+    const costs = compare([app("old"), planned("new")], [["old", "new"]], [line("old", 600, null, "2027-09-30"), line("new", 200, "2027-10-01")], { startDate: null })!;
     assert.deepEqual(costs.before, { date: TODAY, amount: 600, missing: [] });
     assert.deepEqual(costs.after, { date: "2027-10-01", amount: 200, missing: [] });
     assert.equal(costs.annualSavings, 400);
     assert.deepEqual([costs.payback.status, costs.payback.years], ["pays back", 2.5]);
     assert.match(costs.notes[0], /valid today\. After counts those valid on 01 Oct 2027/);
+  });
+
+  it("does not look better once the new application is live and costs money already", () => {
+    const costs = [line("old", 100), line("new", 90, "2026-12-01")];
+    const before = compare([app("old"), planned("new")], [["old", "new"]], costs)!;
+    const live = compare([app("old"), app("new", { architectureState: "Both", goLiveDate: "2026-12-15" })], [["old", "new"]], costs)!;
+    assert.deepEqual([before.annualSavings, live.annualSavings, live.payback.years], [10, 10, 100]);
+    assert.deepEqual(live.before, { date: "2026-06-01", amount: 100, missing: [] });
+  });
+
+  it("counts a running application without a go-live date on both sides, and says so", () => {
+    const both = [app("a"), app("b", { architectureState: "Both" })];
+    const costs = compare(both, [["a", "b"]], [line("a", 50), line("b", 200)])!;
+    assert.deepEqual([costs.before.amount, costs.after.amount, costs.annualSavings], [250, 200, 50]);
+    assert.ok(costs.notes.some((note) => note === "B has no go-live date but costs money since before the initiative, so it counts on both sides."), costs.notes.join("\n"));
+  });
+
+  it("takes a live application without a go-live date as new when its costs started with the initiative", () => {
+    const costs = compare([app("old"), app("new", { architectureState: "Both" })], [["old", "new"]], [line("old", 100), line("new", 90, "2026-12-01")])!;
+    assert.deepEqual([costs.before.amount, costs.after.amount, costs.payback.years], [100, 90, 100]);
+  });
+
+  it("uses the first recorded costs when none are known for the start of the initiative", () => {
+    const costs = compare([app("old"), planned("new")], [["old", "new"]], [line("old", 300, "2027-01-01"), line("new", 100, "2027-09-01")])!;
+    assert.deepEqual([costs.before.amount, costs.before.missing, costs.annualSavings], [300, [], 200]);
+    assert.ok(costs.notes.some((note) => note.startsWith("For OLD, before uses the first costs recorded after that day")), costs.notes.join("\n"));
   });
 
   it("counts an application once, however many mappings name it", () => {
@@ -144,7 +170,7 @@ describe("run costs before and after an initiative", () => {
 
     const nothing = compare(apps, pairs, [])!;
     assert.deepEqual([nothing.before.amount, nothing.after.amount], [null, null]);
-    assert.match(nothing.payback.explanation, /for A and B today, nor for X and Y on 01 Oct 2027/);
+    assert.match(nothing.payback.explanation, /for A and B on 01 Jun 2026, nor for X and Y on 01 Oct 2027/);
   });
 
   it("points out costs that start after the comparison and sources that stay in the target landscape", () => {

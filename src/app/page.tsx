@@ -32,7 +32,7 @@ function GapList({ gaps }: { gaps: EolGap[] }) {
           <EolPlanNote label={g.kind === "technology" ? "Replacement" : "Plan"} plan={g.plan} />
           {g.kind !== "application" && (
             <span className="text-xs text-muted-foreground">
-              {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not moved in time
+              {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not covered in time
             </span>
           )}
         </li>

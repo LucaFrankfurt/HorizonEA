@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authorize } from "../auth/request";
 import { getDb } from "../db/client";
+import { readBytes } from "./body";
 import { ApiError, createRecord, deleteRecord, getRecord, listPage, toApiError, updateRecord, type Page, type Row } from "./records";
 import type { ResourceKey } from "./resources";
 
@@ -24,10 +25,14 @@ export function assertJson(req: Request) {
   }
 }
 
-export async function readJson(req: Request): Promise<Row> {
+/** Far more than any single record needs. Parsing a huge body would block the server for everybody. */
+const MAX_JSON_BYTES = 1024 * 1024;
+
+export async function readJson(req: Request, limit = MAX_JSON_BYTES): Promise<Row> {
   assertJson(req);
+  const text = new TextDecoder().decode(await readBytes(req, limit, "The request body is too large"));
   try {
-    const body = await req.json();
+    const body = JSON.parse(text);
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
     return body as Row;
   } catch {

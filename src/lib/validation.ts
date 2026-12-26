@@ -47,7 +47,8 @@ const optionalInt = z.preprocess(
   },
   z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").max(MAX_INT, `Must be ≤ ${MAX_INT}`).nullable(),
 );
-const id = z.guid("Must be a valid id");
+/** In small letters, as PostgreSQL returns them, so that ids can be compared as text. */
+const id = z.guid("Must be a valid id").toLowerCase();
 const optionalId = z.preprocess(blankToNull, id.nullable());
 const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0);
 

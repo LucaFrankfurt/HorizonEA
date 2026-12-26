@@ -163,3 +163,65 @@ test("long typing changes the address rarely, and a click right after it is not 
   await expect(search).toHaveValue("siebel crm");
   await expect(page).toHaveURL(/q=siebel\+crm/);
 });
+
+test("going back returns to a page that was opened directly", async ({ page }) => {
+  for (const [path, link] of [["/applications", "Siebel CRM"], ["/applications?q=siebel", "Siebel CRM"], ["/capabilities", "Freight Billing"]]) {
+    await page.goto(path);
+    const heading = await page.getByRole("heading", { level: 1 }).textContent();
+    await expect(page).toHaveURL(/mode=as-is/);
+    await page.locator("main").getByRole("link", { name: link, exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: link })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name: heading! })).toBeVisible();
+  }
+  // The parameter stays on the pages it belongs to.
+  await page.goto("/settings/history");
+  await page.getByRole("link", { name: "Applications", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/applications\?mode=as-is$/);
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/settings\/history$/);
+});
+
+test("search opens what the text says, however fast Enter comes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Search" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  const box = page.getByRole("combobox", { name: "Search and commands" });
+  await box.fill("sap ecc");
+  await expect(page.getByRole("option").first()).toContainText("SAP ECC 6.0");
+  await box.fill("Payroll Engine");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Payroll Engine" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await box.fill("roadmap nobody has, or dark theme".slice(-10));
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+});
+
+test("unknown values in the address do not break a page", async ({ page }) => {
+  for (const path of ["/capabilities?coverage=foo&risk=constructor&color=x", "/applications?risk=constructor&lifecycle=toString&change=x&sort=nope", "/technologies/timeline?support=valueOf&range=x&show=y", "/landscape?lifecycle=x&color=x&selected=app:nobody"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(page.getByText("Something went wrong")).toHaveCount(0);
+  }
+});
+
+test("typing a filter right after saving still shows what was saved", async ({ page }) => {
+  await page.goto("/applications?mode=as-is");
+  // A slow connection: the page is still loading its new data while somebody types.
+  await page.route("**/applications?**", async (route) => {
+    if (route.request().headers().rsc) await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "New application" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("Slow line");
+  await dialog.getByLabel("Business domain").fill("Sales & CRM");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("textbox", { name: "Search" }).pressSequentially("slow line", { delay: 30 });
+  await expect(page.getByRole("link", { name: "Slow line" })).toBeVisible();
+  await expect(page).toHaveURL(/q=slow\+line/);
+});
