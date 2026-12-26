@@ -2,7 +2,7 @@
 
 20 todos to take HorizonEA from an early version to a tool a team can rely on, ordered by what to do first. Items marked as bugs were reproduced on the code of 26 December 2026.
 
-All 20 are built. Two checks are still open because they need something outside this repository: sign-in from claude.ai (3) and the first run of the CI workflow (10).
+All 20 are built. Three checks are still open because they need something outside this repository: sign-in from claude.ai (3), and the first runs of the CI workflow and Dependabot (10).
 
 Size: **S** = a focused change, **M** = several files or a migration, **L** = a project of its own.
 
@@ -110,11 +110,11 @@ MCP clients share one token, so nobody can be identified or removed individually
 
 Nothing checks a push, and Coolify builds straight from the branch. The REST handlers, the dashboard figures and the whole UI have no tests.
 
-- [ ] GitHub Actions run lint, typecheck, tests, a schema drift check and the Docker build for every pull request. Written; it runs for the first time with the first pull request
+- [ ] GitHub Actions run lint, typecheck, tests, a schema drift check and the Docker build for every pull request. Every step was run by hand; on GitHub it starts with the first pull request
 - [x] Migrations and the demo seed run against a real PostgreSQL 17
 - [x] Every REST status code and the dashboard KPIs are tested
 - [x] Playwright covers dashboard, create / edit / delete, view switch, kanban, landscape map and import, with accessibility checks
-- [x] Dependabot opens grouped updates
+- [ ] Dependabot opens grouped updates. Configured; it starts once the file is on the default branch
 
 ### 11. ✅ Add user accounts, single sign-on, roles and API tokens
 
