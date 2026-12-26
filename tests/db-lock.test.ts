@@ -4,9 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { lockDataDir } from "../src/lib/db/lock";
 
-const root = path.resolve(import.meta.dirname, "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const folder = mkdtempSync(path.join(tmpdir(), "horizon-lock-"));
 const dir = path.join(folder, "db");
 const file = `${dir}.lock`;
