@@ -1,4 +1,5 @@
 import type { Row } from "../api/records";
+import { capabilityPath } from "../capabilities";
 import { planText } from "../eol-plan";
 import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 import { annualCost } from "../costs";
@@ -111,6 +112,15 @@ export function applicationDetail(model: LoadedModel, app: Application) {
         const asset = assets.get(link.assetId)!;
         return { linkId: link.id, id: asset.id, name: asset.name, assetType: asset.assetType, environment: asset.environment, role: link.role, eolDate: asset.eolDate };
       }),
+    capabilities: model.applicationCapabilities
+      .filter((link) => link.applicationId === app.id)
+      .map((link) => ({
+        linkId: link.id,
+        id: link.capabilityId,
+        name: capabilityPath(model.capabilities, link.capabilityId).map((c) => c.name).join(" › "),
+        supportLevel: link.supportLevel,
+        notes: link.notes,
+      })),
     interfaces: model.interfaces
       .filter((i) => i.sourceApplicationId === app.id || i.targetApplicationId === app.id)
       .map((i) => {

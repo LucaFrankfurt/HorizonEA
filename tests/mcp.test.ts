@@ -70,7 +70,7 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 40);
+        assert.equal((await c.listTools()).tools.length, 41);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
         assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
@@ -381,10 +381,10 @@ describe("MCP server", () => {
       process.env.MCP_READ_TOKEN = "ro";
       process.env.BASIC_AUTH_PASSWORD = "pw";
       const read = await toolNames(await post(bearer("ro")));
-      assert.equal(read.length, 14);
+      assert.equal(read.length, 15);
       assert.ok(read.every((name) => /^(get|list|search|compare)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 40);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 40);
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 41);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 41);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);

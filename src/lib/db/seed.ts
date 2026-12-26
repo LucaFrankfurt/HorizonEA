@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as s from "./schema";
+import { seedCapabilities, type SeedCapability } from "./seed-capabilities";
 import { seedCosts } from "./seed-costs";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
@@ -111,6 +112,18 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
     );
     await tx.insert(s.applicationCosts).values(costs);
 
+    let capabilityCount = 0;
+    const addCapabilities = async (nodes: SeedCapability[], parentId: string | null) => {
+      for (const [sortOrder, node] of nodes.entries()) {
+        const [{ id }] = await tx.insert(s.capabilities).values({ name: node.name, description: node.description ?? null, parentId, sortOrder }).returning({ id: s.capabilities.id });
+        capabilityCount++;
+        const links = Object.entries(node.apps ?? {}).map(([name, supportLevel]) => ({ applicationId: app(name), capabilityId: id, supportLevel }));
+        if (links.length) await tx.insert(s.applicationCapabilities).values(links);
+        await addCapabilities(node.children ?? [], id);
+      }
+    };
+    await addCapabilities(seedCapabilities, null);
+
     await tx.insert(s.interfaces).values(
       seedInterfaces.map((i) => ({
         name: i.name,
@@ -178,6 +191,7 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
       applicationCosts: costs.length,
+      capabilities: capabilityCount,
       initiatives: seedInitiatives.length,
     };
   });

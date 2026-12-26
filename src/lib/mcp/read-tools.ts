@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ApiError } from "../api/records";
+import { capabilityPath, capabilityTree, flatten } from "../capabilities";
 import { buildDashboard, eolGapFinder, eolInUse, listEolEntries } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import { addMonths } from "../dates";
@@ -276,6 +277,37 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
             equals(args.architectureState, i.architectureState),
         )
         .map((i) => interfaceView(m, i));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "list_capabilities",
+    {
+      title: "List business capabilities",
+      description:
+        "Business capability map: every capability with its place in the tree, the applications that support it directly, the number of applications including everything below it, and the highest risk among them. coverage: gap = no application, overlap = several applications do the same job, single = one or covered further down. Use it to find missing or duplicate support.",
+      inputSchema: z.strictObject({
+        query,
+        state: z.enum(["as-is", "to-be"]).default("as-is").describe("Count the applications of the current or of the target landscape"),
+        coverage: z.enum(["gap", "single", "overlap"]).optional(),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const rows = flatten(capabilityTree(m, args.state))
+        .map(({ id, description, applications, applicationCount, worstRisk, coverage }) => ({
+          id,
+          name: capabilityPath(m.capabilities, id).map((c) => c.name).join(" › "),
+          description,
+          coverage,
+          applicationCount,
+          worstRisk,
+          applications: applications.map(({ name, supportLevel, risk }) => ({ name, supportLevel, risk })),
+        }))
+        .filter((c) => matchesText(args.query, c.name, c.description, ...c.applications.map((a) => a.name)) && equals(args.coverage, c.coverage));
       return result(paginate(rows, args));
     }),
   );

@@ -1,7 +1,9 @@
-import { and, eq, ilike, type SQL } from "drizzle-orm";
+import { and, eq, ilike, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
+import { capabilities } from "../db/schema";
 import type { Principal } from "../auth/principal";
+import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
 import { crossRules, parsePartial, zodIssues } from "../validation";
 import { ApiError } from "./errors";
@@ -68,6 +70,13 @@ export async function lockRecord(tx: Database, key: ResourceKey, id: string, rev
   return row;
 }
 
+/** Locks the table first: two people moving capabilities at the same time could otherwise close a circle together. */
+async function assertNoCycle(tx: Database, id: string, parentId: string) {
+  await tx.execute(sql`lock table ${capabilities} in share row exclusive mode`);
+  const rows = await tx.select({ id: capabilities.id, name: capabilities.name, parentId: capabilities.parentId }).from(capabilities);
+  if (wouldCycle(rows, id, parentId)) throw new ApiError(422, "Validation failed", { parentId: "A capability cannot be placed below itself" });
+}
+
 export interface WriteOptions {
   /** Only write when the stored record has one of these revisions (`If-Match`). */
   revisions?: number[];
@@ -93,6 +102,7 @@ export async function updateIn(tx: Database, changes: (Change | RepositoryChange
   delete fields.id;
   const data = validateRecord(RESOURCES[key], fields, before);
   if (!changedFields(key, before, { ...before, ...data }).length) return before;
+  if (key === "capability" && data.parentId) await assertNoCycle(tx, id, String(data.parentId));
   const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
   changes.push({ action: "update", key, before, after });
   return after;

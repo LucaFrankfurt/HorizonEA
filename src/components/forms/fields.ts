@@ -15,6 +15,7 @@ import {
   RISK_LEVELS,
   STANDARDIZATION_STATUSES,
   STRATEGY_DESCRIPTIONS,
+  SUPPORT_LEVELS,
   TECH_CATEGORIES,
 } from "@/lib/domain";
 import { CURRENCY } from "@/lib/utils";
@@ -167,5 +168,28 @@ export function costFields(): FieldDef[] {
     { name: "validFrom", label: "Valid from", type: "date", help: "Leave empty if it has always applied" },
     { name: "validTo", label: "Valid to (last day)", type: "date", help: "Leave empty if no end is planned" },
     { name: "notes", label: "Notes", full: true, placeholder: "e.g. contract number" },
+  ];
+}
+
+export function capabilityFields(parents: Option[]): FieldDef[] {
+  return [
+    { name: "name", label: "Name", required: true, full: true, placeholder: "e.g. Order Management" },
+    { name: "parentId", label: "Part of", type: "select", options: parents, allowEmpty: true, help: "Empty = top level" },
+    { name: "sortOrder", label: "Order", type: "number", help: "Position among its siblings" },
+    { name: "description", label: "Description", type: "textarea" },
+  ];
+}
+
+const supportFields: FieldDef[] = [
+  { name: "supportLevel", label: "Support", type: "select", options: opts(SUPPORT_LEVELS), help: "Partial = covers only some of it" },
+  { name: "notes", label: "Notes", full: true },
+];
+
+/** Link from either side: pass the options of the side that can be chosen, or none to edit a link. */
+export function appCapabilityFields(choose?: { capabilities?: Option[]; applications?: Option[] }): FieldDef[] {
+  return [
+    ...(choose?.capabilities ? [{ name: "capabilityId", label: "Capability", type: "select", options: choose.capabilities, required: true, full: true } as FieldDef] : []),
+    ...(choose?.applications ? [{ name: "applicationId", label: "Application", type: "select", options: choose.applications, required: true, full: true } as FieldDef] : []),
+    ...supportFields,
   ];
 }

@@ -22,6 +22,7 @@ import {
   StrategyBadge,
 } from "@/components/badges";
 import { EolPlanNote } from "@/components/eol-plan";
+import { CapabilityCard } from "@/components/capabilities/capability-card";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -247,6 +248,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
+
+          <CapabilityCard app={app} model={model} />
 
           <RunCostCard app={app} costs={model.applicationCosts.filter((c) => c.applicationId === app.id)} today={today} />
 

@@ -3,6 +3,7 @@
 import {
   AppWindow,
   ArrowDownUp,
+  Blocks,
   Cpu,
   LayoutDashboard,
   Menu,
@@ -25,6 +26,7 @@ export const NAV = [
   { href: "/applications", label: "Applications", icon: AppWindow },
   { href: "/technologies", label: "Technologies & EOL", icon: Cpu },
   { href: "/assets", label: "IT Assets", icon: Server },
+  { href: "/capabilities", label: "Capabilities", icon: Blocks },
   { href: "/landscape", label: "Landscape Map", icon: Network },
   { href: "/transformations", label: "Transformations", icon: Route },
   { href: "/import-export", label: "Import / Export", icon: ArrowDownUp },
