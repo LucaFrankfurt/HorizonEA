@@ -134,6 +134,7 @@ describe("completing an initiative", () => {
       const res = await complete(initiativeId, steps.map((s) => s.id));
       assert.deepEqual([res.status, res.body.applied], [200, steps.length], `${name}: ${JSON.stringify(res.body)}`);
       assert.deepEqual(await versions(applicationId), expected, name);
+      assert.deepEqual(planCompletion(await loadModelFrom(db), initiativeId), [], `${name}: nothing is left to do`);
     }
   });
 
@@ -149,6 +150,13 @@ describe("completing an initiative", () => {
     const model = await loadModelFrom(db);
     assert.deepEqual(model.applicationCosts.filter((c) => c.applicationId === old).map((c) => c.validTo), [model.today]);
 
+    // An application that was planned as "Active" but To-Be gets its go-live date as well, so that its costs count as new.
+    const fresh = await make("application", { name: "Fresh", businessDomain: "Sales", architectureState: "To-Be", lifecycleStatus: "Active" });
+    const launch = await make("initiative", { name: "Launch", strategy: "Replace" });
+    await make("initiativeItem", { initiativeId: launch, kind: "Application", targetApplicationId: fresh });
+    assert.equal((await complete(launch, planCompletion(await loadModelFrom(db), launch).map((s) => s.id))).status, 200);
+    assert.equal((await app("Fresh")).goLiveDate, model.today);
+
     const keep = await make("application", { name: "Keep me", businessDomain: "Sales" });
     const retain = await make("initiative", { name: "Keep it", strategy: "Retain" });
     await make("initiativeItem", { initiativeId: retain, kind: "Application", sourceApplicationId: keep });
@@ -161,7 +169,9 @@ describe("completing an initiative", () => {
     const other = await createRecord(db, "initiative", { name: "CRM archive", strategy: "Retire" }, SYSTEM);
     await createRecord(db, "initiativeItem", { initiativeId: other.id, kind: "Application", sourceApplicationId: siebel }, SYSTEM);
     assert.equal(steps.find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, undefined);
-    assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Also being changed by CRM archive");
+    assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Siebel CRM is also being changed by CRM archive");
+    const cautious = planCompletion(await loadModelFrom(db), initiative.id).filter((s) => s.caution);
+    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "Interfaces", "Run costs"], "what depends on it is not ticked either");
   });
 
   it("changes nothing when the landscape has moved on or a step fails", async () => {

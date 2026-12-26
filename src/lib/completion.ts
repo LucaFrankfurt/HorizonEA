@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ApiError } from "./api/errors";
-import { createIn, deleteIn, updateIn } from "./api/records";
+import { createIn, deleteIn, lockRecord, updateIn } from "./api/records";
 import type { ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import { withChanges } from "./changes";
@@ -22,7 +22,7 @@ interface StepChange {
  * new version. The result is a list of proposals; a person decides which apply.
  */
 export interface CompletionStep {
-  /** Names the step and what it does: a step that would do something else has another id. */
+  /** Names the step and, behind the last colon, what it does: a step that would do something else has another id. */
   id: string;
   group: "Applications" | "Technologies" | "Platforms" | "Interfaces" | "Run costs" | "Phases";
   text: string;
@@ -33,8 +33,8 @@ export interface CompletionStep {
 
 export function planCompletion(model: LoadedModel, initiativeId: string): CompletionStep[] {
   // "Retain" keeps the landscape as it is; what is mapped was only looked at.
-  const retain = model.initiatives.find((i) => i.id === initiativeId)?.strategy === "Retain";
-  const items = retain ? [] : model.initiativeItems.filter((item) => item.initiativeId === initiativeId);
+  const initiative = model.initiatives.find((i) => i.id === initiativeId);
+  const items = initiative?.strategy === "Retain" ? [] : model.initiativeItems.filter((item) => item.initiativeId === initiativeId);
   const applications = new Map(model.applications.map((a) => [a.id, a]));
   const technologies = new Map(model.technologies.map((t) => [t.id, t]));
   const openElsewhere = new Map(model.initiatives.filter((i) => i.id !== initiativeId && i.status !== "Completed").map((i) => [i.id, i.name]));
@@ -50,18 +50,22 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
   const appItems = items.filter((item) => item.kind === "Application");
   const kept = new Set(appItems.flatMap((item) => item.targetApplicationId ?? []));
   const retired = new Set(appItems.flatMap((item) => (item.sourceApplicationId && !kept.has(item.sourceApplicationId) ? [item.sourceApplicationId] : [])));
+  /** Said of everything that only makes sense when the application really goes. */
+  const doubts = (id: string) => {
+    if (!retired.has(id) || applications.get(id)!.lifecycleStatus === "Retired") return [];
+    const others = new Set(model.initiativeItems.filter((item) => item.sourceApplicationId === id).flatMap((item) => openElsewhere.get(item.initiativeId) ?? []));
+    return others.size ? [`${applications.get(id)!.name} is also being changed by ${[...others].join(", ")}`] : [];
+  };
   for (const id of retired) {
     const app = applications.get(id)!;
-    if (app.lifecycleStatus === "Retired") continue;
-    const others = new Set(model.initiativeItems.filter((item) => item.sourceApplicationId === id).flatMap((item) => openElsewhere.get(item.initiativeId) ?? []));
-    propose(`retire:${id}`, "Applications", `${app.name} is retired`, { key: "application", recordId: id, set: { lifecycleStatus: "Retired" } }, others.size ? [`Also being changed by ${[...others].join(", ")}`] : []);
+    if (app.lifecycleStatus !== "Retired") propose(`retire:${id}`, "Applications", `${app.name} is retired`, { key: "application", recordId: id, set: { lifecycleStatus: "Retired" } }, doubts(id));
   }
   for (const id of kept) {
     const app = applications.get(id)!;
     const set = {
       ...(app.lifecycleStatus === "Planned" ? { lifecycleStatus: "Active" } : {}),
       ...(app.architectureState === "To-Be" ? { architectureState: "Both" } : {}),
-      ...(app.lifecycleStatus === "Planned" && !app.goLiveDate ? { goLiveDate: model.today } : {}),
+      ...((app.lifecycleStatus === "Planned" || app.architectureState === "To-Be") && !app.goLiveDate ? { goLiveDate: model.today } : {}),
     };
     if (Object.keys(set).length) propose(`activate:${id}`, "Applications", `${app.name} is active and part of the current landscape`, { key: "application", recordId: id, set });
   }
@@ -74,6 +78,8 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
   for (const { sourceTechnologyId: from, targetTechnologyId: to } of items) {
     if (from && from !== to) successors.set(from, [...new Set([...(successors.get(from) ?? []), ...(to ? [to] : [])])]);
   }
+  // 1 → 2 and 2 → 3: after the completion, what is on 2 has just got there and is not to be moved on.
+  if (initiative?.status === "Completed") for (const to of [...successors.values()].flat()) successors.delete(to);
 
   for (const [id, app] of applications) {
     if (!inScope(id)) continue;
@@ -135,7 +141,7 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
     const ends = [iface.sourceApplicationId, iface.targetApplicationId];
     const name = `"${iface.name}" (${applications.get(ends[0])!.name} → ${applications.get(ends[1])!.name})`;
     if (ends.some((id) => retired.has(id))) {
-      propose(`drop:${iface.id}`, "Interfaces", `${name} is removed`, { key: "interface", recordId: iface.id, set: null });
+      propose(`drop:${iface.id}`, "Interfaces", `${name} is removed`, { key: "interface", recordId: iface.id, set: null }, [...new Set(ends.flatMap(doubts))]);
     } else if (iface.architectureState === "To-Be" && ends.some((id) => kept.has(id)) && ends.every(isCurrent)) {
       propose(`current:${iface.id}`, "Interfaces", `${name} is in use`, { key: "interface", recordId: iface.id, set: { architectureState: "Both" } });
     }
@@ -151,6 +157,7 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
       "Run costs",
       later ? `${costs} planned from ${formatDate(cost.validFrom)} are removed` : `${costs} end today`,
       { key: "applicationCost", recordId: cost.id, set: later ? null : { validTo: model.today } },
+      doubts(cost.applicationId),
     );
   }
 
@@ -174,10 +181,12 @@ export async function completeInitiative(db: Database, initiativeId: string, acc
     db,
     by,
     async (tx, changes) => {
-      const initiative = await updateIn(tx, changes, "initiative", initiativeId, { status: "Completed" }, { revisions });
-      const steps = new Map(planCompletion(await loadModelIn(tx), String(initiative.id)).map((step) => [step.id, step]));
+      const { id } = await lockRecord(tx, "initiative", initiativeId, revisions);
+      // Before the status changes: a completed initiative has other steps.
+      const steps = new Map(planCompletion(await loadModelIn(tx), String(id)).map((step) => [step.id, step]));
       const accepted = [...new Set(accept)];
       if (accepted.some((id) => !steps.has(id))) throw new ApiError(409, "The landscape has changed since the preview. Please review the changes again");
+      const initiative = await updateIn(tx, changes, "initiative", String(id), { status: "Completed" });
       for (const { key, recordId, set } of accepted.flatMap((id) => steps.get(id)!.changes)) {
         if (!recordId) await createIn(tx, changes, key, set!);
         else if (set) await updateIn(tx, changes, key, recordId, set);

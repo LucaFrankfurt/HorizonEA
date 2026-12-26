@@ -100,6 +100,8 @@ export interface EolGap extends EolEntry {
    * it. Where applications are left uncovered, the worst plan among them.
    */
   plan: EolPlan;
+  /** What `plan` is: the replacement of the technology, or the way the applications leave it. */
+  planOf: "replacement" | "applications";
   /** Affected applications that no initiative helps in time, with the best plan there is for each. */
   uncovered: { id: string; name: string; plan: EolPlan }[];
 }
@@ -120,16 +122,22 @@ export function eolGapFinder(model: LoadedModel) {
     });
     const uncovered = applications.filter((a) => a.plan.status !== "in-time");
     // Covered in time without a replacement: all applications leave the technology.
-    const relevant = uncovered.length ? uncovered : applications.filter((a) => a.replacement?.status !== "in-time");
-    const plan = !applications.length && isTechnology ? plans.technology(entry.id, supportEnd) : worstPlan((relevant.length ? relevant : applications).map((a) => (uncovered.length ? (a.replacement ?? a.plan) : a.plan)));
-    return { ...entry, supportEnd, plan, uncovered: uncovered.map(({ id, name, plan }) => ({ id, name, plan })) };
+    const byReplacement = isTechnology && (uncovered.length > 0 || applications.every((a) => a.replacement?.status === "in-time"));
+    const plan = !byReplacement
+      ? worstPlan((isTechnology ? applications.filter((a) => a.replacement?.status !== "in-time") : applications).map((a) => a.plan))
+      : applications.length
+        ? worstPlan((uncovered.length ? uncovered : applications).map((a) => a.replacement!))
+        : plans.technology(entry.id, supportEnd);
+    return { ...entry, supportEnd, plan, planOf: byReplacement ? "replacement" : "applications", uncovered: uncovered.map(({ id, name, plan }) => ({ id, name, plan })) };
   };
 }
 
-/** The plan in words, and for how many applications it is all there is. */
-export function gapText({ plan, uncovered, impactedApplications }: EolGap): string {
-  const some = uncovered.length > 0 && uncovered.length < impactedApplications;
-  return some ? `${planText(plan)} (${uncovered.length} of ${impactedApplications} applications)` : planText(plan);
+/** The plan in words. For a technology that is not replaced, what its applications do instead. */
+export function gapText({ plan, planOf, uncovered, impactedApplications }: EolGap): string {
+  const some = uncovered.length > 0 && uncovered.length < impactedApplications ? ` (${uncovered.length} of ${impactedApplications} applications)` : "";
+  const instead = worstPlan(uncovered.map((a) => a.plan));
+  if (planOf === "replacement" && plan.status === "none" && instead.status !== "none") return `no replacement, but the applications leave: ${planText(instead)}${some}`;
+  return `${planText(plan)}${some}`;
 }
 
 /** What runs out of support within a year, or already has, without an initiative that solves it in time. */

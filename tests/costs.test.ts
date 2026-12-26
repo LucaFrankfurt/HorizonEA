@@ -125,6 +125,11 @@ describe("run costs before and after an initiative", () => {
     assert.deepEqual([costs.before.amount, costs.after.amount, costs.payback.years], [100, 90, 100]);
   });
 
+  it("counts what a Retain initiative lists on both sides", () => {
+    const costs = compare([app("a")], [["a", null]], [line("a", 100)], { strategy: "Retain" })!;
+    assert.deepEqual([costs.applications[0].change, costs.annualSavings, costs.payback.status], ["kept", 0, "costs unchanged"]);
+  });
+
   it("uses the first recorded costs when none are known for the start of the initiative", () => {
     const costs = compare([app("old"), planned("new")], [["old", "new"]], [line("old", 300, "2027-01-01"), line("new", 100, "2027-09-01")])!;
     assert.deepEqual([costs.before.amount, costs.before.missing, costs.annualSavings], [300, [], 200]);

@@ -165,7 +165,8 @@ export function initiativeCosts(model: CostModel, initiative: Initiative): Initi
     // A target that was running all along, e.g. a portal taking over a second one, costs money on both sides.
     // Without a go-live date the cost lines tell: one that is valid before the initiative was not caused by it.
     const running = isOperational(app) && app.architectureState !== "To-Be" && (app.goLiveDate ? app.goLiveDate < beforeDate : annualCost(lines.get(app.id) ?? [], beforeDate) !== null);
-    const change = !targets.has(app.id) ? "removed" : sources.has(app.id) || running ? "kept" : "introduced";
+    // "Retain" keeps what it lists, also without a target.
+    const change = initiative.strategy === "Retain" ? "kept" : !targets.has(app.id) ? "removed" : sources.has(app.id) || running ? "kept" : "introduced";
     const cost = (date: string) => annualCost(lines.get(app.id) ?? [], date);
     // Costs are often recorded only after an initiative has started. The first known ones are the best guess then.
     const firstKnown = () => {
@@ -210,7 +211,7 @@ export function initiativeCosts(model: CostModel, initiative: Initiative): Initi
         "If the initiative changes them, end the current cost line and add one for the time after it.",
     );
   }
-  const staying = affected.filter((app) => !targets.has(app.id) && app.architectureState === "Both" && app.lifecycleStatus !== "Retired");
+  const staying = affected.filter((app) => initiative.strategy !== "Retain" && !targets.has(app.id) && app.architectureState === "Both" && app.lifecycleStatus !== "Retired");
   if (staying.length) {
     notes.push(`After assumes that ${names(staying.map((app) => app.name))} no longer costs anything, although it is part of the target landscape (architecture state Both).`);
   }

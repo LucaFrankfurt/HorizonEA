@@ -8,7 +8,7 @@ delete process.env.DATABASE_URL;
 
 const { getDb } = await import("../src/lib/db/client");
 const schema = await import("../src/lib/db/schema");
-const { gapText, listEolGaps } = await import("../src/lib/data/dashboard");
+const { eolGapFinder, gapText, listEolEntries, listEolGaps } = await import("../src/lib/data/dashboard");
 const { loadModelFrom } = await import("../src/lib/data/portfolio");
 const { planIndex, planText } = await import("../src/lib/eol-plan");
 const { digestEntries, runEolDigest } = await import("../src/lib/notifications");
@@ -80,6 +80,17 @@ describe("EOL gaps", () => {
     assert.deepEqual(listEolGaps(model({ ...base, initiativeItems: [item("i", { sourceTechnologyId: "lib" }), item("i", { sourceApplicationId: "a", targetApplicationId: "a" }), item("exit", { sourceApplicationId: "b" })] })), []);
   });
 
+  it("tell a replacement from applications that leave", () => {
+    const base = { technologies: [technology("lib", "2027-03-01")], applicationTechnologies: [uses("a", "lib")] };
+    const gapOf = (targetDate: string) => {
+      const m = model({ ...base, initiatives: [initiative("exit", { targetDate })], initiativeItems: [item("exit", { sourceApplicationId: "a" })] });
+      return eolGapFinder(m)(listEolEntries(m)[0]);
+    };
+    const [late, inTime] = [gapOf("2027-04-30"), gapOf("2027-01-01")];
+    assert.deepEqual([late.planOf, late.plan.status, gapText(late)], ["replacement", "none", "no replacement, but the applications leave: planned late, 60 days after support ends"]);
+    assert.deepEqual([inTime.planOf, gapText(inTime)], ["applications", "planned in time, 59 days to spare"]);
+  });
+
   it("show the longest delay for hardware", () => {
     const [gap] = listEolGaps(
       model({
@@ -106,9 +117,11 @@ describe("digest stages", () => {
       return digestEntries(model).map((e) => `${e.stage} ${e.date}`).join();
     };
     assert.deepEqual(["2025-12-01", "2026-03-01", "2026-12-01", "2027-02-01"].map((day) => stage(day, null)), ["", "12 months 2027-01-31", "6 months 2027-01-31", "ended 2027-01-31"]);
+    // Paid support is often sold year by year.
+    assert.deepEqual(["2026-12-01", "2027-02-01", "2027-10-01", "2028-02-01"].map((day) => stage(day, "2028-01-31")), ["6 months 2027-01-31", "extended 2027-01-31,12 months 2028-01-31", "extended 2027-01-31,6 months 2028-01-31", "ended 2028-01-31"]);
     assert.deepEqual(
       ["2026-12-01", "2027-02-01", "2028-06-01", "2028-12-01", "2029-02-01"].map((day) => stage(day, "2029-01-31")),
-      ["6 months 2027-01-31", "extended 2029-01-31", "12 months 2029-01-31", "6 months 2029-01-31", "ended 2029-01-31"],
+      ["6 months 2027-01-31", "extended 2027-01-31", "extended 2027-01-31,12 months 2029-01-31", "extended 2027-01-31,6 months 2029-01-31", "ended 2029-01-31"],
     );
   });
 });
