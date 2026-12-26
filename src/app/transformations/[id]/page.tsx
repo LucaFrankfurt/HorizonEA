@@ -6,8 +6,10 @@ import { EolBadge, InitiativeStatusBadge, LifecycleBadge, PhaseStatusBadge, Risk
 import { Gantt } from "@/components/charts/gantt";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { PageHeader } from "@/components/layout/page-header";
+import { CompleteInitiativeButton } from "@/components/transformations/complete-initiative";
 import { AddItemButton, AddPhaseButton, EditItemButton, EditPhaseButton, InitiativeHeaderActions } from "@/components/transformations/initiative-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { planCompletion } from "@/lib/completion";
 import { daysBetween, formatDate, relativeFromToday } from "@/lib/dates";
 import { STRATEGY_DESCRIPTIONS } from "@/lib/domain";
 import { loadModel } from "@/lib/data/model";
@@ -68,6 +70,7 @@ export default async function InitiativeDetailPage({ params }: Props) {
   const appOpts = applicationOptions(model.applications);
   const techOpts = technologyOptions(model.technologies);
   const done = phases.filter((p) => p.status === "Completed").length;
+  const pendingSteps = planCompletion(model, id).length;
   const overdue = initiative.status !== "Completed" && initiative.targetDate && initiative.targetDate < today;
 
   const phaseDates = phases.flatMap((p) => [p.startDate, p.endDate]).filter(Boolean) as string[];
@@ -105,7 +108,14 @@ export default async function InitiativeDetailPage({ params }: Props) {
         breadcrumb={{ href: "/transformations", label: "Transformations" }}
         title={initiative.name}
         description={initiative.description}
-        actions={<InitiativeHeaderActions initiative={initiative} />}
+        actions={
+          <>
+            {(initiative.status !== "Completed" || pendingSteps > 0) && (
+              <CompleteInitiativeButton initiative={{ id, name: initiative.name }} label={initiative.status === "Completed" ? "Update landscape" : "Complete"} />
+            )}
+            <InitiativeHeaderActions initiative={initiative} />
+          </>
+        }
       >
         <div className="flex flex-wrap gap-1.5">
           <StrategyBadge value={initiative.strategy} />

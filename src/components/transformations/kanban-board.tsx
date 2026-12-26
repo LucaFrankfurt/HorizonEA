@@ -14,6 +14,7 @@ import { INITIATIVE_STATUSES, MIGRATION_STRATEGIES, type InitiativeStatus } from
 import type { Initiative } from "@/lib/db/schema";
 import type { Tone } from "@/lib/risk";
 import { cn, formatCurrency } from "@/lib/utils";
+import { CompleteInitiativeDialog } from "./complete-initiative";
 import { NewInitiativeButton } from "./initiative-actions";
 
 export interface BoardCard extends Initiative {
@@ -32,6 +33,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
   const [over, setOver] = useState<InitiativeStatus | null>(null);
   const [q, setQ] = useState("");
   const [strategy, setStrategy] = useState("");
+  const [completing, setCompleting] = useState<BoardCard | null>(null);
   // Reset local (optimistic) state whenever the server sends fresh data.
   const [source, setSource] = useState(cards);
   if (source !== cards) {
@@ -52,6 +54,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
     const previous = items;
     const card = items.find((c) => c.id === id);
     if (!card || card.status === status) return;
+    if (status === "Completed") return setCompleting(card); // asks what else changes with it
     setItems((list) => list.map((c) => (c.id === id ? { ...c, status } : c)));
     try {
       await api("PATCH", `/api/initiatives/${id}`, { status }, { revision: card.revision });
@@ -66,6 +69,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
 
   return (
     <div className="flex flex-col gap-4">
+      <CompleteInitiativeDialog initiative={completing} onClose={() => setCompleting(null)} />
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <SearchInput value={q} onChange={setQ} placeholder="Search initiatives or systems…" />
         <FilterSelect label="Strategies" value={strategy} onChange={setStrategy} options={MIGRATION_STRATEGIES} />

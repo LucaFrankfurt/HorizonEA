@@ -39,7 +39,7 @@ export async function readJson(req: Request): Promise<Row> {
 const etag = (row: Row) => ({ ETag: `"${row.revision}"` });
 
 /** Revisions named in `If-Match`; undefined when any version may be changed. */
-function expectedRevisions(req: NextRequest): number[] | undefined {
+export function expectedRevisions(req: NextRequest): number[] | undefined {
   const header = req.headers.get("if-match")?.trim();
   if (!header || header === "*") return undefined;
   return header.split(",").map((tag) => Number(/^(?:W\/)?"(\d+)"$/.exec(tag.trim())?.[1] ?? Number.NaN));

@@ -2,7 +2,7 @@ import { and, eq, ilike, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
 import type { Principal } from "../auth/principal";
-import { changedFields, withChanges, type Change } from "../changes";
+import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
 import { crossRules, parsePartial, zodIssues } from "../validation";
 import { ApiError } from "./errors";
 import { REFERENCES, RESOURCES, type Reference, type ResourceDef, type ResourceKey } from "./resources";
@@ -83,40 +83,44 @@ export async function createRecord(db: Database, key: ResourceKey, input: Row, b
 }
 
 /** Partial update: fields that are not in `input` keep their value. An update that changes nothing is not a change. */
-export async function updateRecord(db: Database, key: ResourceKey, id: string, input: Row, by: Principal, options: WriteOptions = {}): Promise<Row> {
-  return withChanges(db, by, async (tx, changes) => {
-    const before = await lockRecord(tx, key, id, options.revisions);
-    const fields = { ...input };
-    delete fields.id;
-    const data = validateRecord(RESOURCES[key], fields, before);
-    if (!changedFields(key, before, { ...before, ...data }).length) return before;
-    const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
-    changes.push({ action: "update", key, before, after });
-    return after;
-  });
+export const updateRecord = (db: Database, key: ResourceKey, id: string, input: Row, by: Principal, options: WriteOptions = {}): Promise<Row> =>
+  withChanges(db, by, (tx, changes) => updateIn(tx, changes, key, id, input, options));
+
+/** `updateRecord` as one step of a larger change. */
+export async function updateIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, id: string, input: Row, options: WriteOptions = {}): Promise<Row> {
+  const before = await lockRecord(tx, key, id, options.revisions);
+  const fields = { ...input };
+  delete fields.id;
+  const data = validateRecord(RESOURCES[key], fields, before);
+  if (!changedFields(key, before, { ...before, ...data }).length) return before;
+  const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
+  changes.push({ action: "update", key, before, after });
+  return after;
 }
 
 /** Deletes a record. What the database removes or unlinks along with it is recorded as well. */
-export async function deleteRecord(db: Database, key: ResourceKey, id: string, by: Principal, options: WriteOptions = {}): Promise<Row> {
-  return withChanges(db, by, async (tx, changes) => {
-    const before = await lockRecord(tx, key, id, options.revisions);
-    const cascaded: Change[] = [];
-    for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
-      const seen = new Set<string>();
-      for (const { field, onDelete } of references.filter((r) => r.target === key)) {
-        const column = eq(table(child)[field], id);
-        const rows = ((await tx.select().from(table(child)).where(column).for("update")) as Row[]).filter((row) => !seen.has(String(row.id)));
-        rows.forEach((row) => seen.add(String(row.id)));
-        if (onDelete === "cascade") cascaded.push(...rows.map((row): Change => ({ action: "delete", key: child, before: row, cascaded: true })));
-        else if (rows.length) {
-          const updated = (await tx.update(table(child)).set({ [field]: null }).where(column).returning()) as Row[];
-          const byId = new Map(updated.map((row) => [row.id, row]));
-          cascaded.push(...rows.map((row): Change => ({ action: "update", key: child, before: row, after: byId.get(row.id), cascaded: true })));
-        }
+export const deleteRecord = (db: Database, key: ResourceKey, id: string, by: Principal, options: WriteOptions = {}): Promise<Row> =>
+  withChanges(db, by, (tx, changes) => deleteIn(tx, changes, key, id, options));
+
+/** `deleteRecord` as one step of a larger change. */
+export async function deleteIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, id: string, options: WriteOptions = {}): Promise<Row> {
+  const before = await lockRecord(tx, key, id, options.revisions);
+  const cascaded: Change[] = [];
+  for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
+    const seen = new Set<string>();
+    for (const { field, onDelete } of references.filter((r) => r.target === key)) {
+      const column = eq(table(child)[field], id);
+      const rows = ((await tx.select().from(table(child)).where(column).for("update")) as Row[]).filter((row) => !seen.has(String(row.id)));
+      rows.forEach((row) => seen.add(String(row.id)));
+      if (onDelete === "cascade") cascaded.push(...rows.map((row): Change => ({ action: "delete", key: child, before: row, cascaded: true })));
+      else if (rows.length) {
+        const updated = (await tx.update(table(child)).set({ [field]: null }).where(column).returning()) as Row[];
+        const byId = new Map(updated.map((row) => [row.id, row]));
+        cascaded.push(...rows.map((row): Change => ({ action: "update", key: child, before: row, after: byId.get(row.id), cascaded: true })));
       }
     }
-    await tx.delete(table(key)).where(eq(table(key).id, id));
-    changes.push({ action: "delete", key, before }, ...cascaded);
-    return before;
-  });
+  }
+  await tx.delete(table(key)).where(eq(table(key).id, id));
+  changes.push({ action: "delete", key, before }, ...cascaded);
+  return before;
 }
