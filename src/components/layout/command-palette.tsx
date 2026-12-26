@@ -31,6 +31,8 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
   const [found, setFound] = useState<{ query: string; hits: SearchHit[]; error?: string }>({ query: "", hits: [] });
   /** Enter was pressed before the results were there. */
   const waiting = useRef(false);
+  /** The selected entry was picked with the arrow keys or the mouse, so Enter means exactly this one. */
+  const picked = useRef(false);
   const firstCommand = useRef<Entry | undefined>(undefined);
   const text = query.trim();
   const loading = open && !!text && found.query !== text;
@@ -39,6 +41,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
       event.preventDefault();
+      waiting.current = false;
       setOpen((value) => !value);
     };
     window.addEventListener("keydown", onKey);
@@ -60,7 +63,11 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
           setOpen(false);
           run();
         })
-        .catch((error: Error) => current && setFound({ query: text, hits: [], error: error.message }));
+        .catch((error: Error) => {
+          if (!current) return;
+          waiting.current = false;
+          setFound({ query: text, hits: [], error: error.message });
+        });
     }, 150);
     return () => {
       current = false;
@@ -83,6 +90,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
 
   function choose(entry: Entry | undefined) {
     if (!entry) return;
+    waiting.current = false;
     setOpen(false);
     entry.run();
   }
@@ -92,10 +100,11 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
       event.preventDefault();
       const next = (selected + move + entries.length) % entries.length;
       setActive(next);
+      picked.current = true;
       document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (loading) waiting.current = true; // what is on the screen belongs to the text before
+      if (loading && !picked.current) waiting.current = true; // what is on the screen belongs to the text before
       else choose(entries[selected]);
     }
   }
@@ -105,6 +114,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
       open={open}
       onOpenChange={(next) => {
         waiting.current = false;
+        picked.current = false;
         setOpen(next);
         setQuery("");
         setActive(0);
@@ -128,6 +138,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
               value={query}
               onChange={(e) => {
                 waiting.current = false;
+                picked.current = false;
                 setQuery(e.target.value);
                 setActive(0);
               }}
@@ -158,7 +169,10 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
                   role="option"
                   aria-selected={i === selected}
                   onClick={() => choose(entry)}
-                  onMouseMove={() => setActive(i)}
+                  onMouseMove={() => {
+                    setActive(i);
+                    picked.current = true;
+                  }}
                   className={cn("flex cursor-pointer items-baseline justify-between gap-3 rounded-md px-2 py-2 text-sm", i === selected && "bg-accent")}
                 >
                   <span className="min-w-0 truncate font-medium">{entry.label}</span>

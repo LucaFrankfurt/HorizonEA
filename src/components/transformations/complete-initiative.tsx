@@ -7,7 +7,7 @@ import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useRefresh } from "@/components/url-state";
-import { api } from "@/lib/client-api";
+import { api, RequestError } from "@/lib/client-api";
 import type { CompletionStep } from "@/lib/completion";
 
 const GROUPS: CompletionStep["group"][] = ["Applications", "Technologies", "Platforms", "Interfaces", "Run costs", "Phases"];
@@ -54,7 +54,10 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
       onClose();
       refresh();
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : "Completing failed"}. Nothing was changed. Check the list, then try again.`);
+      const refused = e instanceof RequestError && e.status < 500;
+      const message = e instanceof Error ? e.message : "Completing failed";
+      setError(refused ? `${message}. Nothing was changed. Check the list, then try again.` : `${message}. It is not known whether the changes were made; the list shows what is still open.`);
+      if (!refused) refresh();
       setPlan(null);
       setAttempt((n) => n + 1); // show the current state again
     } finally {

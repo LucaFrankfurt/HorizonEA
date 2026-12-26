@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore, useTransition } from "react";
 
 /**
  * Filters, sorting and similar settings live in the address bar, so that a view
@@ -9,9 +9,12 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
  *
  * Changes take effect at once and normally reach the address bar right away.
  * Safari allows 100 of them in 30 seconds, so long typing is collected: after a
- * burst, one change per interval. Next.js drops a navigation that is under way
- * when the address changes, so a waiting change is written before a click or
- * Enter can start one.
+ * burst, one change per interval.
+ *
+ * Next.js cannot do two things at once here. A change of the address drops a
+ * navigation that is under way, so a waiting change is written before a click or
+ * Enter can start one. It also drops the data of a refresh, or loads the whole
+ * page again, so while a refresh runs the address has to wait.
  */
 const WRITE_INTERVAL_MS = 400;
 const BURST = 10;
@@ -35,6 +38,7 @@ function write(search: string) {
 }
 
 function flush() {
+  if (refreshing) return; // `endRefresh` calls again
   clearTimeout(timer);
   const next = draft;
   draft = null;
@@ -43,35 +47,61 @@ function flush() {
   // The router replaces this function to learn of changes. Before it has done so, its notes have to be kept,
   // or it could not go back to this page.
   const routerIsReady = window.history.replaceState !== History.prototype.replaceState;
-  window.history.replaceState(routerIsReady ? null : window.history.state, "", next.search ? `?${next.search}` : next.path);
-  repeatRefresh();
+  window.history.replaceState(routerIsReady ? null : window.history.state, "", addressOf(next));
 }
 
-/** A refresh takes a moment. For this long after the last one, a change of the address may have cancelled it. */
-const REFRESH_MS = 10_000;
-const REPEAT_DELAY_MS = 300;
-let lastRefresh: { at: number; run: () => void } | null = null;
-let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+const addressOf = ({ path, search }: { path: string; search: string }) => (search ? `?${search}` : path);
 
-/** Next.js drops a refresh that is under way when the address changes, and the page would go on showing old data. */
-function repeatRefresh() {
-  if (!lastRefresh || Date.now() - lastRefresh.at > REFRESH_MS) return;
-  clearTimeout(repeatTimer);
-  repeatTimer = setTimeout(lastRefresh.run, REPEAT_DELAY_MS);
+/** A click or Enter may leave the page. Going back should return to what was on the screen, also when a refresh is still running. */
+function flushBeforeLeaving() {
+  if (!refreshing) return flush();
+  // Past the router, which would drop the refresh. The draft stays: if the page is not left, it is written properly afterwards.
+  if (draft && draft.path === window.location.pathname) History.prototype.replaceState.call(window.history, window.history.state, "", addressOf(draft));
 }
 
-/** Loads the data of the page again, e.g. after saving. Use this instead of `router.refresh()`, see `repeatRefresh`. */
-export function useRefresh(): () => void {
+let refreshing = false;
+let refreshTimeout: ReturnType<typeof setTimeout> | undefined;
+let startRefresh: (() => void) | null = null;
+/** Should the end of a refresh ever go unnoticed, the address does not wait for longer than this. */
+const REFRESH_TIMEOUT_MS = 10_000;
+
+function refresh() {
+  refreshing = true;
+  clearTimeout(refreshTimeout);
+  refreshTimeout = setTimeout(endRefresh, REFRESH_TIMEOUT_MS);
+  startRefresh?.();
+}
+
+function endRefresh() {
+  if (!refreshing) return;
+  refreshing = false;
+  clearTimeout(refreshTimeout);
+  flush();
+}
+
+/** Loads the data of the page again, e.g. after saving. Use this instead of `router.refresh()`, which gets lost when the address changes meanwhile. */
+export const useRefresh = () => refresh;
+
+/** Runs the refreshes and notices when the new data is on the screen. Has to be on every page, and outlives the dialog that asked for one. */
+export function useRefreshHost() {
   const router = useRouter();
-  return useCallback(function run() {
-    lastRefresh = { at: Date.now(), run };
-    router.refresh();
+  const [pending, startTransition] = useTransition();
+  useEffect(() => {
+    startRefresh = () => startTransition(() => router.refresh());
+    return () => {
+      startRefresh = null;
+    };
   }, [router]);
+  useEffect(() => {
+    if (!pending) endRefresh();
+  }, [pending]);
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("click", flush, true);
-  window.addEventListener("keydown", (event) => event.key === "Enter" && flush(), true);
+  window.addEventListener("click", flushBeforeLeaving, true);
+  window.addEventListener("keydown", (event) => event.key === "Enter" && flushBeforeLeaving(), true);
+  // Going back or forward decides about the address; what was waiting belongs to the page before.
+  window.addEventListener("popstate", () => (draft = null), true);
 }
 
 function subscribe(listener: () => void) {

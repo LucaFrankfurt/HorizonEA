@@ -3,7 +3,7 @@
 import { GitCompareArrows, History, Target } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { setUrlParams, useSearchString } from "@/components/url-state";
+import { setUrlParams, useRefreshHost, useSearchString } from "@/components/url-state";
 import { isViewMode, VIEW_MODE_COOKIE, VIEW_MODES, type ViewMode } from "@/lib/delta";
 import { cn } from "@/lib/utils";
 import { VIEW_PAGES } from "./view-pages";
@@ -19,6 +19,7 @@ const ViewModeContext = createContext<{ mode: ViewMode; setMode: (mode: ViewMode
  * shows what they saw, without changing the own choice for other pages.
  */
 export function ViewModeProvider({ initial, children }: { initial: ViewMode; children: React.ReactNode }) {
+  useRefreshHost(); // this component is on every page
   const [own, setModeState] = useState<ViewMode>(initial);
   const inAddress = !!VIEW_PAGES[usePathname()]?.mode;
   const linked = new URLSearchParams(useSearchString()).get("mode") ?? undefined;

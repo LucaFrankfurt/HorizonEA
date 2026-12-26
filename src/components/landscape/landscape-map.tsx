@@ -317,8 +317,11 @@ function MapInner({ data }: { data: LandscapeData }) {
     const ids = new Set(visibleApps.map((a) => a.id));
     const ifaces = data.interfaces.filter((i) => visibleInMode(i.state, mode) && ids.has(i.source) && ids.has(i.target));
 
-    // A selected application that is not on the map leaves the others as they are.
-    const focus = selection?.type === "app" && !ids.has(selection.id) ? null : selection;
+    // A selection that is not on the map leaves the others as they are. The impact of an application
+    // that only a filter hides is still of interest.
+    const inState = selection?.type === "app" && visibleInMode(data.apps.find((a) => a.id === selection.id)?.architectureState ?? "Both", mode);
+    const shown = selection?.type === "interface" ? ifaces.some((i) => i.id === selection.id) : !!selection && (ids.has(selection.id) || (inState && !!impact?.length));
+    const focus = shown ? selection : null;
     const neighbours = new Set<string>();
     const distances = new Map(impact?.map((row) => [row.id, row.distance]));
     const impactPaths = new Set(impact?.flatMap((row) => row.path.map((step) => step.id)));

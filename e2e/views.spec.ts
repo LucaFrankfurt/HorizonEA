@@ -208,25 +208,74 @@ test("unknown values in the address do not break a page", async ({ page }) => {
   }
 });
 
-test("typing a filter right after saving loads the page once more", async ({ page }) => {
-  // Under load, a change of the address made Next.js drop the new data in about one of five cases. That
-  // cannot be provoked reliably, so this looks for the repeated request that makes up for it.
+test("typing while a saved change is still loading loses neither the text nor the change", async ({ page }) => {
   await page.goto("/applications?mode=as-is");
   let loads = 0;
-  page.on("request", (request) => {
-    const headers = request.headers();
-    if (headers.rsc && !headers["next-router-prefetch"] && new URL(request.url()).pathname === "/applications") loads++;
+  await page.route("**/applications?**", async (route) => {
+    const headers = route.request().headers();
+    if (headers.rsc && !headers["next-router-prefetch"]) {
+      loads++;
+      await new Promise((resolve) => setTimeout(resolve, 1_500)); // a slow connection
+    }
+    await route.continue();
   });
+  await page.evaluate(() => ((window as unknown as { marker: boolean }).marker = true));
   await page.getByRole("button", { name: "New application" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("Slow line");
   await dialog.getByLabel("Business domain").fill("Sales & CRM");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole("textbox", { name: "Search" }).pressSequentially("slow line", { delay: 30 });
+  const search = page.getByRole("textbox", { name: "Search" });
+  await search.pressSequentially("slow line", { delay: 60 });
+  await page.getByLabel("Criticalities").selectOption("Tier 2");
+  // Next.js would drop the new data, or load the whole page again, if the address changed now.
+  expect(page.url(), "the address waits").toMatch(/\?mode=as-is$/);
   await expect(page.getByRole("link", { name: "Slow line" })).toBeVisible();
-  await expect(page).toHaveURL(/q=slow\+line/);
-  await expect.poll(() => loads).toBe(2);
-  await page.waitForTimeout(1_000);
-  expect(loads, "and then it is quiet").toBe(2);
+  await expect(search).toHaveValue("slow line");
+  await expect(page).toHaveURL(/q=slow\+line&criticality=Tier\+2/);
+  expect(await page.evaluate(() => (window as unknown as { marker?: boolean }).marker), "the page was not loaded anew").toBe(true);
+  expect(loads).toBe(1);
+
+  // Leaving while it loads: going back returns to the filters on the screen.
+  await page.getByRole("button", { name: "New application" }).click();
+  await dialog.getByLabel("Name").fill("Slow line 2");
+  await dialog.getByLabel("Business domain").fill("Sales & CRM");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toBeHidden();
+  await search.fill("siebel");
+  await page.getByLabel("Criticalities").selectOption("");
+  await page.getByRole("link", { name: "Siebel CRM" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Siebel CRM" })).toBeVisible();
+  await page.goBack();
+  await expect(search).toHaveValue("siebel");
+  await expect(page.locator("tbody a")).toHaveText(["Siebel CRM"]);
+});
+
+test("a remembered Enter does not outlive the search it was meant for", async ({ page }) => {
+  await page.goto("/assets");
+  await expect(page.getByRole("button", { name: "Search" })).toBeVisible();
+  await page.route("**/api/search**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.continue();
+  });
+  await page.keyboard.press("Control+k");
+  const box = page.getByRole("combobox", { name: "Search and commands" });
+  await box.fill("payroll");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+k");
+  await expect(box).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option").first()).toContainText("Payroll");
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/\/assets$/);
+
+  // An entry picked with the arrow keys is meant, also while records are still being searched.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Search" })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await box.fill("to-be");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("radio", { name: /To-Be/ })).toHaveAttribute("aria-checked", "true");
 });

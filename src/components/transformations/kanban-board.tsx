@@ -37,6 +37,8 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
   const [strategy, setStrategy] = useUrlState("strategy");
   const [onlyStatus, setOnlyStatus] = useUrlState("status");
   const [completing, setCompleting] = useState<BoardCard | null>(null);
+  /** Cards whose move is being stored. The next move needs the revision from the answer. */
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
   // Reset local (optimistic) state whenever the server sends fresh data.
   const [source, setSource] = useState(cards);
   if (source !== cards) {
@@ -56,18 +58,21 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
   async function move(id: string, status: InitiativeStatus) {
     const previous = items;
     const card = items.find((c) => c.id === id);
-    if (!card || card.status === status) return;
+    if (!card || card.status === status || saving.has(id)) return;
     if (status === "Completed") return setCompleting(card); // asks what else changes with it
     setItems((list) => list.map((c) => (c.id === id ? { ...c, status } : c)));
+    setSaving((ids) => new Set(ids).add(id));
     try {
       const { revision } = await api<Initiative>("PATCH", `/api/initiatives/${id}`, { status }, { revision: card.revision });
       setItems((list) => list.map((c) => (c.id === id ? { ...c, revision } : c))); // for the next move, which may come before the refresh
       toast.success(`${card.name} → ${status}`);
       refresh();
     } catch (error) {
-      setItems(previous);
+      setItems((list) => list.map((c) => (c.id === id ? (previous.find((p) => p.id === id) ?? c) : c)));
       if (error instanceof RequestError && error.status === 412) refresh(); // show what the other person changed
       toast.error(error instanceof Error ? error.message : "Could not update status");
+    } finally {
+      setSaving((ids) => new Set([...ids].filter((other) => other !== id)));
     }
   }
 
@@ -119,7 +124,8 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                 return (
                   <article
                     key={c.id}
-                    draggable={canEdit}
+                    draggable={canEdit && !saving.has(c.id)}
+                    aria-busy={saving.has(c.id)}
                     onDragStart={(e) => {
                       e.dataTransfer.setData("text/plain", c.id);
                       e.dataTransfer.effectAllowed = "move";
@@ -180,6 +186,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                     <select
                       id={`status-${c.id}`}
                       hidden={!canEdit}
+                      disabled={saving.has(c.id)}
                       value={c.status}
                       onChange={(e) => move(c.id, e.target.value as InitiativeStatus)}
                       className="h-7 rounded-md border bg-card px-1.5 text-xs text-muted-foreground md:hidden"
