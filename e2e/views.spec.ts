@@ -208,12 +208,14 @@ test("unknown values in the address do not break a page", async ({ page }) => {
   }
 });
 
-test("typing a filter right after saving still shows what was saved", async ({ page }) => {
+test("typing a filter right after saving loads the page once more", async ({ page }) => {
+  // Under load, a change of the address made Next.js drop the new data in about one of five cases. That
+  // cannot be provoked reliably, so this looks for the repeated request that makes up for it.
   await page.goto("/applications?mode=as-is");
-  // A slow connection: the page is still loading its new data while somebody types.
-  await page.route("**/applications?**", async (route) => {
-    if (route.request().headers().rsc) await new Promise((resolve) => setTimeout(resolve, 400));
-    await route.continue();
+  let loads = 0;
+  page.on("request", (request) => {
+    const headers = request.headers();
+    if (headers.rsc && !headers["next-router-prefetch"] && new URL(request.url()).pathname === "/applications") loads++;
   });
   await page.getByRole("button", { name: "New application" }).click();
   const dialog = page.getByRole("dialog");
@@ -224,4 +226,7 @@ test("typing a filter right after saving still shows what was saved", async ({ p
   await page.getByRole("textbox", { name: "Search" }).pressSequentially("slow line", { delay: 30 });
   await expect(page.getByRole("link", { name: "Slow line" })).toBeVisible();
   await expect(page).toHaveURL(/q=slow\+line/);
+  await expect.poll(() => loads).toBe(2);
+  await page.waitForTimeout(1_000);
+  expect(loads, "and then it is quiet").toBe(2);
 });
