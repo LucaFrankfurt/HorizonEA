@@ -3,14 +3,18 @@ import { ImportExportPanel, type CollectionInfo } from "@/components/import-expo
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { IMPORT_ORDER, RESOURCES } from "@/lib/api/resources";
+import { pagePrincipal } from "@/lib/auth/page";
+import { hasRole } from "@/lib/auth/principal";
 import { loadModel } from "@/lib/data/model";
+import { demoResetAllowed, replaceImportAllowed } from "@/lib/env";
 import { csvColumns } from "@/lib/import-export";
 import { rowsOf } from "@/lib/mcp/lookup";
 
 export const metadata: Metadata = { title: "Import / Export" };
 
 export default async function ImportExportPage() {
-  const model = await loadModel();
+  const [model, principal] = await Promise.all([loadModel(), pagePrincipal()]);
+  const isAdmin = hasRole(principal, "admin");
   const collections: CollectionInfo[] = IMPORT_ORDER.map((key) => ({
     key,
     slug: RESOURCES[key].slug,
@@ -22,7 +26,12 @@ export default async function ImportExportPage() {
   return (
     <>
       <PageHeader title="Import / Export" description="Bulk backup, reporting and integration via JSON and CSV." />
-      <ImportExportPanel collections={collections} allowReset={process.env.ALLOW_DEMO_RESET !== "false"} />
+      <ImportExportPanel
+        collections={collections}
+        allowImport={hasRole(principal, "editor")}
+        allowReplace={isAdmin && replaceImportAllowed()}
+        allowReset={isAdmin && demoResetAllowed()}
+      />
       <Card className="mt-4">
         <CardHeader>
           <CardTitle>REST API</CardTitle>
@@ -41,7 +50,7 @@ export default async function ImportExportPage() {
             </p>
           ))}
           <p>GET /api/export · GET /api/export/:collection?format=csv|json</p>
-          <p>POST /api/import (multipart or JSON, mode=merge|replace, dryRun)</p>
+          <p>POST /api/import (multipart or JSON, mode=merge|replace, dryRun, confirmDelete)</p>
           <p>GET /api/dashboard · GET /api/impact · GET /api/health</p>
           <p>POST /api/demo-data[?empty=1]</p>
         </CardContent>

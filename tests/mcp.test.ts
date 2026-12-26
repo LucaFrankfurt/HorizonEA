@@ -100,7 +100,7 @@ describe("MCP server", () => {
         const reads = /^(get|list|search|compare|analyze)/.test(name);
         assert.equal(annotations?.readOnlyHint, reads, name);
         if (!reads) assert.equal(annotations?.destructiveHint, !name.startsWith("create_"), name);
-        if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete)_/.test(name), name);
+        if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete|import)_/.test(name), name);
       }
     });
   });

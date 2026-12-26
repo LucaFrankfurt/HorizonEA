@@ -26,8 +26,8 @@ export interface ResourceDef {
   table: PgTableWithColumns<any>;
   schema: z.ZodObject;
   orderBy: PgColumn[];
-  /** Natural key used to match rows during CSV/JSON import when no id is given. */
-  naturalKey?: string[];
+  /** Natural key used to match rows during CSV/JSON import when no id is given. Same columns as the unique index, if the table has one. */
+  naturalKey: string[];
 }
 
 export type ResourceKey =
@@ -115,6 +115,7 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     table: s.initiativeItems,
     schema: initiativeItemSchema,
     orderBy: [s.initiativeItems.createdAt],
+    naturalKey: ["initiativeId", "kind", "sourceApplicationId", "targetApplicationId", "sourceTechnologyId", "targetTechnologyId"],
   },
   initiativePhase: {
     key: "initiativePhase",

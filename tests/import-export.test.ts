@@ -24,7 +24,9 @@ describe("import / export (embedded PostgreSQL)", () => {
 
   it("round-trips a full JSON snapshot in replace mode", async () => {
     const snapshot = await io.exportSnapshot(handle.db);
-    const report = await io.importData(handle.db, io.normalizePayload(JSON.parse(JSON.stringify(snapshot))), { mode: "replace" }, SYSTEM);
+    const file = io.readCollections(JSON.parse(JSON.stringify(snapshot)));
+    const { deletes } = await io.importData(handle.db, file, { mode: "replace", dryRun: true }, SYSTEM);
+    const report = await io.importData(handle.db, file, { mode: "replace", confirmDelete: deletes }, SYSTEM);
     assert.equal(report.errors.length, 0);
     assert.equal(report.applied, true);
     const [{ value }] = await handle.db.select({ value: count() }).from(schema.interfaces);
@@ -37,9 +39,9 @@ describe("import / export (embedded PostgreSQL)", () => {
       "Customer APIs,Customer Portal,API Gateway,REST/HTTPS v2,synchronous api,both",
       "Brand new flow,power bi,ServiceNow ITSM,REST,,to-be",
     ].join("\n");
-    const report = await io.importData(handle.db, { interface: io.parseCsv(csv) }, { mode: "merge" }, SYSTEM);
+    const report = await io.importData(handle.db, io.readCsv("interface", csv), { mode: "merge" }, SYSTEM);
     assert.deepEqual(report.errors, []);
-    assert.deepEqual(report.summary.interface, { created: 1, updated: 1 });
+    assert.deepEqual(report.summary.interface, { created: 1, updated: 1, unchanged: 0 });
     const rows = await handle.db.select().from(schema.interfaces);
     const updated = rows.find((r) => r.name === "Customer APIs")!;
     assert.equal(updated.protocol, "REST/HTTPS v2");
@@ -50,19 +52,19 @@ describe("import / export (embedded PostgreSQL)", () => {
   it("is all-or-nothing and reports row level errors", async () => {
     const before = await handle.db.select({ value: count() }).from(schema.applications);
     const csv = "name,businessDomain,criticality\nGood App,Sales,Tier 1\nBad App,,Tier 7\n";
-    const report = await io.importData(handle.db, { application: io.parseCsv(csv) }, { mode: "merge" }, SYSTEM);
+    const report = await io.importData(handle.db, io.readCsv("application", csv), { mode: "merge" }, SYSTEM);
     assert.equal(report.applied, false);
     assert.equal(report.errors.length, 1);
-    assert.equal(report.errors[0].row, 2);
+    assert.equal(report.errors[0].row, 3, "as a spreadsheet counts, with the header in row 1");
     assert.ok(report.errors[0].issues.businessDomain && report.errors[0].issues.criticality);
     const afterCount = await handle.db.select({ value: count() }).from(schema.applications);
     assert.deepEqual(afterCount, before);
   });
 
   it("dry runs never write", async () => {
-    const report = await io.importData(handle.db, { technology: [{ name: "Zig", version: "0.14", category: "language" }] }, { mode: "merge", dryRun: true }, SYSTEM);
+    const report = await io.importData(handle.db, io.readCollections({ technologies: [{ name: "Zig", version: "0.14", category: "language" }] }), { mode: "merge", dryRun: true }, SYSTEM);
     assert.equal(report.applied, false);
-    assert.deepEqual(report.summary.technology, { created: 1, updated: 0 });
+    assert.deepEqual(report.summary.technology, { created: 1, updated: 0, unchanged: 0 });
     const rows = await handle.db.select().from(schema.technologies);
     assert.equal(rows.some((t) => t.name === "Zig"), false);
   });
@@ -72,6 +74,6 @@ describe("import / export (embedded PostgreSQL)", () => {
     assert.deepEqual(columns, ["id", "applicationId", "application", "technologyId", "technology", "usage"]);
     assert.ok(rows.every((r) => r.application && r.technology));
     const csv = io.toCsv(columns, rows);
-    assert.equal(io.parseCsv(csv).length, rows.length);
+    assert.equal(io.readCsv("applicationTechnology", csv).collections.applicationTechnology!.length, rows.length);
   });
 });

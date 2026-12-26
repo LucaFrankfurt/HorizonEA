@@ -5,24 +5,37 @@ import { seedCapabilities, type SeedCapability } from "./seed-capabilities";
 import { seedCosts } from "./seed-costs";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
+/** In the order in which a delete locks them, so that a lock on all of them rarely meets another one halfway. */
 const ALL_TABLES = [
-  "initiative_phases",
-  "initiative_items",
-  "initiatives",
-  "application_costs",
-  "application_capabilities",
-  "capabilities",
-  "application_assets",
-  "application_technologies",
-  "interfaces",
-  "assets",
   "technologies",
+  "assets",
   "applications",
+  "capabilities",
+  "initiatives",
+  "interfaces",
+  "application_technologies",
+  "application_assets",
+  "application_capabilities",
+  "application_costs",
+  "initiative_items",
+  "initiative_phases",
 ];
+
+const TABLE_LIST = ALL_TABLES.map((t) => `"${t}"`).join(", ");
 
 /** Removes all data (schema stays intact). */
 export async function clearDatabase(db: Database) {
-  await db.execute(sql.raw(`TRUNCATE TABLE ${ALL_TABLES.map((t) => `"${t}"`).join(", ")} CASCADE`));
+  await db.execute(sql.raw(`TRUNCATE TABLE ${TABLE_LIST} CASCADE`));
+}
+
+/**
+ * Locks all collections until the transaction ends, in the order `clearDatabase`
+ * does, so that they wait for each other instead of ending in a deadlock.
+ * - ACCESS SHARE: nobody can clear the repository while it is read
+ * - EXCLUSIVE:    nobody else can change or lock a record, everybody can read
+ */
+export async function lockCollections(tx: Database, mode: "ACCESS SHARE" | "EXCLUSIVE") {
+  await tx.execute(sql.raw(`LOCK TABLE ${TABLE_LIST} IN ${mode} MODE`));
 }
 
 export async function seedDatabase(db: Database, options: { reset?: boolean } = {}) {

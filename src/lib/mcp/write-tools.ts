@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ApiError, createRecord, deleteRecord, updateRecord, type Row } from "../api/records";
 import { IMPORT_ORDER, RESOURCES, type ResourceKey } from "../api/resources";
 import type { LoadedModel } from "../data/portfolio";
-import { csvColumns, importData, normalizePayload, resourceBySlug } from "../import-export";
+import { importData, readCollections, resourceBySlug } from "../import-export";
 import { guarded, loadContextModel, result, toolFieldNames, type McpContext } from "./context";
 import { dependentsOf, findRecord, labelOf, nounOf, resolveReferences } from "./lookup";
 import { createSchema, updateSchema } from "./schemas";
@@ -128,27 +128,22 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Import records",
       description:
-        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; initiative items: id only, so importing them twice creates duplicates). Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
+        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
       inputSchema: z.strictObject({
         data: z
           .strictObject(Object.fromEntries(SLUGS.map((slug) => [slug, z.array(z.record(z.string(), z.unknown())).optional()])))
           .describe("Rows per collection. Rows can refer to records created in the same call"),
         dryRun: z.boolean().default(true).describe("true = validate only, false = write"),
       }),
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     guarded(async ({ data, dryRun }) => {
       const filled = Object.fromEntries(Object.entries(data).filter(([, rows]) => rows?.length));
       if (!Object.keys(filled).length) throw new ApiError(400, `Nothing to import: data needs at least one row in one of ${SLUGS.join(", ")}`);
-      const payload = normalizePayload(filled);
-      // The importer skips unknown columns (spreadsheets often have extras); a model should hear about a misspelt field.
-      const ignored = IMPORT_ORDER.flatMap((key) => {
-        const known = new Set([...csvColumns(key), "createdAt", "updatedAt"]);
-        const fields = [...new Set((payload[key] ?? []).flatMap((row) => Object.keys(row)))].filter((field) => !known.has(field));
-        return fields.length ? [`${RESOURCES[key].slug}: ${fields.join(", ")}`] : [];
-      });
-      if (ignored.length) throw new ApiError(422, `Unknown fields, nothing was imported. ${ignored.join("; ")}`);
-      const report = await importData(await ctx.getDb(), payload, { mode: "merge", dryRun }, ctx.principal);
+      const file = readCollections(filled);
+      // The importer skips unknown fields (spreadsheets often have extras); a model should hear about a misspelt one.
+      if (file.warnings.length) throw new ApiError(422, `Unknown fields, nothing was imported. ${file.warnings.map((w) => `${w.resource} row ${w.row}: ${w.message}`).join("; ")}`);
+      const report = await importData(await ctx.getDb(), file, { mode: "merge", dryRun }, ctx.principal);
       const errors = report.errors.map((e) => ({ ...e, issues: toolFieldNames(e.issues) }));
       return result({ ...report, errors }, errors.length > 0);
     }),

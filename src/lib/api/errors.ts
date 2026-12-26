@@ -25,6 +25,9 @@ export function toApiError(error: unknown): ApiError {
       return new ApiError(422, `Referenced record does not exist or is still in use${detail ? ` (${detail})` : ""}`);
     case "23514":
       return new ApiError(422, "The record violates a data integrity rule");
+    case "40001": // serialization failure
+    case "40P01": // deadlock
+      return new ApiError(409, "Someone else changed the same data at the same moment. Nothing was written, try again");
     case "22P02": // invalid text representation
     case "22021": // character the database cannot store
     case "22003": // number out of range

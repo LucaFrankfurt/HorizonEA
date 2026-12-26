@@ -206,11 +206,12 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     post: {
       tag: "Import and export",
       summary: "Import a snapshot or a CSV file",
-      description: "All or nothing: when a row is invalid, nothing is written and the report of the 422 answer lists every problem. `mode=replace` deletes all data first and needs the role admin.",
+      description: "All or nothing: when a row is invalid, nothing is written and the report of the 422 answer lists every problem. `mode=replace` deletes all data first and needs the role admin, the switch ALLOW_REPLACE_IMPORT and confirmDelete.",
       role: "editor",
       query: {
         mode: { type: "string", enum: ["merge", "replace"], default: "merge", description: "For a JSON body; a form has its own field" },
         dryRun: { type: "boolean", default: false, description: "For a JSON body; a form has its own field" },
+        confirmDelete: { type: "integer", description: "With mode=replace: number of records that are deleted, as named by the 409 answer without it" },
       },
       body: {
         ...asJson(ref("Snapshot")),
@@ -221,12 +222,13 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
             resource: { ...COLLECTION, description: "Collection in the CSV file" },
             mode: { type: "string", enum: ["merge", "replace"], default: "merge" },
             dryRun: { type: "boolean", default: false },
+            confirmDelete: { type: "integer" },
           },
           required: ["file"],
         },
       },
       returns: asJson({ type: "object", description: "Report with the number of created and updated records of each collection" }),
-      errors: [413, 415, 422],
+      errors: [409, 413, 415, 422],
     },
   },
   "/api/demo-data": {

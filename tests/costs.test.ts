@@ -15,7 +15,7 @@ const { loadModelFrom } = await import("../src/lib/data/portfolio");
 const { buildDashboard } = await import("../src/lib/data/dashboard");
 const { collectionHandlers, itemHandlers } = await import("../src/lib/api/crud");
 const { SYSTEM } = await import("../src/lib/auth/principal");
-const { exportRows, importData, parseCsv, toCsv } = await import("../src/lib/import-export");
+const { exportRows, importData, readCsv, toCsv } = await import("../src/lib/import-export");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
 import type { CostLine, CostModel } from "../src/lib/costs";
 import type { Application, Initiative, InitiativeItem } from "../src/lib/db/schema";
@@ -263,12 +263,12 @@ describe("run costs in the database", () => {
     const before = await count();
     const { columns, rows } = await exportRows(db, "applicationCost");
     const withoutIds = columns.filter((c) => c !== "id" && c !== "applicationId");
-    const unchanged = await importData(db, { applicationCost: parseCsv(toCsv(withoutIds, rows)) }, { mode: "merge" }, SYSTEM);
-    assert.deepEqual([unchanged.errors, unchanged.summary.applicationCost], [[], { created: 0, updated: before }]);
+    const unchanged = await importData(db, readCsv("applicationCost", toCsv(withoutIds, rows)), { mode: "merge" }, SYSTEM);
+    assert.deepEqual([unchanged.errors, unchanged.summary.applicationCost], [[], { created: 0, updated: 0, unchanged: before }]);
 
     const file = "application,category,annualAmount,validFrom\nMobile Driver App,licence,1 200,05.01.2027\nMobile Driver App,Support,300,2027-1-5\n";
-    for (const expected of [{ created: 2, updated: 0 }, { created: 0, updated: 2 }]) {
-      const report = await importData(db, { applicationCost: parseCsv(file) }, { mode: "merge" }, SYSTEM);
+    for (const expected of [{ created: 2, updated: 0, unchanged: 0 }, { created: 0, updated: 0, unchanged: 2 }]) {
+      const report = await importData(db, readCsv("applicationCost", file), { mode: "merge" }, SYSTEM);
       assert.deepEqual([report.errors, report.summary.applicationCost], [[], expected]);
     }
     assert.equal(await count(), before + 2);

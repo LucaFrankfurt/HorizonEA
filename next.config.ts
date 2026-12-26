@@ -14,6 +14,10 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     "/**": ["./data/**/*"],
   },
+  experimental: {
+    // Above the import limit (src/lib/import-limit.ts): longer bodies are cut off here without an error.
+    proxyClientMaxBodySize: "22mb",
+  },
   async headers() {
     return [
       {

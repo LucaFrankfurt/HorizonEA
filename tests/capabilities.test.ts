@@ -87,7 +87,7 @@ describe("capabilities in the repository", () => {
 
   it("can be maintained by CSV with readable names", async () => {
     const csv = "name,parent,sortOrder\nCSV Parent,,1\nCSV Child,CSV Parent,1\n";
-    const report = await io.importData(db, { capability: io.parseCsv(csv) }, { mode: "merge" }, SYSTEM);
+    const report = await io.importData(db, io.readCsv("capability", csv), { mode: "merge" }, SYSTEM);
     assert.deepEqual(report.errors, []);
     const { columns, rows } = await io.exportRows(db, "capability");
     assert.deepEqual(columns, ["id", "name", "description", "parentId", "parent", "sortOrder"]);
