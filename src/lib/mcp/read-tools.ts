@@ -21,6 +21,7 @@ import {
   TECH_CATEGORIES,
 } from "../domain";
 import { planText } from "../eol-plan";
+import { IMPACT_STARTS, impactReport, LANDSCAPES } from "../impact";
 import { eolStatus, SEVERITY_ORDER } from "../risk";
 import { guarded, loadContextModel, result, type McpContext } from "./context";
 import { findRecord, labelOf, rowsOf } from "./lookup";
@@ -407,6 +408,31 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
       const rows = radar.filter((r) => SEVERITY_ORDER[r.level] >= SEVERITY_ORDER[args.minLevel] && same(args.businessDomain, r.businessDomain));
       const levels = Object.fromEntries(RISK_LEVELS.slice(0, 4).map((level) => [level, rows.filter((r) => r.level === level).length]));
       return result({ today, levels, ...paginate(rows, args) });
+    }),
+  );
+
+  const start = z.string().min(1).optional();
+  server.registerTool(
+    "analyze_impact",
+    {
+      title: "Impact analysis",
+      description:
+        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms and hosting links on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
+      inputSchema: z.strictObject({
+        application: start.describe("Application name or id"),
+        asset: start.describe("Asset name or id"),
+        technology: start.describe('Name with version, e.g. "PostgreSQL 17", or id'),
+        architectureState: z.enum(LANDSCAPES).optional().describe("Landscape to analyse. By default As-Is, or To-Be for an application that exists only there"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const [type, ...others] = IMPACT_STARTS.filter((key) => args[key]);
+      if (!type || others.length) throw new ApiError(422, "Give exactly one of application, asset and technology");
+      const m = await model();
+      const { affected, ...report } = impactReport(m, { type, id: String(findRecord(m, type, args[type]!).id) }, args.architectureState);
+      return result({ ...report, ...paginate(affected, args) });
     }),
   );
 

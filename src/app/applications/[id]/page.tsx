@@ -24,11 +24,13 @@ import {
 import { EolPlanNote } from "@/components/eol-plan";
 import { CapabilityCard } from "@/components/capabilities/capability-card";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
+import { impactByLandscape } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -171,6 +173,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
               <InterfaceList rows={interfaces} applications={appOpts} />
             </CardContent>
           </Card>
+
+          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(model, { type: "application", id: app.id })} />
         </div>
 
         <div className="flex flex-col gap-4">

@@ -4,11 +4,13 @@ import { notFound } from "next/navigation";
 import { AddHostedApplication, AssetHeaderActions } from "@/components/assets/asset-actions";
 import { CriticalityBadge, EolBadge, LifecycleBadge, RiskBadge, StandardBadge } from "@/components/badges";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, platformOptions } from "@/lib/data/options";
+import { impactByLandscape } from "@/lib/impact";
 import { assessAsset, eolStatus, techLabel } from "@/lib/risk";
 import { SeverityIcon } from "@/components/badges";
 
@@ -142,6 +144,7 @@ export default async function AssetDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
+          <ImpactCard noun="IT asset" impact={impactByLandscape(model, { type: "asset", id: asset.id })} />
         </div>
       </div>
     </>

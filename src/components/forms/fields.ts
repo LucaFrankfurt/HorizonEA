@@ -89,10 +89,10 @@ export function interfaceFields(apps: Option[], fixed?: { source?: boolean; targ
   return [
     { name: "name", label: "Interface name", required: true, full: true },
     ...(!fixed?.source
-      ? [{ name: "sourceApplicationId", label: "Source (provider)", type: "select", options: apps, required: true } as FieldDef]
+      ? [{ name: "sourceApplicationId", label: "Source (caller or sender)", type: "select", options: apps, required: true } as FieldDef]
       : []),
     ...(!fixed?.target
-      ? [{ name: "targetApplicationId", label: "Target (consumer)", type: "select", options: apps, required: true } as FieldDef]
+      ? [{ name: "targetApplicationId", label: "Target (called or receiver)", type: "select", options: apps, required: true } as FieldDef]
       : []),
     { name: "integrationPattern", label: "Integration pattern", type: "select", options: opts(INTEGRATION_PATTERNS) },
     { name: "protocol", label: "Protocol / technology", placeholder: "e.g. REST/HTTPS, Kafka, SFTP" },

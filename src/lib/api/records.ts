@@ -1,4 +1,4 @@
-import { and, eq, ilike, sql, type SQL } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
 import { capabilities } from "../db/schema";
@@ -7,6 +7,7 @@ import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
 import { crossRules, parsePartial, zodIssues } from "../validation";
 import { ApiError } from "./errors";
+import { parseListQuery } from "./query";
 import { REFERENCES, RESOURCES, type Reference, type ResourceDef, type ResourceKey } from "./resources";
 
 /**
@@ -30,24 +31,24 @@ export function validateRecord(resource: ResourceDef, input: Row, existing?: Row
 
 const idSchema = z.guid();
 
-/** Lists a collection with optional equality filters; `q` searches the name. */
-export async function listRecords(db: Database, key: ResourceKey, params: Iterable<[string, string]> = []): Promise<Row[]> {
-  const resource = RESOURCES[key];
-  const columns = resource.table as unknown as Record<string, unknown>;
-  const filters: SQL[] = [];
-  for (const [param, value] of params) {
-    if (param === "q" && "name" in columns) {
-      filters.push(ilike(resource.table.name, `%${value}%`));
-    } else if (param in resource.schema.shape && param in columns) {
-      filters.push(eq(resource.table[param], value));
-    }
-  }
-  return db
-    .select()
-    .from(resource.table)
-    .where(filters.length ? and(...filters) : undefined)
-    .orderBy(...resource.orderBy);
+export interface Page {
+  rows: Row[];
+  /** Number of matching records on all pages. */
+  total: number;
+  limit?: number;
+  offset: number;
 }
+
+/** One page of a collection, or all of it without `limit`. `parseListQuery` explains the parameters. */
+export async function listPage(db: Database, key: ResourceKey, params: Iterable<[string, string]>): Promise<Page> {
+  const { where, orderBy, limit, offset } = parseListQuery(key, params);
+  const query = db.select().from(table(key)).where(where).orderBy(...orderBy).offset(offset).$dynamic();
+  const rows: Row[] = await (limit === undefined ? query : query.limit(limit));
+  const total = limit === undefined && !offset ? rows.length : await db.$count(table(key), where);
+  return { rows, total, limit, offset };
+}
+
+export const listRecords = async (db: Database, key: ResourceKey, params: Iterable<[string, string]> = []): Promise<Row[]> => (await listPage(db, key, params)).rows;
 
 const table = (key: ResourceKey) => RESOURCES[key].table;
 const notFound = (key: ResourceKey) => new ApiError(404, `${RESOURCES[key].label}: record not found`);

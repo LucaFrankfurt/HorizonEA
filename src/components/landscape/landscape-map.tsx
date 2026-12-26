@@ -23,11 +23,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { CriticalityBadge, DeltaBadge, LifecycleBadge, RiskBadge, SeverityIcon, StateBadge } from "@/components/badges";
 import { FilterSelect } from "@/components/data-table-tools";
+import { PossibleBadge, stepsAway } from "@/components/impact/impact-card";
 import { useViewMode } from "@/components/layout/view-mode";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
+import type { Interface } from "@/lib/db/schema";
 import { DELTA_META, interfaceDelta, visibleInMode, type DeltaStatus } from "@/lib/delta";
-import { CRITICALITIES, LIFECYCLE_STATUSES, type ArchitectureState } from "@/lib/domain";
+import { CRITICALITIES, LIFECYCLE_STATUSES, type ArchitectureState, type IntegrationPattern } from "@/lib/domain";
+import { analyzeImpact, impactInView } from "@/lib/impact";
 import { EOL_STATUS_META, RISK_META, type EolStatus, type RiskLevel } from "@/lib/risk";
 import { cn } from "@/lib/utils";
 
@@ -53,8 +56,8 @@ export interface MapInterface {
   source: string;
   target: string;
   protocol: string | null;
-  pattern: string;
-  direction: string;
+  pattern: IntegrationPattern;
+  direction: Interface["direction"];
   state: ArchitectureState;
   dataFlow: string | null;
 }
@@ -121,11 +124,11 @@ const SMALL_H = 34;
 // ---------------------------------------------------------------------------
 // Custom nodes
 // ---------------------------------------------------------------------------
-type AppNodeData = { app: MapApp; color: string; delta: boolean; dimmed: boolean };
+type AppNodeData = { app: MapApp; color: string; delta: boolean; dimmed: boolean; distance?: number };
 type SmallNodeData = { label: string; sublabel: string; color: string; kind: "tech" | "asset"; dimmed: boolean };
 
 function AppNode({ data, selected }: NodeProps<Node<AppNodeData, "app">>) {
-  const { app, color, delta, dimmed } = data;
+  const { app, color, delta, dimmed, distance } = data;
   const removed = delta && app.delta === "removed";
   return (
     <div
@@ -159,6 +162,11 @@ function AppNode({ data, selected }: NodeProps<Node<AppNodeData, "app">>) {
           </span>
         )}
       </div>
+      {distance !== undefined && (
+        <span className="absolute -top-2.5 right-2 rounded-full border bg-primary px-1.5 text-[10px] font-semibold leading-4 text-primary-foreground" title={stepsAway(distance)}>
+          {distance}
+        </span>
+      )}
       <Handle type="source" position={Position.Right} className="!size-1.5 !border-0 !bg-[var(--axis)]" />
     </div>
   );
@@ -264,10 +272,18 @@ function MapInner({ data }: { data: LandscapeData }) {
   const [showAssets, setShowAssets] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
   const [riskOnly, setRiskOnly] = useState(false);
+  const [showImpact, setShowImpact] = useState(false);
   const [selection, setSelection] = useState<Selection>(null);
 
   const appById = useMemo(() => new Map(data.apps.map((a) => [a.id, a])), [data.apps]);
   const domainColor = useMemo(() => new Map(data.domains.map((d, i) => [d, SERIES[i] ?? "var(--status-neutral)"])), [data.domains]);
+
+  // Over the whole landscape: what the filters hide still passes an outage on.
+  const impact = useMemo(() => {
+    if (!showImpact || selection?.type !== "app") return null;
+    const interfaces = data.interfaces.map((i) => ({ ...i, sourceApplicationId: i.source, targetApplicationId: i.target, integrationPattern: i.pattern, architectureState: i.state }));
+    return impactInView(mode, (landscape) => analyzeImpact({ applications: data.apps, interfaces }, { type: "application", id: selection.id }, landscape));
+  }, [showImpact, selection, data, mode]);
 
   const colorFor = (app: MapApp) => {
     if (mode === "delta") return DELTA_COLOR[app.delta];
@@ -296,7 +312,11 @@ function MapInner({ data }: { data: LandscapeData }) {
     const ifaces = data.interfaces.filter((i) => visibleInMode(i.state, mode) && ids.has(i.source) && ids.has(i.target));
 
     const neighbours = new Set<string>();
-    if (selection?.type === "app") {
+    const distances = new Map(impact?.map((row) => [row.id, row.distance]));
+    const impactPaths = new Set(impact?.flatMap((row) => row.path.map((step) => step.id)));
+    if (selection?.type === "app" && impact) {
+      for (const id of [selection.id, ...distances.keys()]) neighbours.add(id);
+    } else if (selection?.type === "app") {
       neighbours.add(selection.id);
       for (const i of ifaces) {
         if (i.source === selection.id) neighbours.add(i.target);
@@ -311,19 +331,20 @@ function MapInner({ data }: { data: LandscapeData }) {
       id: app.id,
       type: "app",
       position: { x: 0, y: 0 },
-      data: { app, color: colorFor(app), delta: mode === "delta", dimmed: dim(app.id) } satisfies AppNodeData,
+      data: { app, color: colorFor(app), delta: mode === "delta", dimmed: dim(app.id), distance: distances.get(app.id) } satisfies AppNodeData,
     }));
     const edges: Edge[] = ifaces.map((i) => {
       const status = interfaceDelta({ architectureState: i.state });
       const stroke = mode === "delta" ? DELTA_COLOR[status] : i.pattern === "Event Streaming" ? "var(--series-7)" : "var(--axis)";
-      const active = selection?.type === "interface" ? selection.id === i.id : selection?.type === "app" ? i.source === selection.id || i.target === selection.id : false;
+      const touched = selection?.type === "app" && (i.source === selection.id || i.target === selection.id);
+      const active = selection?.type === "interface" ? selection.id === i.id : impact ? impactPaths.has(i.id) : touched;
       const faded = selection !== null && !active;
       return {
         id: i.id,
         source: i.source,
         target: i.target,
         type: "smoothstep",
-        label: showLabels || active ? i.name : undefined,
+        label: showLabels || (active && (touched || !impact)) ? i.name : undefined,
         animated: i.pattern === "Event Streaming" || i.pattern === "Asynchronous Messaging",
         markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 },
         markerStart: i.direction === "Bidirectional" ? { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 } : undefined,
@@ -389,7 +410,7 @@ function MapInner({ data }: { data: LandscapeData }) {
     const laid = layout === "flow" ? dagreLayout(nodes, edges) : laneLayout(nodes, appById, data.domains);
     return { nodes: laid, edges, counts: { apps: visibleApps.length, interfaces: ifaces.length } };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, mode, domain, criticality, lifecycle, riskOnly, colorBy, layout, showTech, showAssets, showLabels, selection, appById]);
+  }, [data, mode, domain, criticality, lifecycle, riskOnly, colorBy, layout, showTech, showAssets, showLabels, selection, impact, appById]);
 
   // Re-fit when the visible graph changes shape (not on selection).
   const shapeKey = `${mode}|${domain}|${criticality}|${lifecycle}|${riskOnly}|${layout}|${showTech}|${showAssets}`;
@@ -451,6 +472,7 @@ function MapInner({ data }: { data: LandscapeData }) {
             ["IT assets", showAssets, setShowAssets],
             ["Interface labels", showLabels, setShowLabels],
             ["High risk only", riskOnly, setRiskOnly],
+            ["Impact of the selected application", showImpact, setShowImpact],
           ].map(([label, value, set]) => (
             <label key={label as string} className="flex items-center gap-1.5">
               <input
@@ -483,6 +505,12 @@ function MapInner({ data }: { data: LandscapeData }) {
           }}
           onEdgeClick={(_, edge) => edge.data?.interface && setSelection({ type: "interface", id: edge.id })}
           onPaneClick={() => setSelection(null)}
+          selectNodesOnDrag={false}
+          // Enter on a focused node arrives here, not as a click.
+          onNodesChange={(changes) => {
+            const picked = changes.find((change) => change.type === "select" && change.selected && appById.has(change.id));
+            if (picked?.type === "select") setSelection({ type: "app", id: picked.id });
+          }}
         >
           <Background gap={20} size={1} color="var(--grid)" />
           <Controls showInteractive={false} />
@@ -535,6 +563,21 @@ function MapInner({ data }: { data: LandscapeData }) {
                       </li>
                     ))}
                   </ul>
+                )}
+                {impact && (
+                  <div className="text-xs">
+                    <p className="mb-1 font-medium">{impact.length ? `Affected if it goes away (${impact.length})` : "No application depends on it"}</p>
+                    <ol className="flex flex-col gap-1">
+                      {impact.map((row) => (
+                        <li key={row.id} className="flex items-baseline justify-between gap-2">
+                          <span>
+                            {row.name} {!row.certain && <PossibleBadge />}
+                          </span>
+                          <span className="shrink-0 text-muted-foreground">{stepsAway(row.distance)}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 )}
                 <div className="text-xs text-muted-foreground">
                   <p className="mb-1 font-medium text-foreground">Interfaces in this view</p>
@@ -593,8 +636,8 @@ function MapInner({ data }: { data: LandscapeData }) {
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        Click an application to highlight its neighbourhood, an interface for its details, or a technology / asset to open it. The global
-        architecture state switcher controls which systems and interfaces are shown.
+        Click an application to highlight its neighbourhood – or, with the impact option, everything affected if it goes away and how many
+        steps away it is. Click an interface for its details, or a technology / asset to open it. The global architecture state switcher controls which systems and interfaces are shown.
       </p>
     </div>
   );
