@@ -29,7 +29,7 @@ async function main() {
       const counts = await seedDatabase(tx, { reset });
       changes.push({ action: "seed", key: null, counts });
       return counts;
-    });
+    }, { exclusive: true });
     console.log("✔ Demo data loaded:", result);
   } finally {
     await handle.close();

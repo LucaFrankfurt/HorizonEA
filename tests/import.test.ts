@@ -419,7 +419,7 @@ describe("CSV files", () => {
 
   it("disarms formulas and restores every value exactly", async () => {
     await clearDatabase(db);
-    const values = ["=1+1", "+49 30 1234", "-", "@SUM(A1)", "=1\n+2", "'=1", "''=1", "'", "''", "'quoted'", "O'Neill", "it's =1", "＝1+1", 'say "=1"', "a;=1", "a;'=1", "b; -2|+3\t@x", "=1;=2", "line\r\n=1", "-5"];
+    const values = ["=1+1", "+49 30 1234", "-", "@SUM(A1)", "=1\n+2", "'=1", "''=1", "'", "''", "'quoted'", "O'Neill", "it's =1", "＝1+1", 'say "=1"', "a;=1", "a;'=1", "b; -2|+3\t@x", 'a;"=1+1;"b', "a;'\"=1", "a; \"'=1", "a\n\n  =1", "=1;=2", "line\r\n=1", "-5"];
     const names = values.map((owner, i) => app(`N${i}`, { owner, description: owner }));
     names.push(app("=cmd|' /C calc'!A0"));
     assert.equal((await importRecords({ applications: names })).applied, true);
@@ -429,7 +429,7 @@ describe("CSV files", () => {
     assert.ok(cells.length > 150);
     for (const cell of cells) assert.doesNotMatch(cell, /^[=+\-@＝\t\r\n]/);
     // Excel with European settings splits at semicolons, whatever the quotes say.
-    for (const cell of csv.split(/[;\t|\r\n]/)) assert.doesNotMatch(cell, /^\s*[=+\-@＝]/, "no cell of its own either");
+    for (const cell of csv.split(/[;\t|\r\n]/)) assert.doesNotMatch(cell, /^[\s"]*[=+\-@＝]/, "no cell of its own either");
 
     const again = await importCsv("application", csv);
     assert.deepEqual(again.summary.application, { created: 0, updated: 0, unchanged: names.length });
@@ -442,6 +442,12 @@ describe("CSV files", () => {
       assert.deepEqual(parseCsv(out).rows, [{ name: text }]);
     }
     assert.match(toCsv(["sortOrder"], [{ sortOrder: -5 }]), /\n-5$/, "numbers are no text");
+    const started = Date.now();
+    for (const filler of ["\n", "\t", " ", ";", "; ", "'", '"']) {
+      const text = `a;${filler.repeat(200_000)}b`;
+      assert.deepEqual(parseCsv(toCsv(["name"], [{ name: text }])).rows, [{ name: text }]);
+    }
+    assert.ok(Date.now() - started < 3_000, "a long text does not block the server");
   });
 
   /** Cells as a spreadsheet sees them. */

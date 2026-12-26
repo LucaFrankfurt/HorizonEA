@@ -8,9 +8,10 @@ const FORMULA = /^'*[=+\-@＝＋－＠\t\r\n]/;
 /**
  * The same behind a character at which a spreadsheet may split the file: with
  * European settings Excel takes semicolons, and a formula inside a text would
- * get a cell of its own.
+ * get a cell of its own. Spaces and quotes before it do not help, spreadsheets
+ * drop them. Every character is looked at once, also in a text of many line breaks.
  */
-const INNER_FORMULA = /([;\t|\r\n]\s*)('*)(?=[=+\-@＝＋－＠])/g;
+const INNER_FORMULA = /([;\t|\r\n][^\S\t\r\n]*)(['"]*)(?=[=+\-@＝＋－＠])/g;
 
 /** An apostrophe in front keeps such text a text. `unescapeFormula` removes exactly these again. */
 const escapeFormula = (value: unknown) => {
@@ -20,7 +21,7 @@ const escapeFormula = (value: unknown) => {
 };
 const unescapeFormula = (value: string) => {
   const text = value.startsWith("'") && FORMULA.test(value) ? value.slice(1) : value;
-  return text.replace(INNER_FORMULA, (_, separator: string, apostrophes: string) => separator + apostrophes.slice(1));
+  return text.replace(INNER_FORMULA, (_, separator: string, marks: string) => separator + (marks.startsWith("'") ? marks.slice(1) : marks));
 };
 
 export function toCsv(columns: string[], rows: Row[]) {

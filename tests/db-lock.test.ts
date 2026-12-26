@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, describe, it } from "node:test";
@@ -10,7 +10,8 @@ import { lockDataDir } from "../src/lib/db/lock";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const folder = mkdtempSync(path.join(tmpdir(), "horizon-lock-"));
 const dir = path.join(folder, "db");
-const file = `${dir}.lock`;
+const file = path.join(dir, "horizon.lock");
+mkdirSync(dir);
 const children: ChildProcess[] = [];
 
 /** Runs a script of the project from a foreign folder, as an MCP host or a cron job would. */
@@ -80,28 +81,6 @@ describe("embedded database lock", () => {
     (await lockDataDir(dir))();
   });
 
-  it("uses a file in the folder when the parent is not writable, and finds the one of others", { skip: process.getuid?.() !== 0 && "needs to switch users" }, async () => {
-    const volume = mkdtempSync(path.join(tmpdir(), "horizon-volume-"));
-    const data = path.join(volume, "data");
-    mkdirSync(data);
-    chownSync(data, 65534, 65534);
-    chmodSync(volume, 0o755);
-    const code = `const { lockDataDir } = await import(${JSON.stringify(path.join(root, "src/lib/db/lock.ts"))}); process.setgid(65534); process.setuid(65534); await lockDataDir(${JSON.stringify(data)}); console.log("locked"); setInterval(() => {}, 1000);`;
-    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: root });
-    children.push(child);
-    let output = "";
-    child.stderr.on("data", (chunk) => (output += chunk));
-    await new Promise<void>((resolve) => {
-      child.stdout.on("data", (chunk) => String(chunk).includes("locked") && resolve());
-      child.on("exit", () => resolve());
-    });
-    assert.ok(existsSync(path.join(data, "horizon.lock")), output);
-    await assert.rejects(lockDataDir(data), /already open/, "also for somebody who could write next to it");
-    assert.ok(!existsSync(`${data}.lock`));
-    child.kill("SIGKILL");
-    rmSync(volume, { recursive: true, force: true });
-  });
-
   it("believes a heartbeat rather than a process id it cannot see", { timeout: 30_000 }, async () => {
     // Two containers with the same host name do not see each other's processes.
     writeFileSync(file, JSON.stringify({ token: "neighbour", pid: 2 ** 22 + 1, host: hostname() }));
@@ -116,6 +95,22 @@ describe("embedded database lock", () => {
     for (const until = Date.now() + 5_000; Date.now() < until; ); // like the import of a large file
     assert.ok(statSync(file).mtimeMs - before > 3_000);
     release();
+  });
+
+  it("is given to one of several processes that wait for the same abandoned lock", { timeout: 30_000 }, async () => {
+    writeFileSync(file, JSON.stringify({ token: "old", pid: 1, host: "replaced-container" }));
+    const code = `const { lockDataDir } = await import(${JSON.stringify(path.join(root, "src/lib/db/lock.ts"))}); await lockDataDir(${JSON.stringify(dir)}); console.log("locked"); await new Promise((r) => setTimeout(r, 4000)); process.exit(0);`;
+    const results = await Promise.all(
+      [0, 90, 180].map(async (delay) => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: root });
+        children.push(child);
+        let output = "";
+        child.stdout.on("data", (chunk) => (output += chunk));
+        return new Promise<string>((resolve) => child.on("exit", (exitCode) => resolve(`${output.trim()} ${exitCode}`)));
+      }),
+    );
+    assert.deepEqual(results.sort(), [" 1", " 1", "locked 0"]);
   });
 
   it("stops a process whose lock was taken over", { timeout: 30_000 }, async () => {

@@ -77,7 +77,7 @@ function conditions(query: HistoryQuery): SQL | undefined {
     action ? eq(auditLog.action, action) : undefined,
     q ? ilike(auditLog.recordName, `%${q.trim().replace(/[\\%_]/g, "\\$&")}%`) : undefined,
     from ? gte(auditLog.at, new Date(from)) : undefined,
-    to ? (isISODate(to) ? sql`${auditLog.at} < ${to}::date::timestamp at time zone 'UTC' + interval '1 day'` : lte(auditLog.at, new Date(to))) : undefined,
+    to ? (isISODate(to) ? sql`${auditLog.at} < (${to}::date + 1)::timestamp at time zone 'UTC'` : lte(auditLog.at, new Date(to))) : undefined,
     cascaded ? eq(auditLog.cascaded, cascaded === "true") : undefined,
   );
 }
@@ -352,5 +352,5 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
       report.relinked++;
     }
     return report;
-  });
+  }, { exclusive: true }); // links it has to check again must not change meanwhile
 }
