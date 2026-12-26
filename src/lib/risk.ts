@@ -9,6 +9,7 @@ import type {
   Interface,
   Technology,
 } from "./db/schema";
+import { planIndex, type EolPlan } from "./eol-plan";
 
 // ---------------------------------------------------------------------------
 // EOL status
@@ -66,7 +67,13 @@ export interface RiskFinding {
   message: string;
   /** Relevant deadline, if any (used for sorting and the radar). */
   date?: string | null;
+  /** For an end of life: when the last support runs out, and the technology it concerns (none for hardware). */
+  eol?: { supportEnd: string; technologyId?: string };
+  /** For an end of life: is there an initiative, and does it finish in time? */
+  plan?: { technology: EolPlan | null; application: EolPlan };
 }
+
+type BareFinding = Omit<RiskFinding, "kind" | "refId" | "refName" | "plan">;
 
 export interface ApplicationRisk {
   applicationId: string;
@@ -79,10 +86,12 @@ export const techLabel = (t: Pick<Technology, "name" | "version">) =>
   t.version && !t.name.includes(t.version) ? `${t.name} ${t.version}` : t.name;
 
 /** Findings for a single technology, independent of who uses it. */
-export function assessTechnology(tech: Technology, today: string): Omit<RiskFinding, "kind" | "refId" | "refName">[] {
-  const findings: Omit<RiskFinding, "kind" | "refId" | "refName">[] = [];
+export function assessTechnology(tech: Technology, today: string): BareFinding[] {
+  const findings: BareFinding[] = [];
   const label = techLabel(tech);
   const status = eolStatus(tech.eolDate, today, tech.extendedSupportEndDate);
+
+  const eol = tech.eolDate ? { supportEnd: tech.extendedSupportEndDate ?? tech.eolDate, technologyId: tech.id } : undefined;
 
   switch (status) {
     case "expired":
@@ -92,6 +101,7 @@ export function assessTechnology(tech: Technology, today: string): Omit<RiskFind
           tech.extendedSupportEndDate ? ` (extended support ended ${formatDate(tech.extendedSupportEndDate)})` : ""
         }`,
         date: tech.eolDate,
+        eol,
       });
       break;
     case "extended":
@@ -101,6 +111,7 @@ export function assessTechnology(tech: Technology, today: string): Omit<RiskFind
           tech.extendedSupportEndDate,
         )}`,
         date: tech.extendedSupportEndDate,
+        eol,
       });
       break;
     case "within6":
@@ -108,6 +119,7 @@ export function assessTechnology(tech: Technology, today: string): Omit<RiskFind
         severity: "high",
         message: `${label} reaches end of life in ${daysBetween(today, tech.eolDate!)} days (${formatDate(tech.eolDate)})`,
         date: tech.eolDate,
+        eol,
       });
       break;
     case "within12":
@@ -115,6 +127,7 @@ export function assessTechnology(tech: Technology, today: string): Omit<RiskFind
         severity: "medium",
         message: `${label} reaches end of life within 12 months (${formatDate(tech.eolDate)})`,
         date: tech.eolDate,
+        eol,
       });
       break;
     case "unknown":
@@ -136,26 +149,30 @@ export function assessAsset(
   asset: Asset,
   os: Technology | undefined,
   today: string,
-): Omit<RiskFinding, "kind" | "refId" | "refName">[] {
-  const findings: Omit<RiskFinding, "kind" | "refId" | "refName">[] = [];
+): BareFinding[] {
+  const findings: BareFinding[] = [];
   const status = eolStatus(asset.eolDate, today);
+  const eol = asset.eolDate ? { supportEnd: asset.eolDate } : undefined;
   if (status === "expired") {
     findings.push({
       severity: "critical",
       message: `Asset ${asset.name} is past its end of support (${formatDate(asset.eolDate)})`,
       date: asset.eolDate,
+      eol,
     });
   } else if (status === "within6") {
     findings.push({
       severity: "high",
       message: `Asset ${asset.name} reaches end of support on ${formatDate(asset.eolDate)}`,
       date: asset.eolDate,
+      eol,
     });
   } else if (status === "within12") {
     findings.push({
       severity: "medium",
       message: `Asset ${asset.name} reaches end of support within 12 months (${formatDate(asset.eolDate)})`,
       date: asset.eolDate,
+      eol,
     });
   }
   if (os) {
@@ -199,6 +216,7 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
     model.assets.map((a) => [a.id, assessAsset(a, a.operatingSystemId ? techById.get(a.operatingSystemId) : undefined, today)]),
   );
 
+  const plans = planIndex(model);
   const activeInitiativeIds = new Set(model.initiatives.filter((i) => i.status !== "Completed").map((i) => i.id));
   const coveredApps = new Set(
     model.initiativeItems
@@ -273,6 +291,15 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
           });
         }
       }
+    }
+
+    for (const finding of findings) {
+      if (!finding.eol) continue;
+      const { supportEnd, technologyId } = finding.eol;
+      finding.plan = {
+        technology: technologyId ? plans.technology(technologyId, supportEnd) : null,
+        application: plans.application(app.id, supportEnd),
+      };
     }
 
     findings.sort((a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]);

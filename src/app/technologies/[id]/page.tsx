@@ -3,14 +3,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
 import { PageHeader } from "@/components/layout/page-header";
+import { EolPlanNote } from "@/components/eol-plan";
 import { EolLookupButton } from "@/components/technologies/eol-lookup";
 import { TechnologyHeaderActions } from "@/components/technologies/technology-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { formatDate, relativeFromToday } from "@/lib/dates";
+import { addMonths, formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_DESCRIPTIONS } from "@/lib/domain";
+import { eolGapFinder, listEolEntries } from "@/lib/data/dashboard";
 import { loadModel } from "@/lib/data/model";
 import { eolLookupEnabled } from "@/lib/eol-lookup";
+import { planText } from "@/lib/eol-plan";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -44,6 +47,9 @@ export default async function TechnologyDetailPage({ params }: Props) {
   const techById = new Map(model.technologies.map((t) => [t.id, t]));
   const items = model.initiativeItems.filter((i) => i.sourceTechnologyId === tech.id || i.targetTechnologyId === tech.id);
   const vendors = [...new Set(model.technologies.map((t) => t.vendor).filter(Boolean) as string[])].sort();
+
+  const entry = listEolEntries(model).find((e) => e.kind === "technology" && e.id === tech.id);
+  const gap = entry && eolGapFinder(model)(entry);
 
   const dates: [string, string | null][] = [
     ["Release", tech.releaseDate],
@@ -86,6 +92,16 @@ export default async function TechnologyDetailPage({ params }: Props) {
                 </span>
               </div>
             ))}
+            {gap && gap.date <= addMonths(today, 12) && (
+              <div className="flex flex-col gap-0.5">
+                <EolPlanNote label="Replacement" plan={gap.plan} />
+                {gap.uncovered.length > 0 && gap.plan.status !== "in-time" && (
+                  <span className="text-xs text-muted-foreground">
+                    Not moved in time either: {gap.uncovered.map((a) => `${a.name} (${planText(a.plan)})`).join(", ")}
+                  </span>
+                )}
+              </div>
+            )}
             {tech.eolProduct && (
               <p className="text-xs text-muted-foreground">
                 Source:{" "}

@@ -1,4 +1,5 @@
 import type { Row } from "../api/records";
+import { planText } from "../eol-plan";
 import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
@@ -78,7 +79,12 @@ export function applicationDetail(model: LoadedModel, app: Application) {
     risk: {
       level: risk?.level ?? "none",
       score: risk?.score ?? 0,
-      findings: (risk?.findings ?? []).map(({ severity, message, date }) => ({ severity, message, date: date ?? null })),
+      findings: (risk?.findings ?? []).map(({ severity, message, date, plan }) => ({
+        severity,
+        message,
+        date: date ?? null,
+        ...(plan ? { plan: { ...(plan.technology ? { technology: planText(plan.technology) } : {}), application: planText(plan.application) } } : {}),
+      })),
     },
     technologies: model.applicationTechnologies
       .filter((link) => link.applicationId === app.id)

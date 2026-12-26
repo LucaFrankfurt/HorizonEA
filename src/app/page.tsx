@@ -4,6 +4,7 @@ import { EolBadge, InitiativeStatusBadge, RiskBadge, SeverityIcon, StrategyBadge
 import { RiskRadar } from "@/components/charts/risk-radar";
 import { SegmentedBar } from "@/components/charts/segmented-bar";
 import { StatTile } from "@/components/dashboard/stat-tile";
+import { EolPlanNote } from "@/components/eol-plan";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, formatMonth, relativeFromToday } from "@/lib/dates";
@@ -194,6 +195,39 @@ export default async function DashboardPage() {
           </Card>
         </div>
       </div>
+
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle>End of life without a timely plan</CardTitle>
+          <CardDescription>
+            Past or within 12 months, in use, and no initiative replaces it or moves all its applications before support (including extended support) ends.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {d.eolGaps.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Every upcoming end of life is covered in time.</p>
+          ) : (
+            <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+              {d.eolGaps.map((g) => (
+                <li key={`${g.kind}-${g.id}`} className="flex flex-col gap-0.5 border-b py-2">
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+                    <Link href={`${KIND_HREF[g.kind]}/${g.id}`} className="text-sm font-medium hover:text-primary hover:underline">
+                      {g.name}
+                    </Link>
+                    <span className="tabular text-xs text-muted-foreground">support until {formatDate(g.supportEnd)}</span>
+                  </span>
+                  <EolPlanNote label={g.kind === "technology" ? "Replacement" : "Plan"} plan={g.plan} />
+                  {g.kind !== "application" && (
+                    <span className="text-xs text-muted-foreground">
+                      {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not moved in time
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="mt-4">
         <CardHeader>

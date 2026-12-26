@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ApiError } from "../api/records";
-import { buildDashboard, eolInUse, listEolEntries } from "../data/dashboard";
+import { buildDashboard, eolGapFinder, eolInUse, listEolEntries } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import { addMonths } from "../dates";
 import type { Application, Asset, Initiative, Technology } from "../db/schema";
@@ -19,6 +19,7 @@ import {
   STANDARDIZATION_STATUSES,
   TECH_CATEGORIES,
 } from "../domain";
+import { planText } from "../eol-plan";
 import { eolStatus, SEVERITY_ORDER } from "../risk";
 import { guarded, loadContextModel, result, type McpContext } from "./context";
 import { findRecord, labelOf, rowsOf } from "./lookup";
@@ -325,7 +326,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_eol_report",
     {
       title: "End-of-life report",
-      description: "Technologies, assets and applications that are past their end of life or reach it within a horizon, earliest first, with the number of affected applications. date is the end of standard support; extendedSupportEndDate shows when paid support for a technology ends. Call get_technology or get_asset for the affected applications and their criticality.",
+      description: "Technologies, assets and applications that are past their end of life or reach it within a horizon, earliest first, with the number of affected applications. date is the end of standard support; extendedSupportEndDate shows when paid support for a technology ends. plan tells whether an open initiative replaces the entry before all support ends, uncoveredApplications which applications no initiative moves away in time. Call get_technology or get_asset for the affected applications and their criticality.",
       inputSchema: z.strictObject({
         months: z.number().int().min(1).max(120).default(12).describe("Look ahead this many months"),
         kind: z.enum(["technology", "asset", "application"]).optional(),
@@ -341,9 +342,14 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
       const rows = listEolEntries(m).filter(
         (e) => e.date <= until && (args.includePast || e.date >= m.today) && equals(args.kind, e.kind) && (!args.inUseOnly || eolInUse(e)),
       );
+      const gapOf = eolGapFinder(m);
       const extended = new Map(m.technologies.map((t) => [t.id, t.extendedSupportEndDate]));
       const { items, ...paging } = paginate(rows, args);
-      return result({ today: m.today, until, ...paging, items: items.map((e) => (e.kind === "technology" ? { ...e, extendedSupportEndDate: extended.get(e.id) ?? null } : e)) });
+      return result({ today: m.today, until, ...paging, items: items.map((e) => {
+          const { plan, uncovered } = gapOf(e);
+          return { ...e, ...(e.kind === "technology" ? { extendedSupportEndDate: extended.get(e.id) ?? null } : {}), plan: planText(plan), initiative: plan.initiative?.name ?? null, uncoveredApplications: uncovered.map((a) => a.name) };
+        }),
+      });
     }),
   );
 

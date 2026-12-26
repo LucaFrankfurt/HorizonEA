@@ -20,6 +20,7 @@ import {
   StateBadge,
   StrategyBadge,
 } from "@/components/badges";
+import { EolPlanNote } from "@/components/eol-plan";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -141,9 +142,13 @@ export default async function ApplicationDetailPage({ params }: Props) {
                   {risk.findings.map((f, i) => (
                     <li key={i} className="flex items-start gap-2.5 text-sm">
                       <SeverityIcon severity={f.severity} className="mt-0.5 size-4 shrink-0" />
-                      <span>
-                        <span className="mr-1.5 text-[11px] font-semibold uppercase text-muted-foreground">{f.severity}</span>
-                        {f.message}
+                      <span className="flex flex-col gap-0.5">
+                        <span>
+                          <span className="mr-1.5 text-[11px] font-semibold uppercase text-muted-foreground">{f.severity}</span>
+                          {f.message}
+                        </span>
+                        {f.plan?.technology && <EolPlanNote label="Technology" plan={f.plan.technology} />}
+                        {f.plan && <EolPlanNote label="Application" plan={f.plan.application} />}
                       </span>
                     </li>
                   ))}

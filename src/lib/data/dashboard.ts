@@ -1,4 +1,5 @@
 import { addMonths } from "../dates";
+import { planIndex, type EolPlan } from "../eol-plan";
 import { eolStatus, highRiskDependencies, isOperational, techLabel, type RiskLevel } from "../risk";
 import type { LoadedModel } from "./portfolio";
 
@@ -22,31 +23,35 @@ export interface RadarEntry {
   findings: { severity: string; message: string }[];
 }
 
-/** Every dated end of life in the portfolio (technologies, assets, operational applications), earliest first. */
-export function listEolEntries(model: LoadedModel): EolEntry[] {
-  const { today } = model;
-  const operationalApps = model.applications.filter(isOperational);
-  const operationalIds = new Set(operationalApps.map((a) => a.id));
-
-  // Which operational applications depend on each technology (directly or via host OS) / asset.
-  const appsByTech = new Map<string, Set<string>>();
-  const appsByAsset = new Map<string, Set<string>>();
+/** Finds the operational applications that depend on an entry: directly, or for a technology also through their host. */
+export function usersOf(model: LoadedModel) {
+  const operational = new Set(model.applications.filter(isOperational).map((a) => a.id));
+  const technologies = new Map<string, Set<string>>();
+  const assets = new Map<string, Set<string>>();
   const add = (map: Map<string, Set<string>>, key: string, appId: string) => {
-    if (!operationalIds.has(appId)) return;
+    if (!operational.has(appId)) return;
     if (!map.has(key)) map.set(key, new Set());
     map.get(key)!.add(appId);
   };
   const assetById = new Map(model.assets.map((a) => [a.id, a]));
-  for (const l of model.applicationTechnologies) add(appsByTech, l.technologyId, l.applicationId);
+  for (const l of model.applicationTechnologies) add(technologies, l.technologyId, l.applicationId);
   for (const l of model.applicationAssets) {
-    add(appsByAsset, l.assetId, l.applicationId);
+    add(assets, l.assetId, l.applicationId);
     const os = assetById.get(l.assetId)?.operatingSystemId;
-    if (os) add(appsByTech, os, l.applicationId);
+    if (os) add(technologies, os, l.applicationId);
   }
+  return ({ kind, id }: Pick<EolEntry, "kind" | "id">): string[] =>
+    kind === "application" ? [id] : [...((kind === "technology" ? technologies : assets).get(id) ?? [])];
+}
+
+/** Every dated end of life in the portfolio (technologies, assets, operational applications), earliest first. */
+export function listEolEntries(model: LoadedModel): EolEntry[] {
+  const { today } = model;
+  const operationalApps = model.applications.filter(isOperational);
+  const users = usersOf(model);
 
   const eolEntries: EolEntry[] = [];
   for (const t of model.technologies) {
-    const impacted = appsByTech.get(t.id)?.size ?? 0;
     if (!t.eolDate) continue;
     eolEntries.push({
       kind: "technology",
@@ -54,7 +59,7 @@ export function listEolEntries(model: LoadedModel): EolEntry[] {
       name: techLabel(t),
       date: t.eolDate,
       status: eolStatus(t.eolDate, today, t.extendedSupportEndDate),
-      impactedApplications: impacted,
+      impactedApplications: users({ kind: "technology", id: t.id }).length,
     });
   }
   for (const a of model.assets) {
@@ -65,7 +70,7 @@ export function listEolEntries(model: LoadedModel): EolEntry[] {
       name: a.name,
       date: a.eolDate,
       status: eolStatus(a.eolDate, today),
-      impactedApplications: appsByAsset.get(a.id)?.size ?? 0,
+      impactedApplications: users({ kind: "asset", id: a.id }).length,
     });
   }
   for (const a of operationalApps) {
@@ -86,6 +91,39 @@ export function listEolEntries(model: LoadedModel): EolEntry[] {
 /** Whether something operational is affected by the date. */
 export const eolInUse = (e: EolEntry) => e.kind === "application" || e.impactedApplications > 0;
 
+export interface EolGap extends EolEntry {
+  /** When the last support runs out, including paid extended support. */
+  supportEnd: string;
+  /** Plan for the technology or application itself; hardware can only be left by moving its applications. */
+  plan: EolPlan;
+  /** Affected applications that no initiative moves away in time. */
+  uncovered: { id: string; name: string; plan: EolPlan }[];
+}
+
+/** Returns a function that compares an entry with the roadmap. */
+export function eolGapFinder(model: LoadedModel) {
+  const plans = planIndex(model);
+  const users = usersOf(model);
+  const technologies = new Map(model.technologies.map((t) => [t.id, t]));
+  const names = new Map(model.applications.map((a) => [a.id, a.name]));
+  return (entry: EolEntry): EolGap => {
+    const supportEnd = (entry.kind === "technology" && technologies.get(entry.id)?.extendedSupportEndDate) || entry.date;
+    const applications = users(entry).map((id) => ({ id, name: names.get(id)!, plan: plans.application(id, supportEnd) }));
+    const uncovered = applications.filter((a) => a.plan.status !== "in-time");
+    // Hardware is covered when all its applications are; otherwise the worst case counts.
+    const worst = uncovered.find((a) => a.plan.status === "none") ?? uncovered[0] ?? applications[0];
+    const plan = entry.kind === "technology" ? plans.technology(entry.id, supportEnd) : (worst?.plan ?? { status: "none" });
+    return { ...entry, supportEnd, plan, uncovered };
+  };
+}
+
+/** What runs out of support within a year, or already has, without an initiative that solves it in time. */
+export const listEolGaps = (model: LoadedModel): EolGap[] =>
+  listEolEntries(model)
+    .filter((e) => eolInUse(e) && e.date <= addMonths(model.today, 12))
+    .map(eolGapFinder(model))
+    .filter((gap) => gap.plan.status !== "in-time" && gap.uncovered.length > 0);
+
 export function buildDashboard(model: LoadedModel) {
   const { today } = model;
   const in6 = addMonths(today, 6);
@@ -97,6 +135,7 @@ export function buildDashboard(model: LoadedModel) {
   const pastEolInUse = eolEntries.filter((e) => e.date < today && eolInUse(e) && e.kind !== "application");
 
   const dependencies = highRiskDependencies(model, model.risks);
+  const eolGaps = listEolGaps(model);
 
   const radar: RadarEntry[] = operationalApps
     .map((app) => {
@@ -134,6 +173,7 @@ export function buildDashboard(model: LoadedModel) {
       eolWithin6: upcoming.filter((e) => e.date <= in6 && eolInUse(e)).length,
       eolWithin12: upcoming.filter((e) => eolInUse(e)).length,
       pastEolInUse: pastEolInUse.length,
+      eolWithoutPlan: eolGaps.length,
       activeInitiatives: model.initiatives.filter((i) => i.status === "In Progress").length,
       blockedInitiatives: model.initiatives.filter((i) => i.status === "Blocked").length,
       inFlightBudget: inFlight.reduce((sum, i) => sum + (i.budget ?? 0), 0),
@@ -143,6 +183,7 @@ export function buildDashboard(model: LoadedModel) {
     },
     upcomingEol: upcoming.filter(eolInUse),
     pastEolInUse,
+    eolGaps,
     radar,
     dependencies,
     distributions: {

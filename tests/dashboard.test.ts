@@ -71,6 +71,7 @@ describe("dashboard figures", () => {
       eolWithin6: 4, // srv, erp, os, soon
       eolWithin12: 5, // plus later
       pastEolInUse: 1, // expired; the unused one does not count
+      eolWithoutPlan: 6, // expired, srv, erp, os, soon, later: the only open plan has no target date
       activeInitiatives: 1,
       blockedInitiatives: 1,
       inFlightBudget: 150,
