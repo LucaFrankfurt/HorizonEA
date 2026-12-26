@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { lockDataDir } from "./lock";
 import * as schema from "./schema";
 
 export type Database = NodePgDatabase<typeof schema>;
@@ -23,6 +24,14 @@ export function migrationsFolder() {
 
 export function databaseKind(): DatabaseKind {
   return process.env.DATABASE_URL ? "postgres" : "pglite";
+}
+
+/** The database in use, for messages. Never contains credentials. */
+export function describeDatabase(): string {
+  if (!process.env.DATABASE_URL) return `embedded database in ${process.env.PGLITE_DATA_DIR ?? path.join("data", "pglite")}`;
+  if (!URL.canParse(process.env.DATABASE_URL)) return "PostgreSQL (DATABASE_URL)";
+  const { host, pathname } = new URL(process.env.DATABASE_URL);
+  return `PostgreSQL database "${decodeURIComponent(pathname.slice(1))}" on ${host}`;
 }
 
 /**
@@ -52,11 +61,21 @@ async function open(options: { autoSeed: boolean }): Promise<DbHandle> {
     const { PGlite } = await import("@electric-sql/pglite");
     const { drizzle } = await import("drizzle-orm/pglite");
     const dataDir = process.env.PGLITE_DATA_DIR ?? path.join(process.cwd(), "data", "pglite");
-    if (!dataDir.includes("://")) mkdirSync(dataDir, { recursive: true }); // memory:// is used by tests
-    const client = new PGlite(dataDir);
-    await client.waitReady;
-    const db = drizzle(client, { schema }) as unknown as Database;
-    handle = { db, kind: "pglite", close: () => client.close() };
+    let release = () => {};
+    if (!dataDir.includes("://")) {
+      // memory:// is used by tests
+      mkdirSync(dataDir, { recursive: true });
+      release = await lockDataDir(dataDir);
+    }
+    try {
+      const client = new PGlite(dataDir);
+      await client.waitReady;
+      const db = drizzle(client, { schema }) as unknown as Database;
+      handle = { db, kind: "pglite", close: () => client.close().finally(release) };
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   try {

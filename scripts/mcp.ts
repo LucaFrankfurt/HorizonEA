@@ -1,33 +1,20 @@
 /**
  * MCP server over stdio, for hosts that start it as a local process:
- *   npx tsx scripts/mcp.ts [--read-only] [--embedded]
+ *   npx tsx scripts/mcp.ts [--read-only]
  *
- * Needs DATABASE_URL. The embedded PGlite database must never be opened by two
- * processes: both would succeed and one would silently lose its writes. While
- * the app runs, connect to http://localhost:3000/api/mcp instead. --embedded
- * opens it anyway, for use while the app is stopped.
+ * Uses the database of the app (DATABASE_URL, also from .env). The embedded
+ * database can only be opened by one process at a time: while the app runs,
+ * connect to http://localhost:3000/api/mcp instead.
  */
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 // stdout carries the protocol; everything else has to go to stderr.
 console.log = console.info = console.debug = console.error;
 
-// Hosts start the process in an arbitrary folder, so resolve project paths from this file.
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-process.env.MIGRATIONS_DIR ??= path.join(root, "drizzle");
-process.env.PGLITE_DATA_DIR ??= path.join(root, "data", "pglite");
-
 async function main() {
   const flags = process.argv.slice(2);
-  const unknown = flags.filter((flag) => flag !== "--read-only" && flag !== "--embedded");
-  if (unknown.length) throw new Error(`Unknown option ${unknown.join(", ")}. Available: --read-only, --embedded`);
-  if (!process.env.DATABASE_URL && !flags.includes("--embedded")) {
-    throw new Error(
-      "DATABASE_URL is not set. Connect your MCP client to the running app (http://localhost:3000/api/mcp), set DATABASE_URL, or pass --embedded while the app is stopped.",
-    );
-  }
+  const unknown = flags.filter((flag) => flag !== "--read-only");
+  if (unknown.length) throw new Error(`Unknown option ${unknown.join(", ")}. Available: --read-only`);
 
+  await import("./env");
   const { serveStdio } = await import("@modelcontextprotocol/server/stdio");
   const { describeDbError, openDatabase } = await import("../src/lib/db/client");
   const { onDataChange } = await import("../src/lib/events");
