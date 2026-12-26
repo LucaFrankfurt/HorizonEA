@@ -1,5 +1,6 @@
 /**
- * Runs once when the Next.js server starts. In PostgreSQL mode the database is
+ * Runs once when the Next.js server starts. Starts the delivery of webhooks,
+ * which waits for the database to be opened. In PostgreSQL mode the database is
  * connected (and migrated / seeded) in the background right away, so start-up
  * problems show up clearly in the container logs instead of on first request.
  * Not awaited: the web server must come up even if the database is down.
@@ -7,9 +8,12 @@
 export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   if (process.env.NEXT_PHASE === "phase-production-build") return;
-  if (!process.env.DATABASE_URL) return; // embedded PGlite opens lazily
 
   const { getDb, describeDbError } = await import("./lib/db/client");
+  const { startWebhookWorker } = await import("./lib/webhooks");
+  startWebhookWorker(async () => (globalThis.__horizonDb ? getDb() : undefined));
+  if (!process.env.DATABASE_URL) return; // embedded PGlite opens lazily
+
   console.info("[horizon-ea] Connecting to PostgreSQL…");
   getDb().then(
     () => console.info("[horizon-ea] Database ready (migrations applied)."),

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AddHostedApplication, AssetHeaderActions } from "@/components/assets/asset-actions";
 import { CriticalityBadge, EolBadge, LifecycleBadge, RiskBadge, StandardBadge } from "@/components/badges";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
@@ -144,6 +145,7 @@ export default async function AssetDetailPage({ params }: Props) {
           </Card>
         </div>
       </div>
+      <RecordHistory id={asset.id} />
     </>
   );
 }

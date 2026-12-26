@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { EolBadge, InitiativeStatusBadge, LifecycleBadge, PhaseStatusBadge, RiskLevelBadge, StateBadge, StrategyBadge } from "@/components/badges";
 import { Gantt } from "@/components/charts/gantt";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { AddItemButton, AddPhaseButton, EditItemButton, EditPhaseButton, InitiativeHeaderActions } from "@/components/transformations/initiative-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -247,6 +248,7 @@ export default async function InitiativeDetailPage({ params }: Props) {
           </Card>
         </div>
       </div>
+      <RecordHistory id={id} />
     </>
   );
 }

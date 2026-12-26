@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
+import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { TechnologyHeaderActions } from "@/components/technologies/technology-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -189,6 +190,7 @@ export default async function TechnologyDetailPage({ params }: Props) {
           </CardContent>
         </Card>
       </div>
+      <RecordHistory id={tech.id} />
     </>
   );
 }

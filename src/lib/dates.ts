@@ -47,6 +47,12 @@ export function formatMonth(iso: string): string {
   return `${MONTHS[m - 1]} ${y}`;
 }
 
+/** A point in time, e.g. "26 Dec 2026, 14:03 UTC". */
+export function formatTimestamp(value: Date | string): string {
+  const iso = new Date(value).toISOString();
+  return `${formatDate(iso.slice(0, 10))}, ${iso.slice(11, 16)} UTC`;
+}
+
 /** Human friendly relative description, e.g. "in 3 months" / "14 days ago". */
 export function relativeFromToday(iso: string, today: string): string {
   const days = daysBetween(today, iso);

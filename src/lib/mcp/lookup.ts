@@ -1,8 +1,11 @@
+import { nounOf } from "../api/nouns";
 import { ApiError, type Row } from "../api/records";
 import { REFERENCES, RESOURCES, type Reference, type ResourceKey } from "../api/resources";
 import type { LoadedModel } from "../data/portfolio";
 import { techLabel } from "../risk";
 import type { Technology } from "../db/schema";
+
+export { nounOf };
 
 /** Rows of a collection inside the loaded model. */
 export function rowsOf(model: LoadedModel, key: ResourceKey): Row[] {
@@ -28,21 +31,6 @@ export const labelOf = (key: ResourceKey, row: Row) =>
   key === "technology" ? techLabel(row as unknown as Technology) : String(row.name ?? row.id);
 
 const fold = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-const singular: Record<ResourceKey, string> = {
-  application: "application",
-  technology: "technology",
-  asset: "asset",
-  interface: "interface",
-  applicationTechnology: "application-technology link",
-  applicationAsset: "application-asset link",
-  initiative: "initiative",
-  initiativeItem: "initiative item",
-  initiativePhase: "initiative phase",
-  capability: "business capability",
-  applicationCapability: "application-capability link",
-  applicationCost: "run cost line",
-};
-export const nounOf = (key: ResourceKey) => singular[key];
 const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost"];
 
 /**

@@ -21,6 +21,7 @@ import {
   StrategyBadge,
 } from "@/components/badges";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
@@ -284,6 +285,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
           </Card>
         </div>
       </div>
+      <RecordHistory id={app.id} />
     </>
   );
 }
