@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AddHostedApplication, AssetHeaderActions } from "@/components/assets/asset-actions";
 import { CriticalityBadge, EolBadge, LifecycleBadge, RiskBadge, StandardBadge } from "@/components/badges";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -147,6 +148,7 @@ export default async function AssetDetailPage({ params }: Props) {
           <ImpactCard noun="IT asset" impact={impactByLandscape(model, { type: "asset", id: asset.id })} />
         </div>
       </div>
+      <RecordHistory id={asset.id} />
     </>
   );
 }

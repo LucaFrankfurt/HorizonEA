@@ -24,6 +24,7 @@ import {
 import { EolPlanNote } from "@/components/eol-plan";
 import { CapabilityCard } from "@/components/capabilities/capability-card";
 import { DeleteButton } from "@/components/forms/delete-button";
+import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -299,6 +300,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
           </Card>
         </div>
       </div>
+      <RecordHistory id={app.id} />
     </>
   );
 }

@@ -69,6 +69,15 @@ const ERRORS = {
 };
 
 const COLLECTION = { type: "string", enum: Object.values(RESOURCES).map((r) => r.slug) };
+const WEBHOOK: JsonSchema = {
+  type: "object",
+  properties: {
+    name: text("Name"),
+    url: text("Receiver, https or http", { format: "uri" }),
+    events: { ...listOf({ type: "string", enum: ["record.changed", "eol.digest"] }), description: "Empty = every event" },
+    active: { type: "boolean", default: true },
+  },
+};
 const uuid = { type: "string", format: "uuid" };
 
 /** Every route besides the collections, keyed by its path. */
@@ -143,7 +152,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     post: {
       tag: "Analysis",
       summary: "Send the end-of-life digest to the webhooks now",
-      description: "Reports what is new since the last digest. It also runs once a day by itself.",
+      description: "Reports what is new since the last digest. It also runs by itself every hour.",
       role: "editor",
       returns: asJson({ type: "object" }),
     },
@@ -230,6 +239,64 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       returns: asJson({ type: "object", description: "Report with the number of created and updated records of each collection" }),
       errors: [409, 413, 415, 422],
     },
+  },
+  "/api/audit": {
+    get: {
+      tag: "Change history",
+      summary: "Who changed what, newest first",
+      role: "viewer",
+      query: {
+        collection: COLLECTION,
+        record: text("Id of a record; without a collection its links and other parts are included", { format: "uuid" }),
+        change: text("Everything one operation did", { format: "uuid" }),
+        person: text("Name of the person, token or system"),
+        action: text("create, update, delete, restore, import, clear or seed"),
+        q: text("Part of the record name"),
+        from: text("Date or time"),
+        to: text("Date (inclusive) or time"),
+        cascaded: { type: "boolean", description: "false leaves out what happened as a consequence, e.g. links deleted with an application" },
+        cursor: { type: "integer", description: "`nextCursor` of the previous page" },
+        limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+      },
+      returns: asJson({ type: "object" }),
+    },
+  },
+  "/api/audit/{id}/restore": {
+    post: {
+      tag: "Change history",
+      summary: "Bring back a deleted record",
+      description: "Restores the record under its old id with everything that was deleted along with it. The answer names what had to be left out.",
+      role: "editor",
+      path: { id: { type: "integer", description: "Id of the entry that records the deletion" } },
+      returns: asJson({ type: "object" }),
+      errors: [404, 409, 422],
+    },
+  },
+  "/api/webhooks": {
+    get: { tag: "Webhooks", summary: "Webhooks and their latest outcome", role: "admin", returns: asJson(listOf({ type: "object" })) },
+    post: {
+      tag: "Webhooks",
+      summary: "Add a webhook",
+      description: "The answer is the only one that contains the secret for the signature.",
+      role: "admin",
+      body: asJson(WEBHOOK),
+      status: 201,
+      returns: asJson({ type: "object" }),
+      errors: [415, 422],
+    },
+  },
+  "/api/webhooks/{id}": {
+    patch: { tag: "Webhooks", summary: "Change or pause a webhook", role: "admin", body: asJson(WEBHOOK), returns: asJson({ type: "object" }), errors: [404, 415, 422] },
+    delete: { tag: "Webhooks", summary: "Delete a webhook", role: "admin", status: 204, errors: [404] },
+  },
+  "/api/webhooks/{id}/deliveries": {
+    get: { tag: "Webhooks", summary: "The 50 latest deliveries with their errors", role: "admin", returns: asJson(listOf({ type: "object" })), errors: [404] },
+  },
+  "/api/webhooks/{id}/secret": {
+    post: { tag: "Webhooks", summary: "Replace the secret", description: "Shows the new one once.", role: "admin", returns: asJson({ type: "object" }), errors: [404] },
+  },
+  "/api/webhooks/{id}/test": {
+    post: { tag: "Webhooks", summary: "Send a test event now", role: "admin", returns: asJson({ type: "object" }), errors: [404] },
   },
   "/api/demo-data": {
     post: {

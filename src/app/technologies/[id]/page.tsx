@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
+import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { EolPlanNote } from "@/components/eol-plan";
@@ -225,6 +226,7 @@ export default async function TechnologyDetailPage({ params }: Props) {
 
         <ImpactCard noun="technology" impact={impactByLandscape(model, { type: "technology", id: tech.id })} className={hosts.length > 0 ? "xl:col-span-3" : "xl:col-span-2"} />
       </div>
+      <RecordHistory id={tech.id} />
     </>
   );
 }

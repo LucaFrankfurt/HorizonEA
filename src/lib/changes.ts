@@ -1,9 +1,12 @@
+import { nounOf } from "./api/nouns";
 import { RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import type { Database } from "./db/client";
 import { auditLog } from "./db/schema";
 import { emitDataChange } from "./events";
+import { fieldLabel } from "./history-labels";
 import { techLabel } from "./risk";
+import { pluralize } from "./utils";
 import { enqueueWebhooks, wakeWebhooks } from "./webhooks";
 
 type Row = Record<string, unknown>;
@@ -30,6 +33,31 @@ export const recordName = (key: ResourceKey, row: Row) =>
 /** Fields people can edit; ids, revisions and timestamps are left out. */
 export const changedFields = (key: ResourceKey, before: Row | undefined, after: Row | undefined) =>
   Object.keys(RESOURCES[key].schema.shape).filter((field) => JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null));
+
+/** The changed fields with their old and new value; ids of linked records stay ids. */
+export const fieldChanges = (key: ResourceKey, before: Row | undefined, after: Row | undefined) =>
+  changedFields(key, before, after).map((field) => ({ field, from: before?.[field] ?? null, to: after?.[field] ?? null }));
+
+const VERBS = { create: "added", update: "changed", delete: "deleted", restore: "restored" };
+const REPLACED = { clear: "cleared the whole repository", seed: "replaced the whole repository with the demo data", import: "replaced the whole repository through an import" };
+
+/** One sentence for people, e.g. `Ana deleted the application "WMS" and 5 linked records`. */
+export function summarizeChanges(person: string, changes: (Change | RepositoryChange)[]): string {
+  const direct: Change[] = [];
+  for (const change of changes) {
+    if (change.key === null) return `${person} ${REPLACED[change.action]}`;
+    if (!change.cascaded) direct.push(change);
+  }
+  const [first] = direct;
+  const verb = first && direct.every((change) => change.action === first.action) ? VERBS[first.action] : "changed";
+  const linked = changes.length - direct.length;
+  const suffix = linked ? ` and ${pluralize(linked, "linked record")}` : "";
+  if (direct.length !== 1) return `${person} ${verb} ${pluralize(direct.length, "record")}${suffix}`;
+
+  const name = recordName(first.key, (first.after ?? first.before)!);
+  const fields = first.action === "update" ? `: ${changedFields(first.key, first.before, first.after).map(fieldLabel).join(", ")}` : "";
+  return `${person} ${verb} the ${nounOf(first.key)}${name ? ` "${name}"` : ""}${suffix}${fields}`;
+}
 
 /** Webhook payloads name at most this many records; `total` always carries the real number. */
 const MAX_WEBHOOK_RECORDS = 200;
@@ -70,6 +98,7 @@ export async function withChanges<T>(
     for (let i = 0; i < entries.length; i += 500) await tx.insert(auditLog).values(entries.slice(i, i + 500));
 
     await enqueueWebhooks(tx, "record.changed", {
+      text: summarizeChanges(by.name, changes),
       changeId,
       at: new Date().toISOString(),
       by: by.name,
@@ -83,7 +112,7 @@ export async function withChanges<T>(
               collection: RESOURCES[change.key].slug,
               id: String((change.after ?? change.before)!.id),
               name: recordName(change.key, (change.after ?? change.before)!),
-              fields: change.action === "update" ? changedFields(change.key, change.before, change.after) : undefined,
+              fields: fieldChanges(change.key, change.before, change.after),
               cascaded: change.cascaded ?? false,
             },
       ),
