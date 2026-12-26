@@ -1,5 +1,5 @@
 import { techLabel } from "../risk";
-import type { LoadedModel } from "./model";
+import type { LoadedModel } from "./portfolio";
 
 /** Human readable source / target names per initiative. */
 export function initiativeMappings(model: LoadedModel) {

@@ -44,6 +44,8 @@ async function open(options: { autoSeed: boolean }): Promise<DbHandle> {
       max: Number(process.env.DATABASE_POOL_SIZE ?? 10),
       connectionTimeoutMillis: 10_000,
     });
+    // Without a listener, losing an idle connection (database restart) would end the process.
+    pool.on("error", (error) => console.error(`[horizon-ea] Idle database connection lost: ${error.message}`));
     const db = drizzle(pool, { schema });
     handle = { db, kind: "postgres", close: () => pool.end() };
   } else {

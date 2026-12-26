@@ -4,6 +4,7 @@ import { z } from "zod";
 import { IMPORT_ORDER, RESOURCES, type ResourceKey } from "./api/resources";
 import type { Database } from "./db/client";
 import { clearDatabase } from "./db/seed";
+import { emitDataChange, type RecordChange } from "./events";
 import { techLabel } from "./risk";
 import { crossRules, parsePartial, zodIssues, type Issues } from "./validation";
 
@@ -13,7 +14,7 @@ export const SNAPSHOT_FORMAT = "horizon-ea";
 export const SNAPSHOT_VERSION = 1;
 
 /** Reference columns: the id column plus a human readable label column used in CSV files. */
-const REFERENCES: Partial<Record<ResourceKey, { field: string; label: string; target: ResourceKey }[]>> = {
+export const REFERENCES: Partial<Record<ResourceKey, { field: string; label: string; target: ResourceKey }[]>> = {
   asset: [{ field: "operatingSystemId", label: "operatingSystem", target: "technology" }],
   interface: [
     { field: "sourceApplicationId", label: "sourceApplication", target: "application" },
@@ -237,8 +238,14 @@ export async function importData(
           if (!records.get(ref.target)!.has(mapped)) issues[ref.field] = `Unknown ${ref.target} id "${rawId}"`;
           resolved = mapped;
         } else if (typeof label === "string" && label.trim() !== "") {
-          const matches = labelIndex.get(ref.target)?.get(squashLabel(label)) ?? [];
-          if (matches.length === 1) resolved = matches[0];
+          const targets = records.get(ref.target)!;
+          const asId = idMap.get(label.trim()) ?? label.trim();
+          const found = labelIndex.get(ref.target)?.get(squashLabel(label)) ?? [];
+          // "Redis" is the entry without a version when there is one, even next to "Redis 7".
+          const exact = found.filter((id) => squashLabel(rowLabel(ref.target, targets.get(id)!)) === squashLabel(label));
+          const matches = exact.length ? exact : found;
+          if (targets.has(asId)) resolved = asId; // an id in the label column
+          else if (matches.length === 1) resolved = matches[0];
           else issues[ref.label] = matches.length ? `"${label}" is ambiguous` : `Unknown ${ref.target} "${label}"`;
         } else if (ref.field in raw || ref.label in raw) {
           resolved = null;
@@ -261,7 +268,12 @@ export async function importData(
       if (!parsed.success) {
         const zIssues = zodIssues(parsed.error);
         // An unresolvable label already explains why the id is missing.
-        for (const ref of REFERENCES[key] ?? []) if (issues[ref.label]) delete zIssues[ref.field];
+        for (const ref of REFERENCES[key] ?? []) {
+          if (zIssues[ref.field] && !input[ref.field]) {
+            issues[ref.label] ??= "Required (name or id)";
+            delete zIssues[ref.field];
+          }
+        }
         Object.assign(issues, zIssues);
       }
       const data = (parsed.success ? parsed.data : {}) as Row;
@@ -311,5 +323,18 @@ export async function importData(
     }
   });
   report.applied = true;
+  const previous = new Map(IMPORT_ORDER.flatMap((key) => (existing[key] ?? []).map((row) => [String(row.id), row] as const)));
+  emitDataChange(
+    options.mode === "replace"
+      ? null
+      : ops.map(
+          (op): RecordChange => ({
+            key: op.key,
+            id: op.id,
+            before: previous.get(op.id),
+            after: records.get(op.key)!.get(op.id),
+          }),
+        ),
+  );
   return report;
 }

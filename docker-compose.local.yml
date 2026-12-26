@@ -18,3 +18,4 @@ services:
     environment:
       - DATABASE_URL=postgres://horizon:${SERVICE_PASSWORD_POSTGRES:-horizon}@db:5432/horizon
       - BASIC_AUTH_PASSWORD=${SERVICE_PASSWORD_LOGIN:-}
+      - MCP_TOKEN=${SERVICE_PASSWORD_MCP:-}

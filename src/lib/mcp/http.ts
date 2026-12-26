@@ -1,0 +1,63 @@
+import { createMcpHandler, type McpHttpHandler } from "@modelcontextprotocol/server";
+import { getDb } from "../db/client";
+import { onDataChange } from "../events";
+import { authorizeMcp } from "./auth";
+import { notifyClients } from "./resources";
+import { createHorizonServer } from "./server";
+
+const SCOPES = { read: ["read"], write: ["read", "write"] };
+
+declare global {
+  var __horizonMcpHandler: McpHttpHandler | undefined;
+}
+let handler: McpHttpHandler | undefined;
+
+/**
+ * Stateless Streamable HTTP: every request gets its own server instance, so any
+ * replica can answer it. Serves protocol revision 2026-07-28 and, from the same
+ * code, clients that still open with the 2025 `initialize` handshake.
+ */
+function getHandler(): McpHttpHandler {
+  if (handler) return handler;
+  handler = createMcpHandler(
+    ({ era, authInfo }) => createHorizonServer({ access: authInfo?.scopes.includes("write") ? "write" : "read", getDb }, era, "http"),
+    { onerror: (error) => console.error(`[horizon-ea] MCP: ${error.message}`) },
+  );
+  // Reaches clients subscribed on this process; clients on other replicas see the change on their next read.
+  const { notify } = handler;
+  onDataChange("mcp", (change) => notifyClients(change, { listChanged: () => notify.resourcesChanged(), updated: (uri) => notify.resourceUpdated(uri) }));
+
+  // Subscriptions are responses that never end by themselves. End them when the server
+  // stops, or it would wait for them, and after a hot reload, so that clients reconnect.
+  if (globalThis.__horizonMcpHandler) void globalThis.__horizonMcpHandler.close();
+  else for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => void globalThis.__horizonMcpHandler?.close());
+  return (globalThis.__horizonMcpHandler = handler);
+}
+
+/**
+ * Lets web pages call the endpoint. `*` is safe here: browsers do not combine it
+ * with cookies or a stored login, and authorizeMcp still refuses foreign origins
+ * that send no token.
+ */
+const CORS = { "Access-Control-Allow-Origin": "*" };
+const PREFLIGHT = {
+  ...CORS,
+  "Access-Control-Allow-Methods": "POST",
+  "Access-Control-Allow-Headers": "authorization, content-type, mcp-protocol-version, mcp-method, mcp-name",
+  "Access-Control-Max-Age": "86400",
+};
+
+export async function handleMcpRequest(request: Request): Promise<Response> {
+  if (process.env.MCP_ENABLED === "false") return Response.json({ error: "The MCP endpoint is disabled on this instance" }, { status: 404 });
+  // A preflight never carries credentials, so it is answered before the access check.
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: PREFLIGHT });
+
+  const access = authorizeMcp(request);
+  // The token itself is not passed on: nothing behind this point needs it.
+  const response =
+    access instanceof Response
+      ? access
+      : await getHandler().fetch(request, { authInfo: { token: "", clientId: `horizon-${access}`, scopes: SCOPES[access] } });
+  for (const [name, value] of Object.entries(CORS)) response.headers.set(name, value);
+  return response;
+}

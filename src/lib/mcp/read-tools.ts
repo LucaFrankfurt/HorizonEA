@@ -1,0 +1,409 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { ApiError } from "../api/records";
+import { buildDashboard, eolInUse, listEolEntries } from "../data/dashboard";
+import type { LoadedModel } from "../data/portfolio";
+import { addMonths } from "../dates";
+import type { Application, Asset, Initiative, Technology } from "../db/schema";
+import { interfaceDelta } from "../delta";
+import {
+  ARCHITECTURE_STATES,
+  ASSET_TYPES,
+  CRITICALITIES,
+  ENVIRONMENTS,
+  HOSTING_MODELS,
+  INITIATIVE_STATUSES,
+  INTEGRATION_PATTERNS,
+  LIFECYCLE_STATUSES,
+  MIGRATION_STRATEGIES,
+  STANDARDIZATION_STATUSES,
+  TECH_CATEGORIES,
+} from "../domain";
+import { eolStatus, SEVERITY_ORDER } from "../risk";
+import { guarded, loadContextModel, result, type McpContext } from "./context";
+import { findRecord, labelOf, rowsOf } from "./lookup";
+import {
+  applicationDetail,
+  applicationSummary,
+  assetDetail,
+  assetSummary,
+  initiativeDetail,
+  initiativeSummary,
+  interfaceView,
+  isOverdue,
+  initiativesFor,
+  paginate,
+  portfolioSummary,
+  technologyDetail,
+  technologySummary,
+} from "./views";
+
+const EOL_STATUSES = ["expired", "extended", "within6", "within12", "supported", "unknown"] as const;
+const RISK_LEVELS = ["critical", "high", "medium", "low", "none"] as const;
+const DELTAS = ["new", "removed", "modified", "unchanged"] as const;
+
+const EOL_HELP =
+  "EOL status relative to today: expired = past end of life, extended = only paid extended support left, within6 / within12 = ends within 6 / 6 to 12 months, supported, unknown = no date recorded";
+const DELTA_HELP =
+  "As-Is to To-Be delta: new = only in the target landscape, removed = only in the current one, modified = in both and changed by an open initiative, unchanged";
+
+const page = {
+  limit: z.number().int().min(1).max(200).default(50).describe("Maximum number of items to return"),
+  offset: z.number().int().min(0).default(0).describe("Items to skip; pass nextOffset of the previous page"),
+};
+/** Capped, because every word is compared with every record. */
+const MAX_QUERY = 200;
+const query = z.string().max(MAX_QUERY).optional().describe("Words that must all appear in the text fields (case-insensitive)");
+const domain = z.string().optional().describe("Exact business domain (case-insensitive)");
+
+const words = (text?: string) => (text ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+/** True when every word of the query occurs in one of the values. */
+const matchesText = (text: string | undefined, ...values: unknown[]) => {
+  const haystack = values.filter(Boolean).join(" ").toLowerCase();
+  return words(text).every((word) => haystack.includes(word));
+};
+const same = (filter: string | undefined, value: string | null) => filter === undefined || filter.trim().toLowerCase() === (value ?? "").toLowerCase();
+const equals = <T>(filter: T | undefined, value: T) => filter === undefined || filter === value;
+
+/** A typo in a free-text domain must not look like an empty result. */
+function assertDomain(model: LoadedModel, value: string | undefined) {
+  const domains = [...new Set(model.applications.map((a) => a.businessDomain))].sort();
+  if (value === undefined || domains.some((d) => same(value, d))) return;
+  throw new ApiError(404, `No application belongs to the business domain "${value}". Known domains: ${domains.join(", ") || "none"}`);
+}
+
+export function registerReadTools(server: McpServer, ctx: McpContext) {
+  const annotations = { readOnlyHint: true, openWorldHint: false };
+  const model = () => loadContextModel(ctx);
+
+  server.registerTool(
+    "get_portfolio_summary",
+    {
+      title: "Portfolio summary",
+      description:
+        "Overview of the whole landscape and the best first call: KPIs, business domains, distributions, the ten riskiest applications and the next ten end-of-life dates.",
+      annotations,
+    },
+    guarded(async () => result(portfolioSummary(await model()))),
+  );
+
+  server.registerTool(
+    "search",
+    {
+      title: "Search",
+      description: "Finds applications, technologies, assets, interfaces and initiatives by text when you do not know which collection a term belongs to.",
+      inputSchema: z.strictObject({ query: z.string().trim().min(1).max(MAX_QUERY).describe("Words that must all appear in the record"), limit: page.limit, offset: page.offset }),
+      annotations,
+    },
+    guarded(async ({ query: text, limit, offset }) => {
+      const m = await model();
+      const hits = (["application", "technology", "asset", "initiative", "interface"] as const).flatMap((key) =>
+        rowsOf(m, key)
+          .filter((row) => matchesText(text, labelOf(key, row), row.description, row.owner, row.vendor, row.businessDomain, row.location, row.notes, row.dataFlow, row.protocol, row.riskNotes))
+          .map((row) => ({ type: key, id: row.id, name: labelOf(key, row), description: row.description ?? row.notes ?? row.dataFlow ?? null })),
+      );
+      // Records whose name matches come first; the order within both groups is stable.
+      const inName = (hit: (typeof hits)[number]) => (matchesText(text, hit.name) ? 0 : 1);
+      return result(paginate(hits.sort((a, b) => inName(a) - inName(b)), { limit, offset }));
+    }),
+  );
+
+  server.registerTool(
+    "list_applications",
+    {
+      title: "List applications",
+      description: `Applications with owner, lifecycle, delta and computed risk. ${DELTA_HELP}.`,
+      inputSchema: z.strictObject({
+        query,
+        businessDomain: domain,
+        criticality: z.enum(CRITICALITIES).optional(),
+        lifecycleStatus: z.enum(LIFECYCLE_STATUSES).optional(),
+        architectureState: z.enum(ARCHITECTURE_STATES).optional(),
+        hostingModel: z.enum(HOSTING_MODELS).optional(),
+        delta: z.enum(DELTAS).optional().describe(DELTA_HELP),
+        minRiskLevel: z.enum(["critical", "high", "medium", "low"]).optional().describe("Only applications at this risk level or worse"),
+        sortBy: z.enum(["name", "risk"]).default("name").describe("risk = highest score first"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      assertDomain(m, args.businessDomain);
+      const rows = m.applications
+        .filter(
+          (a) =>
+            matchesText(args.query, a.name, a.description, a.owner, a.businessDomain) &&
+            same(args.businessDomain, a.businessDomain) &&
+            equals(args.criticality, a.criticality) &&
+            equals(args.lifecycleStatus, a.lifecycleStatus) &&
+            equals(args.architectureState, a.architectureState) &&
+            equals(args.hostingModel, a.hostingModel),
+        )
+        .map((a) => applicationSummary(m, a))
+        .filter((a) => equals(args.delta, a.delta) && (!args.minRiskLevel || SEVERITY_ORDER[a.riskLevel] >= SEVERITY_ORDER[args.minRiskLevel]));
+      if (args.sortBy === "risk") rows.sort((a, b) => b.riskScore - a.riskScore);
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_application",
+    {
+      title: "Get application",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces and initiatives, with the ids of all linked records. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses.",
+      inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
+      annotations,
+    },
+    guarded(async ({ application }) => {
+      const m = await model();
+      return result(applicationDetail(m, findRecord(m, "application", application) as unknown as Application));
+    }),
+  );
+
+  server.registerTool(
+    "list_technologies",
+    {
+      title: "List technologies",
+      description: `Technology catalog with lifecycle dates, standardization status and the number of applications using each entry. ${EOL_HELP}.`,
+      inputSchema: z.strictObject({
+        query,
+        category: z.enum(TECH_CATEGORIES).optional(),
+        standardizationStatus: z.enum(STANDARDIZATION_STATUSES).optional(),
+        eolStatus: z.enum(EOL_STATUSES).optional().describe(EOL_HELP),
+        inUse: z.boolean().optional().describe("true = used by at least one application, false = unused"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const rows = m.technologies
+        .filter(
+          (t) =>
+            matchesText(args.query, t.name, t.version, t.vendor, t.notes) &&
+            equals(args.category, t.category) &&
+            equals(args.standardizationStatus, t.standardizationStatus),
+        )
+        .map((t) => technologySummary(m, t))
+        .filter((t) => equals(args.eolStatus, t.eolStatus) && (args.inUse === undefined || args.inUse === t.applicationCount > 0));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_technology",
+    {
+      title: "Get technology",
+      description: "One technology with its lifecycle dates and every application, asset and initiative that depends on it. Shows who is affected by its end of life.",
+      inputSchema: z.strictObject({ technology: z.string().min(1).describe('Name with version, e.g. "PostgreSQL 17", or id') }),
+      annotations,
+    },
+    guarded(async ({ technology }) => {
+      const m = await model();
+      return result(technologyDetail(m, findRecord(m, "technology", technology) as unknown as Technology));
+    }),
+  );
+
+  server.registerTool(
+    "list_assets",
+    {
+      title: "List IT assets",
+      description: "Servers, clusters, cloud accounts, network devices and storage with their platform, end of support and number of hosted applications.",
+      inputSchema: z.strictObject({
+        query,
+        assetType: z.enum(ASSET_TYPES).optional(),
+        environment: z.enum(ENVIRONMENTS).optional(),
+        eolStatus: z.enum(EOL_STATUSES).optional().describe(`Status of the asset itself, not of its operating system. ${EOL_HELP}`),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const rows = m.assets
+        .filter(
+          (a) =>
+            matchesText(args.query, a.name, a.description, a.owner, a.location) &&
+            equals(args.assetType, a.assetType) &&
+            equals(args.environment, a.environment) &&
+            equals(args.eolStatus, eolStatus(a.eolDate, m.today)),
+        )
+        .map((a) => assetSummary(m, a));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_asset",
+    {
+      title: "Get IT asset",
+      description: "One IT asset with its platform, end of support and the applications that run on it.",
+      inputSchema: z.strictObject({ asset: z.string().min(1).describe("Asset name or id") }),
+      annotations,
+    },
+    guarded(async ({ asset }) => {
+      const m = await model();
+      return result(assetDetail(m, findRecord(m, "asset", asset) as unknown as Asset));
+    }),
+  );
+
+  server.registerTool(
+    "list_interfaces",
+    {
+      title: "List interfaces",
+      description: "Interfaces (data flows) between applications. Filter by application to see everything connected to it.",
+      inputSchema: z.strictObject({
+        query,
+        application: z.string().optional().describe("Name or id; matches the source or the target"),
+        integrationPattern: z.enum(INTEGRATION_PATTERNS).optional(),
+        architectureState: z.enum(ARCHITECTURE_STATES).optional(),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const appId = args.application ? findRecord(m, "application", args.application).id : undefined;
+      const rows = m.interfaces
+        .filter(
+          (i) =>
+            matchesText(args.query, i.name, i.dataFlow, i.protocol, i.description) &&
+            (appId === undefined || i.sourceApplicationId === appId || i.targetApplicationId === appId) &&
+            equals(args.integrationPattern, i.integrationPattern) &&
+            equals(args.architectureState, i.architectureState),
+        )
+        .map((i) => interfaceView(m, i));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "list_initiatives",
+    {
+      title: "List initiatives",
+      description: "Transformation initiatives with strategy, status, dates, budget and phase progress, ordered by target date.",
+      inputSchema: z.strictObject({
+        query,
+        status: z.enum(INITIATIVE_STATUSES).optional(),
+        strategy: z.enum(MIGRATION_STRATEGIES).optional(),
+        overdue: z.boolean().optional().describe("true = open and past the target date"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const rows = m.initiatives
+        .filter(
+          (i) =>
+            matchesText(args.query, i.name, i.description, i.owner, i.riskNotes) &&
+            equals(args.status, i.status) &&
+            equals(args.strategy, i.strategy) &&
+            equals(args.overdue, isOverdue(m, i)),
+        )
+        .map((i) => initiativeSummary(m, i));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_initiative",
+    {
+      title: "Get initiative",
+      description: "One initiative with its As-Is to To-Be mappings (items) and phases, including their ids.",
+      inputSchema: z.strictObject({ initiative: z.string().min(1).describe("Initiative name or id") }),
+      annotations,
+    },
+    guarded(async ({ initiative }) => {
+      const m = await model();
+      return result(initiativeDetail(m, findRecord(m, "initiative", initiative) as unknown as Initiative));
+    }),
+  );
+
+  server.registerTool(
+    "get_eol_report",
+    {
+      title: "End-of-life report",
+      description: "Technologies, assets and applications that are past their end of life or reach it within a horizon, earliest first, with the number of affected applications. date is the end of standard support; extendedSupportEndDate shows when paid support for a technology ends. Call get_technology or get_asset for the affected applications and their criticality.",
+      inputSchema: z.strictObject({
+        months: z.number().int().min(1).max(120).default(12).describe("Look ahead this many months"),
+        kind: z.enum(["technology", "asset", "application"]).optional(),
+        includePast: z.boolean().default(true).describe("Include dates that have already passed"),
+        inUseOnly: z.boolean().default(true).describe("Leave out technologies and assets that no operational application (lifecycleStatus Active or Phase-Out, not Planned) depends on"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const until = addMonths(m.today, args.months);
+      const rows = listEolEntries(m).filter(
+        (e) => e.date <= until && (args.includePast || e.date >= m.today) && equals(args.kind, e.kind) && (!args.inUseOnly || eolInUse(e)),
+      );
+      const extended = new Map(m.technologies.map((t) => [t.id, t.extendedSupportEndDate]));
+      const { items, ...paging } = paginate(rows, args);
+      return result({ today: m.today, until, ...paging, items: items.map((e) => (e.kind === "technology" ? { ...e, extendedSupportEndDate: extended.get(e.id) ?? null } : e)) });
+    }),
+  );
+
+  server.registerTool(
+    "get_risk_report",
+    {
+      title: "Risk report",
+      description:
+        "Operational applications (lifecycleStatus Active or Phase-Out, not Planned; use list_applications for those) with risk findings, highest score first, including the reason for every finding. Score = severity weights (critical 10, high 5, medium 2, low 1) times criticality (Tier 1 = 3, Tier 2 = 2, Tier 3 = 1).",
+      inputSchema: z.strictObject({
+        minLevel: z.enum(["critical", "high", "medium", "low"]).default("low").describe("Only applications at this risk level or worse"),
+        businessDomain: domain,
+        ...page,
+        limit: page.limit.default(20), // every finding is spelled out, so rows are long
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      assertDomain(m, args.businessDomain);
+      const { today, radar } = buildDashboard(m);
+      const rows = radar.filter((r) => SEVERITY_ORDER[r.level] >= SEVERITY_ORDER[args.minLevel] && same(args.businessDomain, r.businessDomain));
+      const levels = Object.fromEntries(RISK_LEVELS.slice(0, 4).map((level) => [level, rows.filter((r) => r.level === level).length]));
+      return result({ today, levels, ...paginate(rows, args) });
+    }),
+  );
+
+  server.registerTool(
+    "compare_states",
+    {
+      title: "Compare As-Is and To-Be",
+      description: `What changes between the current and the target landscape: introduced, decommissioned and modified applications with the open initiatives behind each one, and the number of interfaces that change. An empty initiatives list means that no open initiative delivers the change. For the interfaces call list_interfaces with architectureState To-Be (new) or As-Is (removed). ${DELTA_HELP}.`,
+      inputSchema: z.strictObject({ businessDomain: domain }),
+      annotations,
+    },
+    guarded(async ({ businessDomain }) => {
+      const m = await model();
+      assertDomain(m, businessDomain);
+      const scope = m.applications.filter((a) => same(businessDomain, a.businessDomain));
+      const scopeIds = new Set(scope.map((a) => a.id));
+      const interfaces = m.interfaces.filter((i) => scopeIds.has(i.sourceApplicationId) || scopeIds.has(i.targetApplicationId));
+      const applications = (delta: (typeof DELTAS)[number]) =>
+        scope
+          .filter((a) => m.deltas.get(a.id) === delta)
+          .map((a) => ({ id: a.id, name: a.name, businessDomain: a.businessDomain, lifecycleStatus: a.lifecycleStatus, initiatives: openInitiatives(m, a.id, delta) }));
+      const flows = (delta: (typeof DELTAS)[number]) => interfaces.filter((i) => interfaceDelta(i) === delta).length;
+      const unchanged = scope.filter((a) => m.deltas.get(a.id) === "unchanged").length;
+      return result({
+        applications: { new: applications("new"), removed: applications("removed"), modified: applications("modified"), unchangedCount: unchanged },
+        interfaceCounts: { new: flows("new"), removed: flows("removed"), unchanged: flows("unchanged") },
+      });
+    }),
+  );
+}
+
+/**
+ * Names of the open initiatives behind a change. Replacing a technology explains
+ * why an application is modified, but not why it is introduced or decommissioned.
+ */
+const openInitiatives = (m: LoadedModel, applicationId: string, delta: (typeof DELTAS)[number]) =>
+  initiativesFor(m, applicationId)
+    .filter((i) => i.status !== "Completed" && (i.via === "application" || delta === "modified"))
+    .map((i) => i.name);

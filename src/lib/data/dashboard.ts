@@ -1,6 +1,6 @@
 import { addMonths } from "../dates";
 import { eolStatus, highRiskDependencies, isOperational, techLabel, type RiskLevel } from "../risk";
-import type { LoadedModel } from "./model";
+import type { LoadedModel } from "./portfolio";
 
 export interface EolEntry {
   kind: "technology" | "asset" | "application";
@@ -22,10 +22,9 @@ export interface RadarEntry {
   findings: { severity: string; message: string }[];
 }
 
-export function buildDashboard(model: LoadedModel) {
+/** Every dated end of life in the portfolio (technologies, assets, operational applications), earliest first. */
+export function listEolEntries(model: LoadedModel): EolEntry[] {
   const { today } = model;
-  const in6 = addMonths(today, 6);
-  const in12 = addMonths(today, 12);
   const operationalApps = model.applications.filter(isOperational);
   const operationalIds = new Set(operationalApps.map((a) => a.id));
 
@@ -81,10 +80,21 @@ export function buildDashboard(model: LoadedModel) {
     });
   }
   eolEntries.sort((a, b) => a.date.localeCompare(b.date));
+  return eolEntries;
+}
 
+/** Whether something operational is affected by the date. */
+export const eolInUse = (e: EolEntry) => e.kind === "application" || e.impactedApplications > 0;
+
+export function buildDashboard(model: LoadedModel) {
+  const { today } = model;
+  const in6 = addMonths(today, 6);
+  const in12 = addMonths(today, 12);
+  const operationalApps = model.applications.filter(isOperational);
+
+  const eolEntries = listEolEntries(model);
   const upcoming = eolEntries.filter((e) => e.date >= today && e.date <= in12);
-  const inUse = (e: EolEntry) => e.kind === "application" || e.impactedApplications > 0;
-  const pastEolInUse = eolEntries.filter((e) => e.date < today && inUse(e) && e.kind !== "application");
+  const pastEolInUse = eolEntries.filter((e) => e.date < today && eolInUse(e) && e.kind !== "application");
 
   const dependencies = highRiskDependencies(model, model.risks);
 
@@ -121,8 +131,8 @@ export function buildDashboard(model: LoadedModel) {
       phaseOutApplications: model.applications.filter((a) => a.lifecycleStatus === "Phase-Out").length,
       plannedApplications: model.applications.filter((a) => a.lifecycleStatus === "Planned").length,
       totalApplications: model.applications.length,
-      eolWithin6: upcoming.filter((e) => e.date <= in6 && inUse(e)).length,
-      eolWithin12: upcoming.filter((e) => inUse(e)).length,
+      eolWithin6: upcoming.filter((e) => e.date <= in6 && eolInUse(e)).length,
+      eolWithin12: upcoming.filter((e) => eolInUse(e)).length,
       pastEolInUse: pastEolInUse.length,
       activeInitiatives: model.initiatives.filter((i) => i.status === "In Progress").length,
       blockedInitiatives: model.initiatives.filter((i) => i.status === "Blocked").length,
@@ -131,7 +141,7 @@ export function buildDashboard(model: LoadedModel) {
       criticalDependencies: dependencies.filter((d) => d.severity === "critical").length,
       applicationsAtRisk: radar.filter((r) => r.level === "critical" || r.level === "high").length,
     },
-    upcomingEol: upcoming.filter(inUse),
+    upcomingEol: upcoming.filter(eolInUse),
     pastEolInUse,
     radar,
     dependencies,

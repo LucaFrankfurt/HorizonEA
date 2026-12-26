@@ -1,0 +1,429 @@
+import assert from "node:assert/strict";
+import { after, afterEach, before, describe, it } from "node:test";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+
+process.env.PGLITE_DATA_DIR = "memory://";
+delete process.env.DATABASE_URL;
+delete process.env.SEED_DEMO_DATA;
+for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED"]) delete process.env[name];
+
+const { getDb } = await import("../src/lib/db/client");
+const { handleMcpRequest } = await import("../src/lib/mcp/http");
+const { seedDatabase } = await import("../src/lib/db/seed");
+const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
+const { RESOURCES } = await import("../src/lib/api/resources");
+const { REFERENCES } = await import("../src/lib/import-export");
+const { FIELD_DESCRIPTIONS } = await import("../src/lib/mcp/schemas");
+
+type Json = Record<string, unknown>;
+const URL_ = "http://localhost:3000/api/mcp";
+
+async function connect(options: { mode?: "auto" | "legacy"; headers?: Record<string, string> } = {}) {
+  const client = new Client({ name: "test", version: "1.0.0" }, { versionNegotiation: { mode: options.mode ?? "auto" } });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(URL_), {
+      fetch: (url, init) => handleMcpRequest(new Request(url, init)),
+      requestInit: { headers: options.headers },
+    }),
+  );
+  return client;
+}
+
+/** Calls a tool, checks that text and structured content agree, and returns the data. */
+async function call(client: Client, name: string, args: Json = {}) {
+  const res = await client.callTool({ name, arguments: args });
+  const text = (res.content as { type: string; text: string }[])[0].text;
+  if (res.isError && !res.structuredContent) throw new Error(text);
+  assert.deepEqual(JSON.parse(text), res.structuredContent);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return res.structuredContent as any;
+}
+
+const post = (headers: Record<string, string> = {}) =>
+  handleMcpRequest(
+    new Request(URL_, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    }),
+  );
+const toolNames = async (res: Response) => {
+  const body = await res.text();
+  const message = JSON.parse(body.startsWith("{") ? body : body.split("\n").find((line) => line.startsWith("data: "))!.slice(6));
+  return (message.result.tools as { name: string }[]).map((tool) => tool.name);
+};
+
+describe("MCP server", () => {
+  let client: Client;
+  before(async () => {
+    client = await connect();
+  });
+  after(async () => {
+    await client.close();
+    await (await globalThis.__horizonDb)?.close();
+  });
+
+  describe("protocol", () => {
+    for (const mode of ["auto", "legacy"] as const) {
+      it(`serves tools, resources and prompts to ${mode === "auto" ? "2026-07-28" : "2025-era"} clients`, async () => {
+        const c = await connect({ mode });
+        assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
+        assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
+        assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
+        assert.equal((await c.listTools()).tools.length, 34);
+        assert.equal((await c.listPrompts()).prompts.length, 4);
+        assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
+        assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
+        await c.close();
+      });
+    }
+
+    it("describes every tool, argument and field", async () => {
+      const { tools } = await client.listTools();
+      for (const tool of tools) {
+        assert.ok(tool.description && tool.annotations, tool.name);
+        if (!/^(create|update)_/.test(tool.name)) continue;
+        for (const [field, schema] of Object.entries(tool.inputSchema.properties ?? {})) {
+          assert.ok((schema as Json).description && !String((schema as Json).description).includes("undefined"), `${tool.name}.${field}`);
+        }
+      }
+      for (const [key, resource] of Object.entries(RESOURCES)) {
+        const references = REFERENCES[resource.key] ?? [];
+        const fields = Object.keys(resource.schema.shape).map((f) => references.find((r) => r.field === f)?.label ?? f);
+        assert.deepEqual(Object.keys(FIELD_DESCRIPTIONS[resource.key]).sort(), fields.sort(), key);
+      }
+    });
+
+    it("marks reads as read-only and deletes as destructive", async () => {
+      const { tools } = await client.listTools();
+      for (const { name, annotations } of tools) {
+        const reads = /^(get|list|search|compare)/.test(name);
+        assert.equal(annotations?.readOnlyHint, reads, name);
+        if (!reads) assert.equal(annotations?.destructiveHint, !name.startsWith("create_"), name);
+        if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete)_/.test(name), name);
+      }
+    });
+  });
+
+  describe("read tools", () => {
+    it("filters and pages lists", async () => {
+      const first = await call(client, "list_applications", { limit: 10 });
+      assert.deepEqual([first.total, first.returned, first.nextOffset], [30, 10, 10]);
+      const last = await call(client, "list_applications", { limit: 10, offset: 20 });
+      assert.deepEqual([last.returned, last.nextOffset], [10, null]);
+      const risky = await call(client, "list_applications", { minRiskLevel: "critical", sortBy: "risk", limit: 200 });
+      assert.ok(risky.total > 0 && risky.items.every((a: Json) => a.riskLevel === "critical"));
+      assert.deepEqual(risky.items.map((a: { riskScore: number }) => a.riskScore), risky.items.map((a: { riskScore: number }) => a.riskScore).sort((a: number, b: number) => b - a));
+    });
+
+    it("returns one record by name or id with everything linked to it", async () => {
+      const app = await call(client, "get_application", { application: "sap ecc 6.0" });
+      assert.equal(app.name, "SAP ECC 6.0");
+      assert.ok(app.technologies.length && app.interfaces.length && app.risk.findings.length);
+      assert.deepEqual(await call(client, "get_application", { application: app.id }), app);
+      const tech = await call(client, "get_technology", { technology: app.technologies[0].name });
+      assert.ok(tech.applications.some((a: Json) => a.id === app.id && a.linkId === app.technologies[0].linkId));
+    });
+
+    it("explains lookups that fail", async () => {
+      await assert.rejects(call(client, "get_application", { application: "SAP" }), /No application found for "SAP"\. Did you mean: .*SAP ECC 6\.0/);
+      await assert.rejects(call(client, "list_applications", { businessDomain: "Nope" }), /Known domains: .*Finance/);
+      await assert.rejects(call(client, "list_applications", { criticality: "Tier 9" }), /criticality/);
+    });
+
+    it("searches across collections and reports on EOL, risk and delta", async () => {
+      const hits = await call(client, "search", { query: "postgresql" });
+      assert.equal(hits.items[0].type, "technology");
+      const eol = await call(client, "get_eol_report", { months: 24, includePast: false });
+      assert.ok(eol.total > 0 && eol.items.every((e: { date: string }) => e.date >= eol.today && e.date <= eol.until));
+      const risk = await call(client, "get_risk_report", { minLevel: "high" });
+      assert.equal(risk.total, risk.levels.critical + risk.levels.high);
+      const delta = await call(client, "compare_states");
+      const { applications } = delta;
+      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 30);
+    });
+  });
+
+  describe("regressions found in review", () => {
+    const tech = (name: string, version = "") => call(client, "create_technology", { name, version, category: "Database" });
+    const remove = (collection: string, record: string) => call(client, "delete_record", { collection, record, confirm: true });
+
+    it("never writes to a similar record when the exact one is gone", async () => {
+      await tech("Zeta");
+      await tech("Zeta", "7");
+      await remove("technologies", "Zeta");
+      await assert.rejects(remove("technologies", "Zeta"), /No technology found for "Zeta"\. Did you mean: Zeta 7\?/);
+      await assert.rejects(call(client, "update_technology", { record: "Zeta", vendor: "X" }), /No technology found/);
+      assert.equal((await call(client, "get_technology", { technology: "Zeta" })).version, "7", "reads may use the name alone");
+      await remove("technologies", "Zeta 7");
+    });
+
+    it("lets identical labels be told apart by id, and clears a version", async () => {
+      const { created } = await tech("Zeta", "4");
+      await tech("Zeta 4");
+      await assert.rejects(call(client, "get_technology", { technology: "Zeta 4" }), new RegExp(`matches 2 technologies: .*id ${created.id}`));
+      await call(client, "update_technology", { record: created.id, version: null });
+      assert.equal((await call(client, "get_technology", { technology: created.id })).version, "");
+      await remove("technologies", "Zeta");
+      await remove("technologies", "Zeta 4");
+    });
+
+    it("rejects unknown and oversized arguments instead of ignoring them", async () => {
+      await assert.rejects(call(client, "get_eol_report", { criticality: "Tier 1" }), /criticality/);
+      await assert.rejects(call(client, "delete_record", { collection: "applications", record: "SAP ECC 6.0", confirm: true, dryRun: true }), /dryRun/);
+      assert.equal((await call(client, "get_application", { application: "SAP ECC 6.0" })).name, "SAP ECC 6.0");
+      await assert.rejects(call(client, "search", { query: "e ".repeat(5000) }), /200/);
+      await assert.rejects(call(client, "create_initiative", { name: "X", strategy: "Retire", budget: "450000" }), /budget: .*expected number/);
+    });
+
+    it("finds impossible values in the dry run and names the row and the tool's field", async () => {
+      const issues = async (data: Json) => {
+        const res = await client.callTool({ name: "import_records", arguments: { data } });
+        return (res.structuredContent as { errors: { row: number; issues: Json }[] }).errors;
+      };
+      assert.deepEqual(await issues({ initiatives: [{ name: "X", strategy: "Retire", targetDate: "2027-02-30" }] }), [
+        { resource: "initiatives", row: 1, issues: { targetDate: "This date does not exist" } },
+      ]);
+      assert.deepEqual((await issues({ interfaces: [{ name: "X", sourceApplication: "SAP ECC 6.0" }] }))[0].issues, { targetApplication: "Required (name or id)" });
+      await assert.rejects(call(client, "import_records", { data: {} }), /Nothing to import/);
+      await assert.rejects(call(client, "update_application", { record: "SAP ECC 6.0", goLiveDate: "2027-02-30" }), /goLiveDate: This date does not exist/);
+    });
+
+    it("accepts ids and unversioned names as references in imports", async () => {
+      const sap = await call(client, "get_application", { application: "SAP ECC 6.0" });
+      await tech("Zeta");
+      await tech("Zeta", "7");
+      const link = { application: sap.id, technology: "Zeta" };
+      assert.equal((await call(client, "import_records", { data: { "application-technologies": [link] }, dryRun: false })).applied, true);
+      const linked = (await call(client, "get_technology", { technology: "Zeta" })).applications;
+      assert.deepEqual(linked.map((a: Json) => a.name), ["SAP ECC 6.0"]);
+      const preview = await call(client, "delete_record", { collection: "application-technologies", record: linked[0].linkId });
+      assert.equal(preview.record.name, "SAP ECC 6.0 → Zeta");
+      await remove("technologies", "Zeta");
+      await remove("technologies", "Zeta 7");
+    });
+
+    it("says why an initiative covers an application, and hides no gap", async () => {
+      const { created } = await call(client, "create_application", { name: "Old Portal", businessDomain: "Test", lifecycleStatus: "Phase-Out", architectureState: "As-Is" });
+      await call(client, "create_application_technology", { application: "Old Portal", technology: ".NET Framework 4.6.1" });
+      const { initiatives } = await call(client, "get_application", { application: "Old Portal" });
+      assert.ok(initiatives.length && initiatives.every((i: { via: string }) => i.via === "technology .NET Framework 4.6.1"));
+      const { applications } = await call(client, "compare_states", { businessDomain: "Test" });
+      assert.deepEqual(applications.removed.map((a: Json) => a.initiatives), [[]], "nothing decommissions it");
+      const all = await call(client, "compare_states");
+      assert.ok(all.applications.modified.every((a: { initiatives: string[] }) => a.initiatives.length), "every modification is explained");
+      await remove("applications", created.id);
+    });
+
+    it("hides internals and logs once when the database fails", async () => {
+      const db = await getDb();
+      const logged: unknown[] = [];
+      const original = console.error;
+      await db.execute("alter table applications rename column owner to owner_x");
+      console.error = (...args: unknown[]) => void logged.push(args);
+      try {
+        for (const request of [
+          () => client.listResources(),
+          () => client.getPrompt({ name: "assess_application", arguments: { application: "SAP" } }),
+          () => client.complete({ ref: { type: "ref/prompt", name: "assess_application" }, argument: { name: "application", value: "s" } }),
+          () => call(client, "list_applications"),
+        ]) {
+          await assert.rejects(request(), (error: Error) => /Unexpected server error/.test(error.message) && !/select/i.test(error.message));
+        }
+      } finally {
+        console.error = original;
+        await db.execute("alter table applications rename column owner_x to owner");
+      }
+      assert.equal(logged.length, 4);
+    });
+  });
+
+  describe("write tools", () => {
+    it("creates, updates, links and deletes with references by name", async () => {
+      const { created } = await call(client, "create_application", { name: "Pricing Engine", businessDomain: "Finance", architectureState: "To-Be" });
+      assert.equal(created.criticality, "Tier 2", "defaults apply");
+      const link = await call(client, "create_application_technology", { application: "Pricing Engine", technology: "PostgreSQL 17", usage: "Database" });
+      assert.equal(link.created.technology, "PostgreSQL 17");
+      await call(client, "create_interface", { name: "Prices", sourceApplication: "Pricing Engine", targetApplication: "SAP ECC 6.0" });
+
+      const { updated } = await call(client, "update_application", { record: "pricing engine", owner: "Team Pricing", criticality: "Tier 1" });
+      assert.deepEqual([updated.owner, updated.criticality, updated.architectureState], ["Team Pricing", "Tier 1", "To-Be"], "other fields are kept");
+      assert.equal((await call(client, "update_application", { record: created.id, owner: null })).updated.owner, null);
+
+      const preview = await call(client, "delete_record", { collection: "applications", record: "Pricing Engine" });
+      assert.equal(preview.deleted, false);
+      assert.deepEqual([preview.alsoDeleted.interfaces.count, preview.alsoDeleted["application-technologies"].count], [1, 1]);
+      assert.equal((await call(client, "get_application", { application: "Pricing Engine" })).id, created.id, "a preview deletes nothing");
+      assert.equal((await call(client, "delete_record", { collection: "applications", record: "Pricing Engine", confirm: true })).deleted, true);
+      await assert.rejects(call(client, "get_application", { application: "Pricing Engine" }), /No application found/);
+      assert.equal((await listRecords(await getDb(), "interface", [["q", "Prices"]])).length, 0, "the cascade ran as announced");
+    });
+
+    it("applies the same validation as the REST API", async () => {
+      await assert.rejects(call(client, "create_application", { name: "SAP ECC 6.0", businessDomain: "Finance" }), /already exists/);
+      await assert.rejects(call(client, "create_application", { name: "X" }), /businessDomain/);
+      await assert.rejects(call(client, "create_application", { name: "X", businessDomain: "Finance", colour: "red" }), /colour/);
+      await assert.rejects(call(client, "create_interface", { name: "Loop", sourceApplication: "SAP ECC 6.0", targetApplication: "SAP ECC 6.0" }), /targetApplication: Source and target must be different/);
+      await assert.rejects(call(client, "update_application", { record: "SAP ECC 6.0", goLiveDate: "2030-01-01", plannedEolDate: "2020-01-01" }), /plannedEolDate/);
+      await assert.rejects(call(client, "update_application", { record: "SAP ECC 6.0" }), /at least one field/);
+    });
+
+    it("clears an asset platform and announces it as unlinked when the technology goes", async () => {
+      await call(client, "create_technology", { name: "TestOS", version: "1", category: "Operating System" });
+      await call(client, "create_asset", { name: "test-host", assetType: "Server", operatingSystem: "TestOS 1" });
+      const preview = await call(client, "delete_record", { collection: "technologies", record: "TestOS 1", confirm: true });
+      assert.deepEqual(preview.unlinked.assets.records, ["test-host"]);
+      assert.equal((await call(client, "get_asset", { asset: "test-host" })).operatingSystem, null);
+      await call(client, "delete_record", { collection: "assets", record: "test-host", confirm: true });
+    });
+
+    it("imports in bulk, dry run first, all or nothing", async () => {
+      const data = {
+        applications: [{ name: "Bulk A", businessDomain: "Finance" }, { name: "Bulk B", businessDomain: "Finance" }],
+        interfaces: [{ name: "Bulk flow", sourceApplication: "Bulk A", targetApplication: "Bulk B" }],
+      };
+      const dry = await call(client, "import_records", { data });
+      assert.deepEqual([dry.dryRun, dry.applied, dry.summary.application.created], [true, false, 2]);
+      await assert.rejects(call(client, "get_application", { application: "Bulk A" }), /No application found/);
+      assert.equal((await call(client, "import_records", { data, dryRun: false })).applied, true);
+      assert.equal((await call(client, "get_application", { application: "Bulk A" })).interfaces[0].partner, "Bulk B");
+
+      const failed = await client.callTool({ name: "import_records", arguments: { data: { applications: [{ name: "Bulk C" }] }, dryRun: false } });
+      assert.equal(failed.isError, true);
+      assert.match(JSON.stringify(failed.structuredContent), /businessDomain/);
+      await assert.rejects(call(client, "import_records", { data: { applications: [{ name: "Bulk C", domain: "Finance" }] } }), /Unknown fields.*domain/);
+      for (const record of ["Bulk A", "Bulk B"]) await call(client, "delete_record", { collection: "applications", record, confirm: true });
+    });
+  });
+
+  describe("resources, prompts and completion", () => {
+    it("reads records, the dashboard, the guide and CSV exports", async () => {
+      const { resources } = await client.listResources();
+      assert.equal(resources.length, 2 + 30 + 12, "guide, dashboard, applications, initiatives");
+      const listed = resources.find((r) => r.name === "SAP ECC 6.0")!;
+      const text = async (uri: string) => ((await client.readResource({ uri })).contents[0] as { text: string }).text;
+      assert.equal(JSON.parse(await text(listed.uri)).name, "SAP ECC 6.0");
+      assert.equal(await text("horizon://applications/SAP%20ECC%206.0"), await text(listed.uri), "names work in URIs");
+      assert.ok(JSON.parse(await text("horizon://dashboard")).kpis);
+      const guide = await text("horizon://data-model");
+      for (const value of ["`businessDomain`", "Tier 1, Tier 2, Tier 3", "critical 10"]) assert.ok(guide.includes(value), value);
+      assert.match(await text("horizon://export/interfaces"), /^id,name,sourceApplicationId,sourceApplication,/);
+      await assert.rejects(client.readResource({ uri: "horizon://applications/nope" }), { code: -32602, message: /Resource not found/ });
+      await assert.rejects(client.readResource({ uri: "horizon://export/nope" }), { code: -32602 });
+    });
+
+    it("completes names and fills prompts", async () => {
+      const { completion } = await client.complete({ ref: { type: "ref/prompt", name: "assess_application" }, argument: { name: "application", value: "sap" } });
+      assert.ok(completion.values.includes("SAP ECC 6.0"));
+      const domains = await client.complete({ ref: { type: "ref/prompt", name: "target_state_gaps" }, argument: { name: "businessDomain", value: "fin" } });
+      assert.deepEqual(domains.completion.values, ["Finance & Controlling"]);
+      const byTemplate = await client.complete({ ref: { type: "ref/resource", uri: "horizon://technologies/{record}" }, argument: { name: "record", value: "postgresql" } });
+      assert.ok(byTemplate.completion.values.includes("PostgreSQL 17"));
+
+      const prompt = await client.getPrompt({ name: "assess_application", arguments: { application: "SAP ECC 6.0" } });
+      assert.equal(prompt.messages[0].content.type, "resource");
+      await assert.rejects(client.getPrompt({ name: "assess_application", arguments: { application: "nope" } }), { code: -32602 });
+      assert.match(JSON.stringify(await client.getPrompt({ name: "eol_review" })), /next 12 months/);
+      assert.match(JSON.stringify(await client.getPrompt({ name: "target_state_gaps", arguments: { businessDomain: "Finance" } })), /Finance/);
+    });
+
+    it("notifies subscribers about changes made outside MCP", async () => {
+      const sap = await call(client, "get_application", { application: "SAP ECC 6.0" });
+      const uri = `horizon://applications/${sap.id}`;
+      const updated: string[] = [];
+      let listChanged = 0;
+      const c = await connect();
+      c.setNotificationHandler("notifications/resources/updated", (n) => void updated.push(n.params.uri));
+      c.setNotificationHandler("notifications/resources/list_changed", () => void listChanged++);
+      const byName = "horizon://applications/SAP%20ECC%206.0";
+      const subscription = await c.listen({ resourcesListChanged: true, resourceSubscriptions: [uri, byName, "horizon://export/interfaces", "horizon://dashboard"] });
+
+      const db = await getDb();
+      const app = await createRecord(db, "application", { name: "Event App", businessDomain: "Finance" });
+      await createRecord(db, "interface", { name: "Event flow", sourceApplicationId: app.id, targetApplicationId: sap.id });
+      const received = async (count: number) => {
+        for (let i = 0; i < 100 && updated.length < count; i++) await new Promise((r) => setTimeout(r, 10));
+        return updated.splice(0).sort();
+      };
+      const afterCreate = await received(4);
+      assert.equal(listChanged, 1, "only the new application changes the list");
+      assert.deepEqual(afterCreate, [uri, "horizon://dashboard", "horizon://dashboard", "horizon://export/interfaces"].sort());
+      await updateRecord(db, "application", sap.id, { owner: "New owner" });
+      assert.deepEqual(await received(3), [uri, byName, "horizon://dashboard"].sort());
+      await subscription.close();
+      await c.close();
+      await seedDatabase(db, { reset: true });
+    });
+  });
+
+  describe("access control", () => {
+    afterEach(() => {
+      for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED"]) delete process.env[name];
+    });
+    const basic = (user: string, password: string) => ({ authorization: `Basic ${Buffer.from(`${user}:${password}`).toString("base64")}` });
+    const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+    it("is open only while no credential is configured", async () => {
+      assert.equal((await post()).status, 200);
+      for (const [name, value] of [["BASIC_AUTH_PASSWORD", "pw"], ["MCP_TOKEN", "rw"], ["MCP_READ_TOKEN", "ro"]]) {
+        process.env[name] = value;
+        for (const headers of [{}, bearer("wrong"), bearer(""), basic("admin", "wrong")]) {
+          const res = await post(headers);
+          assert.equal(res.status, 401, `${name} with ${JSON.stringify(headers)}`);
+          assert.match(res.headers.get("www-authenticate") ?? "", /^Bearer/);
+        }
+        delete process.env[name];
+      }
+    });
+
+    it("gives the read token no tool that changes data", async () => {
+      process.env.MCP_TOKEN = "rw";
+      process.env.MCP_READ_TOKEN = "ro";
+      process.env.BASIC_AUTH_PASSWORD = "pw";
+      const read = await toolNames(await post(bearer("ro")));
+      assert.equal(read.length, 14);
+      assert.ok(read.every((name) => /^(get|list|search|compare)/.test(name)));
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 34);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 34);
+
+      const reader = await connect({ headers: bearer("ro") });
+      assert.match(reader.getInstructions() ?? "", /read-only/);
+      await assert.rejects(reader.callTool({ name: "create_application", arguments: { name: "X", businessDomain: "Y" } }));
+      assert.equal((await listRecords(await getDb(), "application", [["name", "X"]])).length, 0);
+      await reader.close();
+    });
+
+    it("never accepts one credential in place of another", async () => {
+      process.env.MCP_TOKEN = "rw";
+      process.env.BASIC_AUTH_PASSWORD = "pw";
+      for (const headers of [bearer("pw"), basic("admin", "rw"), { authorization: "rw" }]) assert.equal((await post(headers)).status, 401);
+    });
+
+    it("rejects foreign browser origins unless a token proves the caller", async () => {
+      assert.equal((await post({ origin: "https://evil.example" })).status, 403);
+      assert.equal((await post({ origin: "null" })).status, 403);
+      assert.equal((await post({ origin: "http://localhost:6274" })).status, 200);
+      process.env.MCP_ALLOWED_ORIGINS = "https://tools.example.com, other.example.com";
+      assert.equal((await post({ origin: "https://tools.example.com" })).status, 200);
+      assert.equal((await post({ origin: "https://other.example.com" })).status, 200);
+      process.env.BASIC_AUTH_PASSWORD = "pw";
+      process.env.MCP_TOKEN = "rw";
+      assert.equal((await post({ origin: "https://evil.example", ...basic("admin", "pw") })).status, 403, "browsers attach Basic credentials by themselves");
+      assert.equal((await post({ origin: "https://evil.example", ...bearer("rw") })).status, 200);
+    });
+
+    it("answers browser preflights without credentials, and nothing more", async () => {
+      process.env.MCP_TOKEN = "rw";
+      const res = await handleMcpRequest(new Request(URL_, { method: "OPTIONS", headers: { origin: "https://tools.example.com" } }));
+      assert.deepEqual([res.status, res.headers.get("access-control-allow-origin"), res.headers.get("access-control-allow-credentials")], [204, "*", null]);
+      for (const name of ["authorization", "mcp-protocol-version", "mcp-method", "mcp-name"]) assert.ok(res.headers.get("access-control-allow-headers")!.includes(name));
+      assert.equal((await post({ origin: "https://tools.example.com" })).status, 401);
+      assert.equal((await post(bearer("rw"))).headers.get("access-control-allow-origin"), "*");
+    });
+
+    it("can be switched off", async () => {
+      process.env.MCP_ENABLED = "false";
+      assert.equal((await post()).status, 404);
+    });
+  });
+});
