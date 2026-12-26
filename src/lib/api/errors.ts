@@ -26,6 +26,7 @@ export function toApiError(error: unknown): ApiError {
     case "23514":
       return new ApiError(422, "The record violates a data integrity rule");
     case "22P02": // invalid text representation
+    case "22021": // character the database cannot store
     case "22003": // number out of range
     case "22007": // invalid date format
     case "22008": // date out of range

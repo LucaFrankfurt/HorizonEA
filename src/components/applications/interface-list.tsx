@@ -23,8 +23,8 @@ export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; ap
     return <p className="py-6 text-center text-sm text-muted-foreground">No interfaces in this architecture state.</p>;
   }
   const groups = [
-    { title: "Outbound (provides data to)", items: visible.filter((r) => r.outbound) },
-    { title: "Inbound (consumes data from)", items: visible.filter((r) => !r.outbound) },
+    { title: "Outbound (calls or sends to)", items: visible.filter((r) => r.outbound) },
+    { title: "Inbound (called by or receives from)", items: visible.filter((r) => !r.outbound) },
   ];
   return (
     <div className="flex flex-col gap-4">

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ImportExportPanel, type CollectionInfo } from "@/components/import-export/import-export-panel";
 import { PageHeader } from "@/components/layout/page-header";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { IMPORT_ORDER, RESOURCES } from "@/lib/api/resources";
 import { loadModel } from "@/lib/data/model";
 import { csvColumns } from "@/lib/import-export";
@@ -26,6 +26,13 @@ export default async function ImportExportPage() {
       <Card className="mt-4">
         <CardHeader>
           <CardTitle>REST API</CardTitle>
+          <CardDescription>
+            Described for tools and code generators in the{" "}
+            <a href="/api/openapi.json" target="_blank" className="font-medium text-primary underline-offset-4 hover:underline">
+              OpenAPI document
+            </a>
+            . Lists take filters, <code>sort</code>, <code>limit</code> and <code>offset</code>.
+          </CardDescription>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-x-8 gap-y-1 font-mono text-xs text-muted-foreground lg:grid-cols-2">
           {IMPORT_ORDER.map((k) => (
@@ -35,7 +42,7 @@ export default async function ImportExportPage() {
           ))}
           <p>GET /api/export · GET /api/export/:collection?format=csv|json</p>
           <p>POST /api/import (multipart or JSON, mode=merge|replace, dryRun)</p>
-          <p>GET /api/dashboard · GET /api/health</p>
+          <p>GET /api/dashboard · GET /api/impact · GET /api/health</p>
           <p>POST /api/demo-data[?empty=1]</p>
         </CardContent>
       </Card>

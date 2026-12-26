@@ -56,8 +56,8 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
   },
   interface: {
     name: "Interface name, e.g. Order events",
-    sourceApplication: "Application that provides or sends the data",
-    targetApplication: "Application that receives the data; must differ from the source",
+    sourceApplication: "Application that calls the other one (Synchronous API) or sends the data (all other patterns)",
+    targetApplication: "Application that is called or receives the data; must differ from the source",
     dataFlow: "What is transferred",
     protocol: "Protocol, e.g. REST/HTTPS, Kafka, SFTP",
     integrationPattern: "Integration pattern",

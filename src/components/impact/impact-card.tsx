@@ -1,0 +1,123 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { Fragment, useState } from "react";
+import { CriticalityBadge, LifecycleBadge, StateBadge } from "@/components/badges";
+import { useViewMode } from "@/components/layout/view-mode";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { VIEW_MODES, visibleInMode } from "@/lib/delta";
+import type { ArchitectureState } from "@/lib/domain";
+import { impactInView, type AffectedApplication, type ImpactStep, type Landscape } from "@/lib/impact";
+
+/** Rows shown before "Show all". */
+const PREVIEW = 8;
+
+export const PossibleBadge = () => (
+  <Badge tone="gray" title="A step on the path only may be a dependency, e.g. a shared database or an asset outside production">
+    Possibly
+  </Badge>
+);
+
+export const stepsAway = (distance: number) => (distance === 1 ? "Directly affected" : `${distance} steps away`);
+
+/** Why the next one is affected; an asset on the way speaks for itself. */
+function reason({ via, name }: ImpactStep) {
+  if (via === "platform") return null;
+  if (via === "interface") return name;
+  return `${via === "usage" ? "uses" : "runs on"} it${name ? ` (${name})` : ""}`;
+}
+
+function Path({ steps }: { steps: ImpactStep[] }) {
+  const parts = steps.flatMap((step, i) => [
+    { text: reason(step), title: step.integrationPattern, between: false },
+    { text: i < steps.length - 1 ? step.to.name : null, title: null, between: true },
+  ]);
+  return (
+    <span className="flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs text-muted-foreground">
+      {(steps[0].via === "interface" || steps[0].via === "platform") && "via"}
+      {parts
+        .filter((part) => part.text)
+        .map((part, i) => (
+          <Fragment key={i}>
+            {i > 0 && <ArrowRight className="size-3 shrink-0" aria-hidden />}
+            <span title={part.title ?? undefined} className={part.between ? "font-medium text-foreground" : undefined}>
+              {part.text}
+            </span>
+          </Fragment>
+        ))}
+    </span>
+  );
+}
+
+/** Answers "what breaks if this goes away?" for the landscape chosen in the header. */
+export function ImpactCard({
+  noun,
+  impact,
+  state = "Both",
+  className,
+}: {
+  noun: string;
+  impact: Record<Landscape, AffectedApplication[]>;
+  /** Architecture state of an application; technologies and assets have none. */
+  state?: ArchitectureState;
+  className?: string;
+}) {
+  const { mode } = useViewMode();
+  const [all, setAll] = useState(false);
+  const rows = impactInView(mode, (landscape) => impact[landscape]);
+  const shown = all ? rows : rows.slice(0, PREVIEW);
+  const critical = rows.filter((row) => row.criticality === "Tier 1").length;
+  const distances = [...new Set(shown.map((row) => row.distance))];
+
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>Impact{rows.length > 0 && ` (${rows.length})`}</CardTitle>
+        <CardDescription>
+          Applications affected if this {noun} goes away, directly or through others
+          {critical > 0 && `; ${critical} of them ${critical === 1 ? "is" : "are"} Tier 1`}. {VIEW_MODES.find((m) => m.value === mode)!.label}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {rows.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            {visibleInMode(state, mode) ? `No application depends on this ${noun}.` : `This ${noun} is not part of this architecture state.`}
+          </p>
+        )}
+        {distances.map((distance) => (
+          <div key={distance}>
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{stepsAway(distance)}</p>
+            <ul className="divide-y rounded-lg border">
+              {shown
+                .filter((row) => row.distance === distance)
+                .map((row) => (
+                  <li key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                    <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+                      <Link href={`/applications/${row.id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
+                        {row.name}
+                      </Link>
+                      <Path steps={row.path} />
+                    </span>
+                    <span className="flex flex-wrap gap-1">
+                      {!row.certain && <PossibleBadge />}
+                      <CriticalityBadge value={row.criticality} />
+                      <LifecycleBadge value={row.lifecycleStatus} />
+                      {mode === "delta" && <StateBadge value={row.state} />}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
+        {rows.length > PREVIEW && (
+          <Button variant="outline" size="sm" className="w-fit" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${rows.length}`}
+          </Button>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

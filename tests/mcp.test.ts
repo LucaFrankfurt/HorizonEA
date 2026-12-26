@@ -70,7 +70,7 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 40);
+        assert.equal((await c.listTools()).tools.length, 41);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
         assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
@@ -97,7 +97,7 @@ describe("MCP server", () => {
     it("marks reads as read-only and deletes as destructive", async () => {
       const { tools } = await client.listTools();
       for (const { name, annotations } of tools) {
-        const reads = /^(get|list|search|compare)/.test(name);
+        const reads = /^(get|list|search|compare|analyze)/.test(name);
         assert.equal(annotations?.readOnlyHint, reads, name);
         if (!reads) assert.equal(annotations?.destructiveHint, !name.startsWith("create_"), name);
         if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete)_/.test(name), name);
@@ -123,6 +123,17 @@ describe("MCP server", () => {
       assert.deepEqual(await call(client, "get_application", { application: app.id }), app);
       const tech = await call(client, "get_technology", { technology: app.technologies[0].name });
       assert.ok(tech.applications.some((a: Json) => a.id === app.id && a.linkId === app.technologies[0].linkId));
+    });
+
+    it("analyses the impact of an application, asset or technology by name", async () => {
+      const sap = await call(client, "analyze_impact", { application: "SAP ECC 6.0", limit: 5 });
+      assert.deepEqual([sap.start.name, sap.state, sap.total, sap.returned, sap.nextOffset], ["SAP ECC 6.0", "As-Is", 12, 5, 5]);
+      assert.ok(sap.items.every((a: Json) => a.distance === 1 && a.certain && (a.path as Json[]).length === 1));
+      const kafka = await call(client, "analyze_impact", { technology: "Apache Kafka", architectureState: "To-Be" });
+      assert.ok(kafka.items.some((a: Json) => a.name === "Event Streaming Platform"));
+      await assert.rejects(call(client, "analyze_impact", { application: "SAP ECC 6.0", asset: "EKS-PROD-01" }), /exactly one/);
+      await assert.rejects(call(client, "analyze_impact"), /exactly one/);
+      await assert.rejects(call(client, "analyze_impact", { asset: "Nope" }), /No asset found/);
     });
 
     it("explains lookups that fail", async () => {
@@ -381,10 +392,10 @@ describe("MCP server", () => {
       process.env.MCP_READ_TOKEN = "ro";
       process.env.BASIC_AUTH_PASSWORD = "pw";
       const read = await toolNames(await post(bearer("ro")));
-      assert.equal(read.length, 14);
-      assert.ok(read.every((name) => /^(get|list|search|compare)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 40);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 40);
+      assert.equal(read.length, 15);
+      assert.ok(read.every((name) => /^(get|list|search|compare|analyze)/.test(name)));
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 41);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 41);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);

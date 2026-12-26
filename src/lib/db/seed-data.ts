@@ -245,6 +245,7 @@ const I = (
   direction: InterfaceDirection = "Unidirectional",
 ): SeedInterface => ({ name, source, target, dataFlow, protocol, integrationPattern, architectureState, direction });
 
+/** Source and target follow the integration pattern: caller → called, or sender → receiver (see `../impact`). */
 export const seedInterfaces: SeedInterface[] = [
   // Current state
   I("Customer master sync", "Siebel CRM", "SAP ECC 6.0", "Accounts, contacts, credit limits", "SOAP/HTTPS", "Synchronous API", "As-Is", "Bidirectional"),
@@ -264,7 +265,7 @@ export const seedInterfaces: SeedInterface[] = [
   I("Bank statements & payments", "Treasury Management", "SAP ECC 6.0", "Payment files, bank statements", "SFTP (camt.053 / pain.001)", "File Transfer", "As-Is", "Bidirectional"),
   I("Carrier invoices (EDI)", "Supplier Portal", "Integration Hub (BizTalk)", "Carrier invoices", "AS2 / EDIFACT", "File Transfer", "As-Is"),
   I("Fleet positions batch", "Fleet Management", "FreightMaster TMS", "Vehicle positions, ETAs", "SFTP batch (hourly)", "File Transfer", "As-Is"),
-  I("Intranet news feed", "Legacy Intranet", "Corporate Website", "Press releases", "RSS", "Synchronous API", "As-Is"),
+  I("Intranet news feed", "Corporate Website", "Legacy Intranet", "Press releases", "RSS", "Synchronous API", "As-Is"),
 
   // Unchanged in both states
   I("Customer APIs", "Customer Portal", "API Gateway", "Bookings, quotes, documents", "REST/HTTPS", "Synchronous API", "Both"),
@@ -272,8 +273,8 @@ export const seedInterfaces: SeedInterface[] = [
   I("Driver APIs", "Mobile Driver App", "API Gateway", "Proof of delivery, scans", "REST/HTTPS", "Synchronous API", "Both"),
   I("Fleet APIs", "API Gateway", "Fleet Management", "Vehicle status", "REST/HTTPS", "Synchronous API", "Both"),
   I("Route plans", "Route Optimization Engine", "Fleet Management", "Optimised routes", "gRPC", "Synchronous API", "Both"),
-  I("Workforce SSO", "Identity Provider", "ServiceNow ITSM", "SAML assertions", "SAML 2.0", "Synchronous API", "Both"),
-  I("Customer SSO", "Identity Provider", "Customer Portal", "OIDC tokens", "OpenID Connect", "Synchronous API", "Both"),
+  I("Workforce SSO", "ServiceNow ITSM", "Identity Provider", "SAML assertions", "SAML 2.0", "Synchronous API", "Both"),
+  I("Customer SSO", "Customer Portal", "Identity Provider", "OIDC tokens", "OpenID Connect", "Synchronous API", "Both"),
 
   // Target state
   I("Customer & order events", "Salesforce Sales Cloud", "Event Streaming Platform", "Accounts, orders", "Kafka (Avro)", "Event Streaming", "To-Be"),

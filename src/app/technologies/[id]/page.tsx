@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CriticalityBadge, EolBadge, InitiativeStatusBadge, LifecycleBadge, RiskBadge, StandardBadge, StrategyBadge } from "@/components/badges";
+import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { TechnologyHeaderActions } from "@/components/technologies/technology-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +10,7 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_DESCRIPTIONS } from "@/lib/domain";
 import { loadModel } from "@/lib/data/model";
+import { impactByLandscape } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -188,6 +190,8 @@ export default async function TechnologyDetailPage({ params }: Props) {
             )}
           </CardContent>
         </Card>
+
+        <ImpactCard noun="technology" impact={impactByLandscape(model, { type: "technology", id: tech.id })} className={hosts.length > 0 ? "xl:col-span-3" : "xl:col-span-2"} />
       </div>
     </>
   );

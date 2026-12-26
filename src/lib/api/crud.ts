@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authorize } from "../auth/request";
 import { getDb } from "../db/client";
-import { ApiError, createRecord, deleteRecord, getRecord, listRecords, toApiError, updateRecord, type Row } from "./records";
+import { ApiError, createRecord, deleteRecord, getRecord, listPage, toApiError, updateRecord, type Page, type Row } from "./records";
 import type { ResourceKey } from "./resources";
 
 export { ApiError, toApiError } from "./records";
@@ -45,12 +45,29 @@ function expectedRevisions(req: NextRequest): number[] | undefined {
   return header.split(",").map((tag) => Number(/^(?:W\/)?"(\d+)"$/.exec(tag.trim())?.[1] ?? Number.NaN));
 }
 
-/** Builds `GET` (list with optional column filters) and `POST` handlers for a collection. */
+/**
+ * The number of matching records, and links to the neighbouring pages (RFC 8288).
+ * They are relative, because behind a proxy the server does not know its own address.
+ */
+function pageHeaders({ pathname, searchParams }: URL, { total, limit, offset }: Page): Record<string, string> {
+  const link = (rel: string, to: number) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("offset", String(to));
+    return `<${pathname}?${params}>; rel="${rel}"`;
+  };
+  const links = [];
+  if (limit !== undefined && offset > 0) links.push(link("first", 0), link("prev", Math.max(0, Math.min(offset, total) - limit)));
+  if (limit !== undefined && offset + limit < total) links.push(link("next", offset + limit));
+  return { "X-Total-Count": String(total), ...(links.length ? { Link: links.join(", ") } : {}) };
+}
+
+/** Builds `GET` (list with filters, sorting and paging) and `POST` handlers for a collection. */
 export function collectionHandlers(key: ResourceKey) {
   async function GET(req: NextRequest) {
     try {
       await authorize(req, "viewer");
-      return json(await listRecords(await getDb(), key, req.nextUrl.searchParams));
+      const page = await listPage(await getDb(), key, req.nextUrl.searchParams);
+      return json(page.rows, { headers: pageHeaders(req.nextUrl, page) });
     } catch (error) {
       return errorResponse(error);
     }

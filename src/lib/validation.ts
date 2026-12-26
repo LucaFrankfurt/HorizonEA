@@ -37,7 +37,7 @@ const optionalDate = z.preprocess(
     .nullable(),
 );
 /** Largest value of a PostgreSQL integer column. */
-const MAX_INT = 2_147_483_647;
+export const MAX_INT = 2_147_483_647;
 const optionalInt = z.preprocess(
   (v) => {
     const b = blankToNull(v);
@@ -55,7 +55,7 @@ const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)),
  * Enum that accepts case / punctuation variations, e.g. "tier1", "on premises", "AS-IS".
  * Blank values (empty CSV cells) count as "not supplied" so the default applies.
  */
-function looseEnum<const T extends readonly [string, ...string[]]>(values: T, fallback?: T[number]) {
+export function looseEnum<const T extends readonly [string, ...string[]]>(values: T, fallback?: T[number]) {
   const lookup = new Map(values.map((v) => [squash(v), v]));
   const inner = z.preprocess(
     (v) => (typeof v === "string" ? (lookup.get(squash(v)) ?? v.trim()) : v),
