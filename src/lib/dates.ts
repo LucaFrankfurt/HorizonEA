@@ -59,14 +59,15 @@ export function relativeFromToday(iso: string, today: string): string {
   return days > 0 ? `in ${text}` : `${text} ago`;
 }
 
-export const isISODate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parseISO(value));
+/** True for an existing calendar day; `2027-02-30` is not one. */
+export const isISODate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(parseISO(value)) && toISO(parseISO(value)) === value;
 
 /** Normalises loosely formatted dates from CSV/JSON (e.g. `2027-1-5`, `2027-01-05T00:00:00Z`). */
 export function normalizeDate(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   if (!text) return null;
-  const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ]\d{2}:.*)?$/);
   if (match) {
     return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`;
   }

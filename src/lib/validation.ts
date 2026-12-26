@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { normalizeDate } from "./dates";
+import { isISODate, normalizeDate } from "./dates";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
@@ -28,8 +28,14 @@ const requiredText = (max = 200) => z.string({ error: "Required" }).trim().min(1
 const optionalText = (max = 4000) => z.preprocess(blankToNull, z.string().trim().max(max).nullable());
 const optionalDate = z.preprocess(
   (v) => normalizeDate(v),
-  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use the format YYYY-MM-DD").nullable(),
+  z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, { error: "Use the format YYYY-MM-DD", abort: true })
+    .refine(isISODate, "This date does not exist")
+    .nullable(),
 );
+/** Largest value of a PostgreSQL integer column. */
+const MAX_INT = 2_147_483_647;
 const optionalInt = z.preprocess(
   (v) => {
     const b = blankToNull(v);
@@ -37,7 +43,7 @@ const optionalInt = z.preprocess(
     if (typeof b === "string") return Number(b.replace(/[\s,_']/g, ""));
     return b;
   },
-  z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").nullable(),
+  z.number({ error: "Must be a number" }).int("Must be a whole number").min(0, "Must be ≥ 0").max(MAX_INT, `Must be ≤ ${MAX_INT}`).nullable(),
 );
 const id = z.guid("Must be a valid id");
 const optionalId = z.preprocess(blankToNull, id.nullable());
@@ -148,7 +154,7 @@ export const initiativePhaseSchema = z.object({
   startDate: optionalDate,
   endDate: optionalDate,
   status: looseEnum(PHASE_STATUSES, "Planned"),
-  sortOrder: z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int()).default(0),
+  sortOrder: z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0),
 });
 
 // ---------------------------------------------------------------------------
@@ -203,8 +209,9 @@ export function parsePartial(schema: z.ZodObject, input: Record<string, unknown>
   const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
   const data = Object.fromEntries(
     Object.entries(result.data as Record<string, unknown>).filter(
-      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) is treated as "not supplied"
-      ([key, value]) => key in input && !(isBlank(input[key]) && value !== null),
+      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) is treated as "not supplied",
+      // while one that stays blank clears the field
+      ([key, value]) => key in input && !(isBlank(input[key]) && !isBlank(value)),
     ),
   );
   return { success: true as const, data };
