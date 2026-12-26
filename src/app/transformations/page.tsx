@@ -15,7 +15,7 @@ export default async function TransformationsPage() {
     <>
       <PageHeader
         title="Transformations"
-        description="Migration initiatives moving the landscape from As-Is to To-Be. Drag cards between columns to update their status."
+        description="Migration initiatives moving the landscape from As-Is to To-Be."
       >
         <SubNav items={TRANSFORMATION_TABS} active="/transformations" />
       </PageHeader>

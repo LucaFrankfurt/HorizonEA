@@ -8,7 +8,9 @@
 | --- | --- |
 | ![Landscape map](docs/screenshots/landscape-delta.jpg) | ![Kanban board](docs/screenshots/transformations-board.jpg) |
 
-![Lifecycle timeline](docs/screenshots/lifecycle-timeline.jpg)
+| Lifecycle timeline | Business capability map |
+| --- | --- |
+| ![Lifecycle timeline](docs/screenshots/lifecycle-timeline.jpg) | ![Capability map](docs/screenshots/capabilities.jpg) |
 
 ---
 
