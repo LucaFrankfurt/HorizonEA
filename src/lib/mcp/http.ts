@@ -25,7 +25,7 @@ function getHandler(): McpHttpHandler {
     },
     { onerror: (error) => console.error(`[horizon-ea] MCP: ${error.message}`) },
   );
-  // Reaches clients subscribed on this process; clients on other replicas see the change on their next read.
+  // Changes made by other replicas arrive here as well, see src/lib/events.ts.
   const { notify } = handler;
   onDataChange("mcp", (change) => notifyClients(change, { listChanged: () => notify.resourcesChanged(), updated: (uri) => notify.resourceUpdated(uri) }));
 
@@ -41,7 +41,7 @@ function getHandler(): McpHttpHandler {
  * with cookies or a stored login, and authorizeMcp still refuses foreign origins
  * that send no token.
  */
-const CORS = { "Access-Control-Allow-Origin": "*" };
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "WWW-Authenticate" };
 const PREFLIGHT = {
   ...CORS,
   "Access-Control-Allow-Methods": "POST",
@@ -54,7 +54,7 @@ export async function handleMcpRequest(request: Request): Promise<Response> {
   // A preflight never carries credentials, so it is answered before the access check.
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: PREFLIGHT });
 
-  const principal = authorizeMcp(request);
+  const principal = await authorizeMcp(request);
   // The token itself is not passed on: nothing behind this point needs it.
   const response =
     principal instanceof Response

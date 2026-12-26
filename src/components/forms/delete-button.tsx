@@ -4,6 +4,7 @@ import { Loader2, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,7 +21,7 @@ import { api } from "@/lib/client-api";
 /** Architecture records stay in the change history; accounts, tokens and webhooks do not. */
 const isRecord = (url: string) => /^\/api\/(applications|technologies|assets|interfaces|initiatives|capabilities|(application|initiative)-[a-z]+)\//.test(url);
 
-/** Confirmed DELETE against `url`; redirects to `redirectTo` or refreshes the current page. */
+/** Confirmed DELETE against `url`; redirects to `redirectTo` or refreshes the current page. Hidden from people who may only read. */
 export function DeleteButton({
   url,
   name,
@@ -35,6 +36,7 @@ export function DeleteButton({
   compact?: boolean;
 }) {
   const router = useRouter();
+  const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -53,6 +55,7 @@ export function DeleteButton({
     }
   }
 
+  if (!canEdit) return null;
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>

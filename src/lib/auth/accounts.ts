@@ -1,0 +1,92 @@
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { ApiError } from "../api/errors";
+import type { Database } from "../db/client";
+import { users, type User } from "../db/schema";
+import type { Role } from "../domain";
+import { authSettings, type OidcSettings } from "./config";
+import { hashPassword, verifyPassword } from "./passwords";
+import { SignInError } from "./sign-in-errors";
+import { countAttempt, forgetAttempts } from "./throttle";
+
+/** Failed sign-ins allowed within 15 minutes, per account and per network address. */
+const MAX_PER_ACCOUNT = 5;
+const MAX_PER_ADDRESS = 50;
+
+export const hasEmail = (email: string) => eq(sql`lower(${users.email})`, email.trim().toLowerCase());
+
+/** Creates the admin from ADMIN_EMAIL, once: as soon as there is any account the variables have no effect. */
+export async function ensureFirstAdmin(db: Database) {
+  const settings = authSettings();
+  if (settings.mode !== "accounts" || !settings.firstAdmin) return;
+  if ((await db.select({ id: users.id }).from(users).limit(1)).length) return;
+  const { email, password } = settings.firstAdmin;
+  // Without a password the account waits for a single sign-on with this address.
+  await db
+    .insert(users)
+    .values({ email, name: "Admin", role: "admin", passwordHash: password ? await hashPassword(password) : null })
+    .onConflictDoNothing();
+}
+
+export async function signInWithPassword(db: Database, email: string, password: string, address: string): Promise<User> {
+  const account = `account:${email.trim().toLowerCase()}`;
+  const network = `address:${address}`;
+  countAttempt(network, MAX_PER_ADDRESS); // first, so that a blocked address cannot block the accounts of others
+  countAttempt(account, MAX_PER_ACCOUNT);
+  await ensureFirstAdmin(db);
+  const [user] = await db.select().from(users).where(hasEmail(email));
+  if (!(await verifyPassword(password, user?.active ? user.passwordHash : null))) throw new ApiError(401, "E-mail address or password is wrong");
+  forgetAttempts(account);
+  forgetAttempts(network);
+  const [signedIn] = await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id)).returning();
+  return signedIn;
+}
+
+/** Who the identity provider says somebody is. */
+export interface Identity {
+  issuer: string;
+  subject: string;
+  email?: string;
+  emailVerified: boolean;
+  name?: string;
+  /** Role according to the provider; undefined when it says nothing about it. */
+  role?: Role;
+}
+
+const byIdentity = ({ issuer, subject }: Identity) => and(eq(users.oidcIssuer, issuer), eq(users.oidcSubject, subject));
+
+export const findByIdentity = async (db: Database, identity: Identity): Promise<User | undefined> => (await db.select().from(users).where(byIdentity(identity)))[0];
+
+/**
+ * The account of somebody who signed in at the identity provider, created on the
+ * first visit. The provider's id decides who it is. An address links to an account
+ * that an admin prepared, but only if the provider has verified it: anyone could
+ * otherwise claim the address of somebody else.
+ */
+export async function signInWithIdentity(db: Database, identity: Identity, oidc: OidcSettings): Promise<User> {
+  await ensureFirstAdmin(db);
+  let user = await findByIdentity(db, identity);
+  if (!user) {
+    const { issuer: oidcIssuer, subject: oidcSubject, email } = identity;
+    if (!email) throw new SignInError("email_missing");
+    if (identity.emailVerified) {
+      [user] = await db.update(users).set({ oidcIssuer, oidcSubject }).where(and(hasEmail(email), isNull(users.oidcSubject))).returning();
+    }
+    if (!user) {
+      await db
+        .insert(users)
+        .values({ email, name: identity.name ?? email, role: identity.role ?? oidc.defaultRole, oidcIssuer, oidcSubject })
+        .onConflictDoNothing();
+      user = await findByIdentity(db, identity); // also finds the account a parallel request has just created
+      if (!user) throw new SignInError("email_taken");
+    }
+  }
+  if (!user.active) throw new SignInError("inactive");
+  const [signedIn] = await db
+    .update(users)
+    .set({ lastLoginAt: new Date(), name: identity.name ?? user.name, role: identity.role ?? user.role })
+    .where(eq(users.id, user.id))
+    .returning();
+  return signedIn;
+}
+
+export const hasLocalAccounts = async (db: Database) => (await db.select({ id: users.id }).from(users).where(isNotNull(users.passwordHash)).limit(1)).length > 0;

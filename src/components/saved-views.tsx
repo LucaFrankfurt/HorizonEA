@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { useViewMode } from "@/components/layout/view-mode";
 import { VIEW_PAGES } from "@/components/layout/view-pages";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ export function SavedViews() {
   const path = usePathname();
   const router = useRouter();
   const { mode } = useViewMode();
+  const canEdit = useHasRole("editor");
   const search = useSearchString();
   const [views, setViews] = useState<SavedView[] | null>(null);
   const [saving, setSaving] = useState(false);
@@ -82,9 +84,11 @@ export function SavedViews() {
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Content align="end" sideOffset={4} className="z-50 max-h-96 w-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
-            <Menu.Item className={ITEM} onSelect={() => setSaving(true)}>
-              <Bookmark className="size-4 text-muted-foreground" /> Save this view…
-            </Menu.Item>
+            {canEdit && (
+              <Menu.Item className={ITEM} onSelect={() => setSaving(true)}>
+                <Bookmark className="size-4 text-muted-foreground" /> Save this view…
+              </Menu.Item>
+            )}
             <Menu.Item className={ITEM} onSelect={copyLink}>
               <Link2 className="size-4 text-muted-foreground" /> Copy link to this view
             </Menu.Item>
@@ -96,9 +100,11 @@ export function SavedViews() {
                 <Menu.Item className={`${ITEM} min-w-0 flex-1`} onSelect={() => router.push(`${view.path}?${view.query}`)}>
                   <span className="truncate">{view.name}</span>
                 </Menu.Item>
-                <Menu.Item className={ITEM} aria-label={`Delete view ${view.name}`} title={`Delete view ${view.name}`} onSelect={() => remove(view)}>
-                  <Trash2 className="size-4 text-muted-foreground" />
-                </Menu.Item>
+                {canEdit && (
+                  <Menu.Item className={ITEM} aria-label={`Delete view ${view.name}`} title={`Delete view ${view.name}`} onSelect={() => remove(view)}>
+                    <Trash2 className="size-4 text-muted-foreground" />
+                  </Menu.Item>
+                )}
               </div>
             ))}
           </Menu.Content>

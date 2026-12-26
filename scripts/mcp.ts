@@ -29,7 +29,7 @@ async function main() {
   const principal = { id: null, name: "MCP (stdio)", role: access === "read" ? ("viewer" as const) : ("admin" as const), source: "mcp" as const };
   const handle = serveStdio(({ era }) => {
     const server = createHorizonServer({ access, getDb: async () => database.db, principal }, era, "stdio");
-    // Covers changes made through this process; the app itself runs in another one.
+    // With PostgreSQL this includes the changes made through the app.
     onDataChange("mcp", (change) =>
       notifyClients(change, {
         listChanged: () => server.sendResourceListChanged(),

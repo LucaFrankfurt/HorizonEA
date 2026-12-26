@@ -4,6 +4,7 @@ import { ArrowRight, CalendarSearch, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { api } from "@/lib/client-api";
@@ -24,6 +25,7 @@ export function EolLookupButton({ ids, size }: { ids?: string[]; size?: "sm" }) 
   const [error, setError] = useState<string | null>(null);
   const [proposals, setProposals] = useState<EolProposal[] | null>(null);
   const [accepted, setAccepted] = useState<Set<string>>(new Set());
+  const canEdit = useHasRole("editor");
 
   const by = (status: EolProposal["status"]) => proposals?.filter((p) => p.status === status) ?? [];
   const changed = by("changed");
@@ -70,6 +72,7 @@ export function EolLookupButton({ ids, size }: { ids?: string[]; size?: "sm" }) 
       return next;
     });
 
+  if (!canEdit) return null;
   return (
     <Dialog
       open={open}

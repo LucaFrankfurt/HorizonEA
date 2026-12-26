@@ -7,13 +7,18 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
  * Filters, sorting and similar settings live in the address bar, so that a view
  * survives a reload, the back button and being sent to a colleague.
  *
- * Changes take effect at once and reach the address bar a moment later: browsers
- * limit how often a page may change it, and typing would exceed that.
+ * Changes take effect at once and normally reach the address bar right away.
+ * Safari allows 100 of them in 30 seconds, so long typing is collected: after a
+ * burst, one change per interval. Next.js drops a navigation that is under way
+ * when the address changes, so a waiting change is written before a click or
+ * Enter can start one.
  */
-const WRITE_DELAY_MS = 100;
+const WRITE_INTERVAL_MS = 400;
+const BURST = 10;
 
 let draft: { path: string; search: string } | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let recentWrites: number[] = [];
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
@@ -23,11 +28,24 @@ function write(search: string) {
   draft = { path: window.location.pathname, search };
   notify();
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    const next = draft;
-    draft = null;
-    if (next && next.path === window.location.pathname) window.history.replaceState(null, "", next.search ? `?${next.search}` : next.path);
-  }, WRITE_DELAY_MS);
+  const now = Date.now();
+  recentWrites = recentWrites.filter((at) => at > now - BURST * WRITE_INTERVAL_MS);
+  if (recentWrites.length < BURST) flush();
+  else timer = setTimeout(flush, WRITE_INTERVAL_MS);
+}
+
+function flush() {
+  clearTimeout(timer);
+  const next = draft;
+  draft = null;
+  if (!next || next.path !== window.location.pathname) return;
+  recentWrites.push(Date.now());
+  window.history.replaceState(null, "", next.search ? `?${next.search}` : next.path);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("click", flush, true);
+  window.addEventListener("keydown", (event) => event.key === "Enter" && flush(), true);
 }
 
 function subscribe(listener: () => void) {

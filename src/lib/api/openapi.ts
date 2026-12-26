@@ -1,6 +1,7 @@
 import { z } from "zod";
 import packageJson from "../../../package.json";
-import type { Role } from "../domain";
+import { SESSION_COOKIE } from "../auth/cookies";
+import { ROLES, type Role } from "../domain";
 import { nounOf } from "../mcp/lookup";
 import { FIELD_DESCRIPTIONS } from "../mcp/schemas";
 import { COMPARISONS, fieldsOf, isComparable, type Field } from "./query";
@@ -52,7 +53,9 @@ export const object = (properties: Record<string, JsonSchema>, description?: str
 
 /** Ways to sign in. Every endpoint with a role accepts all of them. */
 const SECURITY_SCHEMES: Record<string, JsonSchema> = {
-  basic: { type: "http", scheme: "basic", description: "The login of the app. An instance without one accepts every request." },
+  token: { type: "http", scheme: "bearer", description: "API token from Settings → API tokens. For scripts and other systems." },
+  session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE, description: "Set by signing in to the app." },
+  basic: { type: "http", scheme: "basic", description: "The shared login, where one is set (BASIC_AUTH_PASSWORD)." },
 };
 
 const ERRORS = {
@@ -65,10 +68,13 @@ const ERRORS = {
   413: "The body is too large",
   415: "The content type is not supported",
   422: "Validation failed; `issues` names the fields",
+  429: "Too many failed attempts; `Retry-After` says when to try again",
   503: "The database cannot be used",
 };
 
 const COLLECTION = { type: "string", enum: Object.values(RESOURCES).map((r) => r.slug) };
+const ROLE = { type: "string", enum: [...ROLES], default: "viewer" };
+const ACCOUNT = { email: text("E-mail address", { format: "email" }), name: text("Name"), role: ROLE, password: { type: "string", minLength: 8 } };
 const WEBHOOK: JsonSchema = {
   type: "object",
   properties: {
@@ -297,6 +303,64 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
   },
   "/api/webhooks/{id}/test": {
     post: { tag: "Webhooks", summary: "Send a test event now", role: "admin", returns: asJson({ type: "object" }), errors: [404] },
+  },
+  "/api/users": {
+    get: { tag: "Administration", summary: "Accounts", role: "admin", returns: asJson(listOf({ type: "object" })) },
+    post: {
+      tag: "Administration",
+      summary: "Add an account",
+      description: "Without a password the person signs in through the identity provider, with the same e-mail address.",
+      role: "admin",
+      body: asJson({ type: "object", properties: ACCOUNT, required: ["email", "name"] }),
+      status: 201,
+      returns: asJson({ type: "object" }),
+      errors: [409, 415, 422],
+    },
+  },
+  "/api/users/{id}": {
+    patch: {
+      tag: "Administration",
+      summary: "Change, deactivate or reactivate an account",
+      role: "admin",
+      body: asJson({ type: "object", properties: { ...ACCOUNT, active: { type: "boolean" } } }),
+      returns: asJson({ type: "object" }),
+      errors: [404, 409, 415, 422],
+    },
+    delete: { tag: "Administration", summary: "Delete an account", role: "admin", status: 204, errors: [404, 409] },
+  },
+  "/api/tokens": {
+    get: { tag: "Administration", summary: "API tokens, without their values", role: "admin", returns: asJson(listOf({ type: "object" })) },
+    post: {
+      tag: "Administration",
+      summary: "Create an API token",
+      description: "The answer is the only one that contains the token.",
+      role: "admin",
+      body: asJson({ type: "object", properties: { name: text("Name"), role: ROLE, expiresOn: { type: ["string", "null"], format: "date", description: "Last day on which it works" } }, required: ["name"] }),
+      status: 201,
+      returns: asJson({ type: "object" }),
+      errors: [415, 422],
+    },
+  },
+  "/api/tokens/{id}": {
+    delete: { tag: "Administration", summary: "Revoke an API token", role: "admin", status: 204, errors: [404] },
+  },
+  "/api/auth/login": {
+    post: {
+      tag: "Sign-in",
+      summary: "Sign in with e-mail address and password",
+      description: "Starts a session and sets its cookie. Scripts should use an API token instead.",
+      role: null,
+      body: asJson(object({ email: text("E-mail address"), password: text("Password") })),
+      returns: asJson({ type: "object" }),
+      errors: [400, 401, 404, 415, 429],
+    },
+  },
+  "/api/auth/logout": { post: { tag: "Sign-in", summary: "End the session", role: null, returns: asJson({ type: "object" }) } },
+  "/api/auth/oidc": {
+    get: { tag: "Sign-in", summary: "Go to the identity provider", role: null, query: { next: text("Page to open afterwards") }, status: 303 },
+  },
+  "/api/auth/oidc/callback": {
+    get: { tag: "Sign-in", summary: "Return address for the identity provider", role: null, status: 303 },
   },
   "/api/demo-data": {
     post: {

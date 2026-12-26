@@ -80,3 +80,19 @@ test("a dry run names the wrong rows and writes nothing", async ({ page }) => {
   await expect(page.getByText("This date does not exist")).toBeVisible();
   expect((await (await page.request.get("/api/applications")).json()).length).toBe(before);
 });
+
+test("a deleted application can be restored from the history", async ({ page }) => {
+  const applications = async () => (await (await page.request.get("/api/applications?name=Corporate+Website")).json()) as { id: string }[];
+  const [{ id }] = await applications();
+  await page.goto(`/applications/${id}`);
+  await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page).toHaveURL(/\/applications(\?|$)/);
+  expect(await applications()).toEqual([]);
+
+  await page.goto("/settings/history?action=delete");
+  await page.getByRole("button", { name: /Restore/ }).first().click();
+  const confirm = page.getByRole("dialog").getByRole("button", { name: /Restore/ });
+  if (await confirm.isVisible()) await confirm.click();
+  await expect.poll(async () => (await applications())[0]?.id).toBe(id);
+});

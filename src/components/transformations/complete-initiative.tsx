@@ -4,6 +4,7 @@ import { CircleCheck, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { api } from "@/lib/client-api";
@@ -124,6 +125,7 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
 /** Opens the review; on a completed initiative it applies what is still missing. */
 export function CompleteInitiativeButton({ initiative, label }: { initiative: { id: string; name: string }; label: string }) {
   const [open, setOpen] = useState(false);
+  if (!useHasRole("editor")) return null;
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>

@@ -139,3 +139,27 @@ test("completing an initiative asks what changes with it", async ({ page }) => {
   await expect(dialog.getByLabel("Siebel CRM is retired")).toBeVisible();
   await expect(dialog.getByRole("checkbox")).toHaveCount(1);
 });
+
+test("long typing changes the address rarely, and a click right after it is not lost", async ({ page }) => {
+  await page.goto("/applications?mode=as-is");
+  await page.evaluate(() => {
+    const original = window.history.replaceState;
+    (window as unknown as { writes: number }).writes = 0;
+    window.history.replaceState = function (...args) {
+      (window as unknown as { writes: number }).writes++;
+      return original.apply(this, args);
+    };
+  });
+  const search = page.getByRole("textbox", { name: "Search" });
+  for (let i = 0; i < 6; i++) {
+    await search.pressSequentially("siebel crm", { delay: 5 });
+    if (i < 5) for (let n = 0; n < 10; n++) await search.press("Backspace");
+  }
+  await page.getByRole("link", { name: "Siebel CRM" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Siebel CRM" })).toBeVisible();
+  const writes = await page.evaluate(() => (window as unknown as { writes: number }).writes);
+  expect(writes, "110 key presses").toBeLessThan(40);
+  await page.goBack();
+  await expect(search).toHaveValue("siebel crm");
+  await expect(page).toHaveURL(/q=siebel\+crm/);
+});
