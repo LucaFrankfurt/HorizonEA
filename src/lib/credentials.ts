@@ -17,3 +17,14 @@ export function validBasicAuth(header: string, password: string): boolean {
   const passwordOk = safeEqual(decoded.slice(separator + 1), password);
   return userOk && passwordOk;
 }
+
+/**
+ * Name of the shared login when the request carries it. Browsers repeat a login they
+ * once asked for, so on an instance with accounts it counts for scripts only:
+ * people would otherwise stay the shared admin and never sign in as themselves.
+ */
+export function sharedLogin(headers: Headers, accounts: boolean): string | undefined {
+  const password = process.env.BASIC_AUTH_PASSWORD;
+  if (!password || !validBasicAuth(headers.get("authorization") ?? "", password)) return undefined;
+  return accounts && headers.has("sec-fetch-site") ? undefined : process.env.BASIC_AUTH_USER || "admin";
+}

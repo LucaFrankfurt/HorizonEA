@@ -2,7 +2,7 @@ import { RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import type { Database } from "./db/client";
 import { auditLog } from "./db/schema";
-import { emitDataChange } from "./events";
+import { announceDataChange, emitDataChange, type DataChange } from "./events";
 import { techLabel } from "./risk";
 import { enqueueWebhooks, wakeWebhooks } from "./webhooks";
 
@@ -38,7 +38,8 @@ const MAX_WEBHOOK_RECORDS = 200;
  * The one way to change architecture records. `work` runs in a transaction and
  * reports what it did in `changes`; the history and the webhook outbox are
  * written in the same transaction, so there is never a change without its entry
- * or an entry without its change. Live listeners hear about it after the commit.
+ * or an entry without its change. Live listeners, here and on other replicas,
+ * hear about it after the commit.
  */
 export async function withChanges<T>(
   db: Database,
@@ -46,6 +47,10 @@ export async function withChanges<T>(
   work: (tx: Database, changes: (Change | RepositoryChange)[]) => Promise<T>,
 ): Promise<T> {
   const changes: (Change | RepositoryChange)[] = [];
+  const feed = (): DataChange =>
+    changes.some((c) => c.key === null)
+      ? null
+      : (changes as Change[]).map(({ key, before, after }) => ({ key, id: String((after ?? before)!.id), before, after }));
   const result = await db.transaction(async (transaction) => {
     const tx = transaction as unknown as Database;
     const value = await work(tx, changes);
@@ -88,15 +93,12 @@ export async function withChanges<T>(
             },
       ),
     });
+    await announceDataChange(tx, feed());
     return value;
   });
 
   if (changes.length) {
-    emitDataChange(
-      changes.some((c) => c.key === null)
-        ? null
-        : (changes as Change[]).map(({ key, before, after }) => ({ key, id: String((after ?? before)!.id), before, after })),
-    );
+    emitDataChange(feed());
     wakeWebhooks();
   }
   return result;

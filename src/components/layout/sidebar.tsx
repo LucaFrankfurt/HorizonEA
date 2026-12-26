@@ -18,6 +18,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "./theme";
+import { UserMenu, type SignedInUser } from "./user-menu";
 import { ViewModeSwitcher } from "./view-mode";
 
 export const NAV = [
@@ -75,8 +76,10 @@ function Brand() {
   );
 }
 
-export function AppShell({ children, databaseLabel }: { children: React.ReactNode; databaseLabel: string }) {
+export function AppShell({ children, databaseLabel, user }: { children: React.ReactNode; databaseLabel: string; user: SignedInUser | null }) {
   const [open, setOpen] = useState(false);
+  // When a session ends while the app is open, the sign-in page arrives without a new layout.
+  if (usePathname() === "/login") return children;
   return (
     <div className="min-h-dvh lg:pl-60">
       {/* Desktop sidebar */}
@@ -115,6 +118,7 @@ export function AppShell({ children, databaseLabel }: { children: React.ReactNod
           <span className="hidden text-xs text-muted-foreground md:inline">Architecture state</span>
           <ViewModeSwitcher />
           <ThemeToggle />
+          {user && <UserMenu user={user} />}
         </div>
       </header>
       <main className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6">{children}</main>

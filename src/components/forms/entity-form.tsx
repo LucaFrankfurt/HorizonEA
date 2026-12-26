@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { toast } from "sonner";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -149,6 +150,7 @@ export function FormFields({
 /**
  * Create / edit dialog driven by a field configuration. Posts to `endpoint`
  * (POST for create, PATCH when `recordId` is set) and refreshes the page.
+ * Renders nothing, not even the trigger, for people who may only read.
  */
 export function EntityFormDialog({
   trigger,
@@ -177,6 +179,7 @@ export function EntityFormDialog({
   submitLabel?: string;
 }) {
   const router = useRouter();
+  const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Values>(() => toValues(fields, initial));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -245,6 +248,7 @@ export function EntityFormDialog({
     }
   }
 
+  if (!canEdit) return null;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>

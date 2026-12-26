@@ -7,6 +7,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { RiskLevelBadge, StrategyBadge } from "@/components/badges";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
+import { useHasRole } from "@/components/layout/access";
 import { TONE_VAR } from "@/components/ui/badge";
 import { api, RequestError } from "@/lib/client-api";
 import { formatDate } from "@/lib/dates";
@@ -27,6 +28,7 @@ const COLUMN_TONE: Record<InitiativeStatus, Tone> = { Backlog: "gray", "In Progr
 
 export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: string }) {
   const router = useRouter();
+  const canEdit = useHasRole("editor");
   const [items, setItems] = useState(cards);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<InitiativeStatus | null>(null);
@@ -110,7 +112,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                 return (
                   <article
                     key={c.id}
-                    draggable
+                    draggable={canEdit}
                     onDragStart={(e) => {
                       e.dataTransfer.setData("text/plain", c.id);
                       e.dataTransfer.effectAllowed = "move";
@@ -118,12 +120,13 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                     }}
                     onDragEnd={() => setDragId(null)}
                     className={cn(
-                      "group flex cursor-grab flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing",
+                      "group flex flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs transition-shadow hover:shadow-md",
+                      canEdit && "cursor-grab active:cursor-grabbing",
                       dragId === c.id && "opacity-50",
                     )}
                   >
                     <div className="flex items-start gap-1.5">
-                      <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
+                      {canEdit && <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />}
                       <Link href={`/transformations/${c.id}`} className="text-sm font-medium leading-snug hover:text-primary hover:underline">
                         {c.name}
                       </Link>
@@ -164,11 +167,12 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                         </span>
                       )}
                     </div>
-                    <label className="sr-only" htmlFor={`status-${c.id}`}>
+                    <label hidden={!canEdit} className="sr-only" htmlFor={`status-${c.id}`}>
                       Move {c.name}
                     </label>
                     <select
                       id={`status-${c.id}`}
+                      hidden={!canEdit}
                       value={c.status}
                       onChange={(e) => move(c.id, e.target.value as InitiativeStatus)}
                       className="h-7 rounded-md border bg-card px-1.5 text-xs text-muted-foreground md:hidden"
@@ -182,7 +186,7 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
                   </article>
                 );
               })}
-              {column.length === 0 && <p className="px-1 py-6 text-center text-xs text-muted-foreground">Drop initiatives here</p>}
+              {column.length === 0 && <p className="px-1 py-6 text-center text-xs text-muted-foreground">{canEdit ? "Drop initiatives here" : "No initiatives"}</p>}
             </section>
           );
         })}

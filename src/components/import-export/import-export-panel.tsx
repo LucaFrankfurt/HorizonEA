@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { SeverityIcon } from "@/components/badges";
+import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -40,6 +41,8 @@ interface Report {
 
 export function ImportExportPanel({ collections, allowReset }: { collections: CollectionInfo[]; allowReset: boolean }) {
   const router = useRouter();
+  const canImport = useHasRole("editor");
+  const canReplace = useHasRole("admin");
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [resource, setResource] = useState(collections[0]?.slug ?? "");
@@ -134,7 +137,7 @@ export function ImportExportPanel({ collections, allowReset }: { collections: Co
         </CardContent>
       </Card>
 
-      <div className="flex flex-col gap-4">
+      <div hidden={!canImport} className="flex flex-col gap-4">
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -193,7 +196,7 @@ export function ImportExportPanel({ collections, allowReset }: { collections: Co
                     <input type="radio" name="mode" checked={mode === "merge"} onChange={() => setMode("merge")} className="accent-[var(--primary)]" />
                     Merge / upsert
                   </label>
-                  <label className="flex items-center gap-1.5">
+                  <label hidden={!canReplace} className="flex items-center gap-1.5">
                     <input type="radio" name="mode" checked={mode === "replace"} onChange={() => setMode("replace")} className="accent-[var(--primary)]" />
                     Replace all
                   </label>
@@ -261,7 +264,7 @@ export function ImportExportPanel({ collections, allowReset }: { collections: Co
           </CardContent>
         </Card>
 
-        {allowReset && (
+        {allowReset && canReplace && (
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
