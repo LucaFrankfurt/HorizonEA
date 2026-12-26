@@ -117,7 +117,7 @@ describe("run costs before and after an initiative", () => {
     const both = [app("a"), app("b", { architectureState: "Both" })];
     const costs = compare(both, [["a", "b"]], [line("a", 50), line("b", 200)])!;
     assert.deepEqual([costs.before.amount, costs.after.amount, costs.annualSavings], [250, 200, 50]);
-    assert.ok(costs.notes.some((note) => note === "B has no go-live date but costs money since before the initiative, so it counts on both sides."), costs.notes.join("\n"));
+    assert.ok(costs.notes.some((note) => note === "B has no go-live date but costs money since before the initiative, so it counts on both sides. Enter the date if it is new."), costs.notes.join("\n"));
   });
 
   it("takes a live application without a go-live date as new when its costs started with the initiative", () => {

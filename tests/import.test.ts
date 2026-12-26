@@ -419,7 +419,7 @@ describe("CSV files", () => {
 
   it("disarms formulas and restores every value exactly", async () => {
     await clearDatabase(db);
-    const values = ["=1+1", "+49 30 1234", "-", "@SUM(A1)", "=1\n+2", "'=1", "''=1", "'", "''", "'quoted'", "O'Neill", "it's =1", "＝1+1", 'say "=1"', "a;=1", "a;'=1", "b; -2|+3\t@x", 'a;"=1+1;"b', "a;'\"=1", "a; \"'=1", "a\n\n  =1", "=1;=2", "line\r\n=1", "-5"];
+    const values = ["=1+1", "+49 30 1234", "-", "@SUM(A1)", "=1\n+2", "'=1", "''=1", "'", "''", "'quoted'", "O'Neill", "it's =1", "＝1+1", 'say "=1"', "a;=1", "a;'=1", "b; -2|+3\t@x", 'a;"=1+1;"b', "a;'\"=1", "a; \"'=1", 'a; " =1', "a;'\" =1", "a\n\n  =1", "=1;=2", "line\r\n=1", "-5"];
     const names = values.map((owner, i) => app(`N${i}`, { owner, description: owner }));
     names.push(app("=cmd|' /C calc'!A0"));
     assert.equal((await importRecords({ applications: names })).applied, true);

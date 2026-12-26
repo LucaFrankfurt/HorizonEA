@@ -26,10 +26,14 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
   const url = `/api/initiatives/${initiative.id}/complete`;
   const [plan, setPlan] = useState<{ revision: number; steps: CompletionStep[] } | null>(null);
   /** What was ticked or unticked by hand. Kept when the changes are worked out again after a conflict. */
-  const [choices, setChoices] = useState<Map<string, boolean>>(new Map());
+  const [choices, setChoices] = useState<Map<string, { ticked: boolean; id: string }>>(new Map());
   // Without the part that describes the content: a rename must not tick again what somebody has unticked.
   const nameOf = (step: CompletionStep) => step.id.slice(0, step.id.lastIndexOf(":"));
-  const isAccepted = (step: CompletionStep) => choices.get(nameOf(step)) ?? !step.caution;
+  const isAccepted = (step: CompletionStep) => {
+    const choice = choices.get(nameOf(step));
+    if (choice && (!choice.ticked || choice.id === step.id)) return choice.ticked;
+    return !step.caution; // ticked against the caution, but it is another change now
+  };
   const accepted = plan?.steps.filter(isAccepted) ?? [];
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -91,7 +95,7 @@ function Review({ initiative, onClose }: { initiative: { id: string; name: strin
               <legend className="mb-1 font-semibold">{group}</legend>
               {steps.map((step) => (
                 <label key={step.id} className="flex cursor-pointer items-start gap-2.5 py-1">
-                  <input type="checkbox" checked={isAccepted(step)} onChange={(e) => setChoices(new Map(choices).set(nameOf(step), e.target.checked))} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
+                  <input type="checkbox" checked={isAccepted(step)} onChange={(e) => setChoices(new Map(choices).set(nameOf(step), { ticked: e.target.checked, id: step.id }))} className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]" />
                   <span>
                     {step.text}
                     {step.caution && <span className="block text-xs text-muted-foreground">{step.caution}</span>}

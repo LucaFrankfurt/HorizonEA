@@ -200,7 +200,7 @@ export function initiativeCosts(model: CostModel, initiative: Initiative): Initi
       `After counts those valid ${day(afterDate)}${afterDate === today ? "" : ", the day after the target completion"}.`,
   ];
   if (guessed.length) notes.push(`For ${names(guessed)}, before uses the first costs recorded after that day.`);
-  if (undated.length) notes.push(`${names(undated)} ${undated.length === 1 ? "has" : "have"} no go-live date but ${undated.length === 1 ? "costs" : "cost"} money since before the initiative, so ${undated.length === 1 ? "it counts" : "they count"} on both sides.`);
+  if (undated.length) notes.push(`${names(undated)} ${undated.length === 1 ? "has" : "have"} no go-live date but ${undated.length === 1 ? "costs" : "cost"} money since before the initiative, so ${undated.length === 1 ? "it counts" : "they count"} on both sides. Enter the date if ${undated.length === 1 ? "it is" : "they are"} new.`);
   const changing = applications.filter((app) => app.change !== "removed");
   const later = changing.filter((app) => lines.get(app.id)?.some((line) => costStatus(line, afterDate) === "future"));
   if (later.length) notes.push(`Not included are costs of ${names(later.map((app) => app.name))} that start later.`);

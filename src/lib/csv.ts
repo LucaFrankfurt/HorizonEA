@@ -11,7 +11,7 @@ const FORMULA = /^'*[=+\-@＝＋－＠\t\r\n]/;
  * get a cell of its own. Spaces and quotes before it do not help, spreadsheets
  * drop them. Every character is looked at once, also in a text of many line breaks.
  */
-const INNER_FORMULA = /([;\t|\r\n][^\S\t\r\n]*)(['"]*)(?=[=+\-@＝＋－＠])/g;
+const INNER_FORMULA = /([;\t|\r\n](?:[^\S\t\r\n]|")*)('*)(?=[=+\-@＝＋－＠])/g;
 
 /** An apostrophe in front keeps such text a text. `unescapeFormula` removes exactly these again. */
 const escapeFormula = (value: unknown) => {
@@ -21,7 +21,7 @@ const escapeFormula = (value: unknown) => {
 };
 const unescapeFormula = (value: string) => {
   const text = value.startsWith("'") && FORMULA.test(value) ? value.slice(1) : value;
-  return text.replace(INNER_FORMULA, (_, separator: string, marks: string) => separator + (marks.startsWith("'") ? marks.slice(1) : marks));
+  return text.replace(INNER_FORMULA, (_, before: string, apostrophes: string) => before + apostrophes.slice(1));
 };
 
 export function toCsv(columns: string[], rows: Row[]) {
