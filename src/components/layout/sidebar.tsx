@@ -18,6 +18,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
+import { SavedViews } from "@/components/saved-views";
+import { CommandPalette } from "./command-palette";
 import { ThemeToggle } from "./theme";
 import { ViewModeSwitcher } from "./view-mode";
 
@@ -114,7 +116,9 @@ export function AppShell({ children, databaseLabel }: { children: React.ReactNod
         </button>
         <span className="hidden text-sm font-semibold min-[420px]:inline lg:hidden">HorizonEA</span>
         <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-xs text-muted-foreground md:inline">Architecture state</span>
+          <CommandPalette pages={NAV} />
+          <SavedViews />
+          <span className="hidden text-xs text-muted-foreground xl:inline">Architecture state</span>
           <ViewModeSwitcher />
           <ThemeToggle />
         </div>

@@ -1,9 +1,12 @@
+import Link from "next/link";
 import { pluralize } from "@/lib/utils";
 
 export interface Segment {
   label: string;
   value: number;
   color: string;
+  /** List with exactly these records. */
+  href?: string;
 }
 
 /** One whole split into parts – 2px surface gaps between segments, legend with counts below. */
@@ -40,7 +43,13 @@ export function SegmentedBar({
         {segments.map((s) => (
           <span key={s.label} className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="size-2 rounded-full" style={{ background: s.color }} />
-            {s.label}
+            {s.href ? (
+              <Link href={s.href} className="hover:text-primary hover:underline">
+                {s.label}
+              </Link>
+            ) : (
+              s.label
+            )}
             <span className="tabular font-medium text-foreground">{text(s.value)}</span>
           </span>
         ))}

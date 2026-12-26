@@ -29,7 +29,7 @@ test("an application can be created, edited and deleted", async ({ page }) => {
 
   await page.getByRole("button", { name: "Delete", exact: true }).first().click();
   await dialog.getByRole("button", { name: "Delete" }).click();
-  await expect(page).toHaveURL(/\/applications$/);
+  await expect(page).toHaveURL(/\/applications(\?mode=as-is)?$/);
   await expect(page.getByRole("link", { name: "E2E Pricing" })).toHaveCount(0);
 });
 

@@ -1,0 +1,141 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+const shown = async (page: Page) => Number(/Showing (\d+)/.exec((await page.getByText(/^Showing \d+ of/).textContent())!)![1]);
+
+test("filters, sorting and mode are part of the address", async ({ page, context }) => {
+  await page.goto("/applications");
+  await page.getByRole("radio", { name: /Delta/ }).click();
+  await page.getByLabel("Criticalities").selectOption("Tier 1");
+  await page.getByRole("textbox", { name: "Search" }).pressSequentially("sap");
+  await page.getByRole("button", { name: "Risk", exact: true }).click();
+  await expect(page).toHaveURL(/mode=delta/);
+  await expect(page).toHaveURL(/criticality=Tier\+1/);
+  await expect(page).toHaveURL(/q=sap/);
+  await expect(page).toHaveURL(/sort=risk/);
+  const names = () => page.locator("tbody a").allTextContents();
+  const before = await names();
+  expect(before.length).toBeGreaterThan(0);
+
+  // Reload, a look at a record and back, and another person's browser show the same.
+  await page.reload();
+  expect(await names()).toEqual(before);
+  await page.locator("tbody a").first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(before[0]);
+  await page.goBack();
+  await expect.poll(names).toEqual(before);
+  const other = await context.browser()!.newContext();
+  const guest = await other.newPage();
+  await guest.goto(page.url());
+  expect(await guest.locator("tbody a").allTextContents()).toEqual(before);
+  await guest.getByRole("link", { name: "Technologies & EOL" }).first().click();
+  await expect(guest.getByRole("radio", { name: /As-Is/ }), "their own choice stays").toHaveAttribute("aria-checked", "true");
+  await other.close();
+});
+
+test("the landscape map and the timeline keep their settings", async ({ page }) => {
+  await page.goto("/landscape?color=risk&technologies=1&highRisk=1");
+  await expect(page.getByLabel("Colour by")).toHaveValue("risk");
+  await expect(page.getByLabel("High risk only")).toBeChecked();
+  await page.locator(".react-flow__node").first().click();
+  await expect(page).toHaveURL(/selected=app/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Close details" })).toBeVisible();
+
+  await page.goto("/technologies/timeline");
+  await page.getByLabel("IT assets").check();
+  await page.getByLabel("Support dates").selectOption("Past");
+  await expect(page).toHaveURL(/support=Past/);
+  await page.reload();
+  await expect(page.getByLabel("IT assets")).toBeChecked();
+  await expect(page.getByLabel("Support dates")).toHaveValue("Past");
+});
+
+test("figures on the dashboard open lists with exactly these records", async ({ page }) => {
+  const { kpis, radar } = await (await page.request.get("/api/dashboard")).json();
+  for (const [link, count] of [
+    [/^Active applications/, kpis.activeApplications],
+    [/^High-risk dependencies/, kpis.applicationsAtRisk],
+    [/^View all/, radar.length],
+    [/^Retired$/, 1],
+  ] as [RegExp, number][]) {
+    await page.goto("/");
+    await page.locator("main").getByRole("link", { name: link }).click();
+    await expect.poll(() => shown(page), String(link)).toBe(count);
+  }
+  await page.goto("/");
+  const delta = Number(await page.getByRole("link", { name: "Decommissioned" }).locator("xpath=following-sibling::span").textContent());
+  await page.getByRole("link", { name: "Decommissioned" }).click();
+  await expect.poll(() => shown(page)).toBe(delta);
+});
+
+test("search finds records with the keyboard only", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Search" })).toBeVisible();
+  for (const [query, group, heading] of [
+    ["siebel", "Applications", "Siebel CRM"],
+    ["kubernetes 1.34", "Technologies", "Kubernetes 1.34"],
+    ["legacy crm rep", "Initiatives", "Legacy CRM Replacement"],
+  ]) {
+    await page.keyboard.press("Control+k");
+    const box = page.getByRole("combobox", { name: "Search and commands" });
+    await expect(box).toBeFocused();
+    await box.pressSequentially(query);
+    await expect(page.getByRole("option").first()).toContainText(heading);
+    await expect(page.getByRole("listbox").getByText(group, { exact: true })).toBeVisible();
+    await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+  }
+  // Commands: pages and the architecture state.
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("landscape");
+  await expect(page.getByRole("option", { name: "Landscape Map" })).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  while ((await page.locator('[role=option][aria-selected=true]').textContent()) !== "Landscape Map") await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/landscape/);
+  await page.keyboard.press("Control+k");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("combobox", { name: "Search and commands" })).toBeHidden();
+});
+
+test("a view can be saved, opened and deleted", async ({ page }) => {
+  await page.goto("/applications?mode=delta&criticality=Tier+1");
+  const count = await shown(page);
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("menuitem", { name: /Save this view/ }).click();
+  await page.getByLabel("Name").fill("Tier 1 only");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  await page.goto("/applications?mode=as-is");
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("menuitem", { name: "Tier 1 only", exact: true }).click();
+  await expect(page).toHaveURL(/criticality=Tier\+1/);
+  await expect.poll(() => shown(page)).toBe(count);
+  await expect(page.getByRole("radio", { name: /Delta/ })).toHaveAttribute("aria-checked", "true");
+
+  await page.getByRole("button", { name: "Views" }).click();
+  await page.getByRole("menuitem", { name: "Delete view Tier 1 only" }).click();
+  await expect(page.getByText('View "Tier 1 only" deleted')).toBeVisible();
+  await page.getByRole("button", { name: "Views" }).click();
+  await expect(page.getByText("No saved views on this page yet.")).toBeVisible();
+});
+
+test("completing an initiative asks what changes with it", async ({ page }) => {
+  await page.goto("/transformations");
+  await page.getByRole("link", { name: "Legacy CRM Replacement" }).first().click();
+  await page.getByRole("button", { name: "Complete", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByLabel("Siebel CRM is retired")).toBeChecked();
+  const apply = dialog.getByRole("button", { name: /Complete and apply (\d+)/ });
+  const total = Number(/\d+/.exec((await apply.textContent())!)![0]);
+  await dialog.getByLabel("Siebel CRM is retired").uncheck();
+  await dialog.getByRole("button", { name: `Complete and apply ${total - 1}` }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Update landscape" }).click();
+  await expect(dialog.getByLabel("Siebel CRM is retired")).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+});

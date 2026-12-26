@@ -20,13 +20,14 @@ import { Cpu, ExternalLink, Server, X } from "lucide-react";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { CriticalityBadge, DeltaBadge, LifecycleBadge, RiskBadge, SeverityIcon, StateBadge } from "@/components/badges";
 import { FilterSelect } from "@/components/data-table-tools";
 import { PossibleBadge, stepsAway } from "@/components/impact/impact-card";
 import { useViewMode } from "@/components/layout/view-mode";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
+import { useUrlFlag, useUrlState } from "@/components/url-state";
 import type { Interface } from "@/lib/db/schema";
 import { DELTA_META, interfaceDelta, visibleInMode, type DeltaStatus } from "@/lib/delta";
 import { CRITICALITIES, LIFECYCLE_STATUSES, type ArchitectureState, type IntegrationPattern } from "@/lib/domain";
@@ -263,17 +264,22 @@ function MapInner({ data }: { data: LandscapeData }) {
   const { resolvedTheme } = useTheme();
   const { fitView } = useReactFlow();
   const router = useRouter();
-  const [domain, setDomain] = useState("");
-  const [criticality, setCriticality] = useState("");
-  const [lifecycle, setLifecycle] = useState("operational");
-  const [colorBy, setColorBy] = useState<ColorBy>("domain");
-  const [layout, setLayout] = useState<"flow" | "lanes">("flow");
-  const [showTech, setShowTech] = useState(false);
-  const [showAssets, setShowAssets] = useState(false);
-  const [showLabels, setShowLabels] = useState(false);
-  const [riskOnly, setRiskOnly] = useState(false);
-  const [showImpact, setShowImpact] = useState(false);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [domain, setDomain] = useUrlState("domain");
+  const [criticality, setCriticality] = useUrlState("criticality");
+  const [lifecycle, setLifecycle] = useUrlState<string>("lifecycle", "operational");
+  const [colorBy, setColorBy] = useUrlState<ColorBy>("color", "domain", ["domain", "risk", "lifecycle", "criticality"]);
+  const [layout, setLayout] = useUrlState<"flow" | "lanes">("layout", "flow", ["flow", "lanes"]);
+  const [showTech, setShowTech] = useUrlFlag("technologies");
+  const [showAssets, setShowAssets] = useUrlFlag("assets");
+  const [showLabels, setShowLabels] = useUrlFlag("labels");
+  const [riskOnly, setRiskOnly] = useUrlFlag("highRisk");
+  const [showImpact, setShowImpact] = useUrlFlag("impact");
+  const [selected, setSelected] = useUrlState("selected");
+  const selection = useMemo((): Selection => {
+    const [type, id] = selected.split(":");
+    return (type === "app" || type === "interface") && id ? { type, id } : null;
+  }, [selected]);
+  const setSelection = useCallback((next: Selection) => setSelected(next ? `${next.type}:${next.id}` : ""), [setSelected]);
 
   const appById = useMemo(() => new Map(data.apps.map((a) => [a.id, a])), [data.apps]);
   const domainColor = useMemo(() => new Map(data.domains.map((d, i) => [d, SERIES[i] ?? "var(--status-neutral)"])), [data.domains]);
@@ -305,7 +311,7 @@ function MapInner({ data }: { data: LandscapeData }) {
         visibleInMode(a.architectureState, mode) &&
         (!domain || a.businessDomain === domain) &&
         (!criticality || a.criticality === criticality) &&
-        (lifecycle === "" || (lifecycle === "operational" ? a.lifecycleStatus !== "Retired" : a.lifecycleStatus === lifecycle)) &&
+        (lifecycle === "all" || (lifecycle === "operational" ? a.lifecycleStatus !== "Retired" : a.lifecycleStatus === lifecycle)) &&
         (!riskOnly || a.riskLevel === "critical" || a.riskLevel === "high"),
     );
     const ids = new Set(visibleApps.map((a) => a.id));
@@ -441,7 +447,7 @@ function MapInner({ data }: { data: LandscapeData }) {
           <FilterSelect label="Criticalities" value={criticality} onChange={setCriticality} options={CRITICALITIES} />
           <NativeSelect value={lifecycle} onChange={(e) => setLifecycle(e.target.value)} aria-label="Lifecycle" className="w-full sm:w-auto">
             <option value="operational">All except retired</option>
-            <option value="">All lifecycles</option>
+            <option value="all">All lifecycles</option>
             {LIFECYCLE_STATUSES.map((l) => (
               <option key={l} value={l}>
                 {l}

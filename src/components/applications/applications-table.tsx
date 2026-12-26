@@ -2,7 +2,7 @@
 
 import { Plus } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { CriticalityBadge, DeltaBadge, EolBadge, LifecycleBadge, RiskBadge, StateBadge } from "@/components/badges";
 import { FilterSelect, SearchInput, SortableTH, useSort } from "@/components/data-table-tools";
 import { EntityFormDialog } from "@/components/forms/entity-form";
@@ -12,11 +12,12 @@ import { EmptyState } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { useUrlFlag, useUrlState } from "@/components/url-state";
 import { formatDate } from "@/lib/dates";
 import { DELTA_META, visibleInMode, type DeltaStatus } from "@/lib/delta";
 import { CRITICALITIES, HOSTING_MODELS, LIFECYCLE_STATUSES } from "@/lib/domain";
 import type { Application } from "@/lib/db/schema";
-import { eolStatus, SEVERITY_ORDER, type RiskLevel } from "@/lib/risk";
+import { eolStatus, isOperational, SEVERITY_ORDER, type RiskLevel } from "@/lib/risk";
 import { formatCurrency } from "@/lib/utils";
 
 export interface ApplicationRow extends Application {
@@ -29,13 +30,30 @@ export interface ApplicationRow extends Application {
   interfaceCount: number;
 }
 
+const LIFECYCLE_GROUPS: Record<string, (app: ApplicationRow) => boolean> = {
+  Operational: isOperational,
+  "All except retired": (app) => app.lifecycleStatus !== "Retired",
+};
+const RISK_FILTERS: Record<string, RiskLevel[]> = {
+  "With findings": ["critical", "high", "medium", "low"],
+  "High or critical": ["critical", "high"],
+  Critical: ["critical"],
+  High: ["high"],
+  Medium: ["medium"],
+  Low: ["low"],
+  "No findings": ["none"],
+};
+
 export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationRow[]; domains: string[]; today: string }) {
   const { mode } = useViewMode();
-  const [q, setQ] = useState("");
-  const [domain, setDomain] = useState("");
-  const [criticality, setCriticality] = useState("");
-  const [lifecycle, setLifecycle] = useState("");
-  const [hosting, setHosting] = useState("");
+  const [q, setQ] = useUrlState("q");
+  const [domain, setDomain] = useUrlState("domain");
+  const [criticality, setCriticality] = useUrlState("criticality");
+  const [lifecycle, setLifecycle] = useUrlState("lifecycle");
+  const [hosting, setHosting] = useUrlState("hosting");
+  const [risk, setRisk] = useUrlState("risk");
+  const [change, setChange] = useUrlState("change");
+  const [withoutCosts, setWithoutCosts] = useUrlFlag("withoutCosts");
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -45,10 +63,13 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
         (!needle || `${r.name} ${r.description ?? ""} ${r.owner ?? ""}`.toLowerCase().includes(needle)) &&
         (!domain || r.businessDomain === domain) &&
         (!criticality || r.criticality === criticality) &&
-        (!lifecycle || r.lifecycleStatus === lifecycle) &&
-        (!hosting || r.hostingModel === hosting),
+        (!lifecycle || r.lifecycleStatus === lifecycle || !!LIFECYCLE_GROUPS[lifecycle]?.(r)) &&
+        (!hosting || r.hostingModel === hosting) &&
+        (!risk || !!RISK_FILTERS[risk]?.includes(r.riskLevel)) &&
+        (!change || DELTA_META[r.delta].label === change) &&
+        (!withoutCosts || r.annualCost === null),
     );
-  }, [rows, mode, q, domain, criticality, lifecycle, hosting]);
+  }, [rows, mode, q, domain, criticality, lifecycle, hosting, risk, change, withoutCosts]);
 
   const { sorted, sort, toggle } = useSort(filtered, { key: "name", dir: "asc" }, {
     name: (r) => r.name.toLowerCase(),
@@ -69,14 +90,20 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+      <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
         <SearchInput value={q} onChange={setQ} placeholder="Search applications…" />
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           <FilterSelect label="Domains" value={domain} onChange={setDomain} options={domains} />
           <FilterSelect label="Criticalities" value={criticality} onChange={setCriticality} options={CRITICALITIES} />
-          <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={LIFECYCLE_STATUSES} />
+          <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={[...Object.keys(LIFECYCLE_GROUPS), ...LIFECYCLE_STATUSES]} />
           <FilterSelect label="Hosting models" value={hosting} onChange={setHosting} options={HOSTING_MODELS} />
+          <FilterSelect label="Risks" value={risk} onChange={setRisk} options={Object.keys(RISK_FILTERS)} />
+          <FilterSelect label="Changes" value={change} onChange={setChange} options={Object.values(DELTA_META).map((m) => m.label)} />
         </div>
+        <label className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground">
+          <input type="checkbox" checked={withoutCosts} onChange={(e) => setWithoutCosts(e.target.checked)} className="size-4 accent-[var(--primary)]" />
+          Without run costs
+        </label>
         <div className="lg:ml-auto">
           <EntityFormDialog
             trigger={

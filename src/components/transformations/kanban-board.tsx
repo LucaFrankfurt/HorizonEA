@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { RiskLevelBadge, StrategyBadge } from "@/components/badges";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
 import { TONE_VAR } from "@/components/ui/badge";
+import { useUrlState } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
 import { formatDate } from "@/lib/dates";
 import { INITIATIVE_STATUSES, MIGRATION_STRATEGIES, type InitiativeStatus } from "@/lib/domain";
@@ -31,8 +32,9 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
   const [items, setItems] = useState(cards);
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<InitiativeStatus | null>(null);
-  const [q, setQ] = useState("");
-  const [strategy, setStrategy] = useState("");
+  const [q, setQ] = useUrlState("q");
+  const [strategy, setStrategy] = useUrlState("strategy");
+  const [onlyStatus, setOnlyStatus] = useUrlState("status");
   const [completing, setCompleting] = useState<BoardCard | null>(null);
   // Reset local (optimistic) state whenever the server sends fresh data.
   const [source, setSource] = useState(cards);
@@ -73,12 +75,13 @@ export function KanbanBoard({ cards, today }: { cards: BoardCard[]; today: strin
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <SearchInput value={q} onChange={setQ} placeholder="Search initiatives or systems…" />
         <FilterSelect label="Strategies" value={strategy} onChange={setStrategy} options={MIGRATION_STRATEGIES} />
+        <FilterSelect label="Statuses" value={onlyStatus} onChange={setOnlyStatus} options={INITIATIVE_STATUSES} />
         <div className="sm:ml-auto">
           <NewInitiativeButton />
         </div>
       </div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        {INITIATIVE_STATUSES.map((status) => {
+        {INITIATIVE_STATUSES.filter((status) => !onlyStatus || status === onlyStatus).map((status) => {
           const column = visible.filter((c) => c.status === status);
           const budget = column.reduce((s, c) => s + (c.budget ?? 0), 0);
           return (

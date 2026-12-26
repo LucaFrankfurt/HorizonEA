@@ -81,6 +81,38 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       returns: asJson({ type: "object", description: "The figures of the dashboard page" }),
     },
   },
+  "/api/search": {
+    get: {
+      tag: "Analysis",
+      summary: "Find records of every type by text",
+      description: "All words have to occur in the record. A few hits per type, matches in the name first.",
+      role: "viewer",
+      query: { q: text("Words to look for, at most 200 characters") },
+      returns: asJson(object({ hits: listOf(object({ type: text("e.g. Applications"), id: { type: "string", format: "uuid" }, name: text("Name"), detail: text("What distinguishes it"), href: text("Page of the record") })) })),
+    },
+  },
+  "/api/views": {
+    get: {
+      tag: "Saved views",
+      summary: "Saved views",
+      role: "viewer",
+      query: { path: text("Only those of this page, e.g. /applications") },
+      returns: asJson(listOf({ type: "object" })),
+    },
+    post: {
+      tag: "Saved views",
+      summary: "Save a view",
+      description: "Replaces the view of the same name on the page.",
+      role: "editor",
+      body: asJson(object({ name: text("Name"), path: text("Page, e.g. /applications"), query: text('Query string without "?"') })),
+      status: 201,
+      returns: asJson({ type: "object" }),
+      errors: [415, 422],
+    },
+  },
+  "/api/views/{id}": {
+    delete: { tag: "Saved views", summary: "Delete a saved view", role: "editor", status: 204, errors: [404] },
+  },
   "/api/technologies/eol-lookup": {
     post: {
       tag: "Analysis",

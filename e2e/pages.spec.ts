@@ -7,6 +7,7 @@ const PAGES: [path: string, heading: string][] = [
   ["/technologies", "Technologies & EOL"],
   ["/technologies/timeline", "Technologies & EOL"],
   ["/assets", "IT Assets"],
+  ["/capabilities", "Capabilities"],
   ["/landscape", "Landscape Map"],
   ["/transformations", "Transformations"],
   ["/transformations/roadmap", "Transformations"],

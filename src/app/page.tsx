@@ -39,7 +39,7 @@ export default async function DashboardPage() {
       />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile label="Active applications" value={kpis.activeApplications} icon={<AppWindow />} href="/applications">
+        <StatTile label="Active applications" value={kpis.activeApplications} icon={<AppWindow />} href="/applications?mode=delta&lifecycle=Active">
           {kpis.phaseOutApplications} in phase-out · {kpis.plannedApplications} planned · {kpis.totalApplications} total
         </StatTile>
         <StatTile
@@ -47,11 +47,11 @@ export default async function DashboardPage() {
           value={kpis.eolWithin6}
           icon={<CalendarClock />}
           accent="var(--status-warning)"
-          href="/technologies/timeline"
+          href={`/technologies/timeline?${new URLSearchParams({ show: "Technology,Application,Asset", support: "Within 6 months" })}`}
         >
           {kpis.eolWithin12} within 12 months · <span className="text-foreground">{kpis.pastEolInUse} past EOL still in use</span>
         </StatTile>
-        <StatTile label="Active migration initiatives" value={kpis.activeInitiatives} icon={<Route />} href="/transformations">
+        <StatTile label="Active migration initiatives" value={kpis.activeInitiatives} icon={<Route />} href="/transformations?status=In+Progress">
           {kpis.blockedInitiatives} blocked · {formatCurrency(kpis.inFlightBudget, true)} budget in flight
         </StatTile>
         <StatTile
@@ -59,7 +59,7 @@ export default async function DashboardPage() {
           value={kpis.highRiskDependencies}
           icon={<ShieldAlert />}
           accent="var(--status-critical)"
-          href="/landscape"
+          href="/applications?mode=delta&lifecycle=Operational&risk=High+or+critical&sort=risk"
         >
           {kpis.criticalDependencies} critical · {kpis.applicationsAtRisk} applications at high or critical risk
         </StatTile>
@@ -107,7 +107,7 @@ export default async function DashboardPage() {
               ))}
             </ol>
             {d.radar.length > 8 && (
-              <Link href="/applications" className="mt-2 inline-block text-xs text-primary hover:underline">
+              <Link href="/applications?mode=delta&lifecycle=Operational&risk=With+findings&sort=risk" className="mt-2 inline-block text-xs text-primary hover:underline">
                 View all {d.radar.length} applications with findings →
               </Link>
             )}
@@ -159,6 +159,7 @@ export default async function DashboardPage() {
                 segments={(["new", "modified", "removed", "unchanged"] as DeltaStatus[]).map((k) => ({
                   label: DELTA_META[k].label,
                   value: deltaCounts[k],
+                  href: `/applications?mode=delta&lifecycle=All+except+retired&change=${DELTA_META[k].label}`,
                   color: { new: "var(--status-good)", modified: "var(--status-warning)", removed: "var(--status-critical)", unchanged: "var(--status-neutral)" }[k],
                 }))}
               />
@@ -172,10 +173,10 @@ export default async function DashboardPage() {
               <SegmentedBar
                 unit="application"
                 segments={[
-                  { label: "Planned", value: d.distributions.lifecycle.Planned ?? 0, color: "var(--status-info)" },
-                  { label: "Active", value: d.distributions.lifecycle.Active ?? 0, color: "var(--status-good)" },
-                  { label: "Phase-Out", value: d.distributions.lifecycle["Phase-Out"] ?? 0, color: "var(--status-warning)" },
-                  { label: "Retired", value: d.distributions.lifecycle.Retired ?? 0, color: "var(--status-neutral)" },
+                  { label: "Planned", value: d.distributions.lifecycle.Planned ?? 0, color: "var(--status-info)", href: "/applications?mode=delta&lifecycle=Planned" },
+                  { label: "Active", value: d.distributions.lifecycle.Active ?? 0, color: "var(--status-good)", href: "/applications?mode=delta&lifecycle=Active" },
+                  { label: "Phase-Out", value: d.distributions.lifecycle["Phase-Out"] ?? 0, color: "var(--status-warning)", href: "/applications?mode=delta&lifecycle=Phase-Out" },
+                  { label: "Retired", value: d.distributions.lifecycle.Retired ?? 0, color: "var(--status-neutral)", href: "/applications?mode=delta&lifecycle=Retired" },
                 ]}
               />
             </CardContent>
@@ -188,10 +189,10 @@ export default async function DashboardPage() {
               <SegmentedBar
                 unit="technology"
                 segments={[
-                  { label: "Approved", value: d.distributions.standardization.Approved ?? 0, color: "var(--status-good)" },
-                  { label: "Containment", value: d.distributions.standardization.Containment ?? 0, color: "var(--status-mild)" },
-                  { label: "Sunset", value: d.distributions.standardization.Sunset ?? 0, color: "var(--status-serious)" },
-                  { label: "Prohibited", value: d.distributions.standardization.Prohibited ?? 0, color: "var(--status-critical)" },
+                  { label: "Approved", value: d.distributions.standardization.Approved ?? 0, color: "var(--status-good)", href: "/technologies?standard=Approved" },
+                  { label: "Containment", value: d.distributions.standardization.Containment ?? 0, color: "var(--status-mild)", href: "/technologies?standard=Containment" },
+                  { label: "Sunset", value: d.distributions.standardization.Sunset ?? 0, color: "var(--status-serious)", href: "/technologies?standard=Sunset" },
+                  { label: "Prohibited", value: d.distributions.standardization.Prohibited ?? 0, color: "var(--status-critical)", href: "/technologies?standard=Prohibited" },
                 ]}
               />
             </CardContent>

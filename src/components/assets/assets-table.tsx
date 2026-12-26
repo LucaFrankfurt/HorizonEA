@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { EolBadge } from "@/components/badges";
 import { FilterSelect, SearchInput, SortableTH, useSort } from "@/components/data-table-tools";
 import type { Option } from "@/components/forms/entity-form";
 import { EmptyState } from "@/components/layout/page-header";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { useUrlState } from "@/components/url-state";
 import { formatDate } from "@/lib/dates";
 import { ASSET_TYPES, ENVIRONMENTS } from "@/lib/domain";
 import type { Asset } from "@/lib/db/schema";
@@ -32,10 +33,10 @@ export function AssetsTable({
   locations: string[];
   owners: string[];
 }) {
-  const [q, setQ] = useState("");
-  const [type, setType] = useState("");
-  const [env, setEnv] = useState("");
-  const [location, setLocation] = useState("");
+  const [q, setQ] = useUrlState("q");
+  const [type, setType] = useUrlState("type");
+  const [env, setEnv] = useUrlState("environment");
+  const [location, setLocation] = useUrlState("location");
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();

@@ -14,7 +14,7 @@ function domainSegments(byDomain: Record<string, number>): Segment[] {
   const own = domains.length > MAX_SEGMENTS ? domains.slice(0, MAX_SEGMENTS - 1) : domains;
   const rest = domains.slice(own.length);
   return [
-    ...own.map(([label, value], i) => ({ label, value, color: `var(--series-${i + 1})` })),
+    ...own.map(([label, value], i) => ({ label, value, color: `var(--series-${i + 1})`, href: `/applications?${new URLSearchParams({ mode: "delta", domain: label, sort: "-cost" })}` })),
     ...(rest.length ? [{ label: `${rest.length} other domains`, value: rest.reduce((sum, [, amount]) => sum + amount, 0), color: "var(--status-neutral)" }] : []),
   ];
 }
@@ -35,7 +35,7 @@ export function RunCostTile({ costs }: { costs: CostOverview }) {
         <p className="text-xs text-muted-foreground">
           Cost lines valid today.{" "}
           {applicationsWithoutCosts > 0 && (
-            <Link href="/applications" className="text-foreground hover:text-primary hover:underline">
+            <Link href="/applications?mode=delta&lifecycle=Operational&withoutCosts=1" className="text-foreground hover:text-primary hover:underline">
               {applicationsWithoutCosts} of {pluralize(operationalApplications, "operational application")} without costs
             </Link>
           )}

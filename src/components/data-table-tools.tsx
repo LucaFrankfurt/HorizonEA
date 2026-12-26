@@ -1,15 +1,20 @@
 "use client";
 
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { TH } from "@/components/ui/table";
+import { useUrlState } from "@/components/url-state";
 import { cn } from "@/lib/utils";
 
 export type SortDir = "asc" | "desc";
 
+/** Sorts the rows; the choice is kept in the query parameter `sort`, with a "-" in front for descending. */
 export function useSort<T>(rows: T[], initial: { key: string; dir: SortDir }, accessors: Record<string, (row: T) => string | number | null>) {
-  const [sort, setSort] = useState(initial);
+  const fallback = `${initial.dir === "desc" ? "-" : ""}${initial.key}`;
+  const [stored, setStored] = useUrlState("sort", fallback);
+  const key = stored.replace(/^-/, "");
+  const sort = useMemo((): { key: string; dir: SortDir } => (key in accessors ? { key, dir: stored.startsWith("-") ? "desc" : "asc" } : initial), [stored]); // eslint-disable-line react-hooks/exhaustive-deps
   const sorted = useMemo(() => {
     const get = accessors[sort.key];
     if (!get) return rows;
@@ -24,8 +29,7 @@ export function useSort<T>(rows: T[], initial: { key: string; dir: SortDir }, ac
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, sort]);
-  const toggle = (key: string) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
+  const toggle = (next: string) => setStored(sort.key === next && sort.dir === "asc" ? `-${next}` : next);
   return { sorted, sort, toggle };
 }
 

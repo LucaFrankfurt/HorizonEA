@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { FilterSelect, SearchInput } from "@/components/data-table-tools";
 import type { Option } from "@/components/forms/entity-form";
 import { EmptyState } from "@/components/layout/page-header";
 import { useViewMode } from "@/components/layout/view-mode";
 import { TONE_VAR } from "@/components/ui/badge";
+import { useUrlState } from "@/components/url-state";
 import { capabilityTree, filterTree, flatten, type CapabilityInput, type CapabilityNode } from "@/lib/capabilities";
 import { RISK_META, type ApplicationRisk, type RiskLevel } from "@/lib/risk";
 import { cn, pluralize } from "@/lib/utils";
@@ -58,10 +59,10 @@ function Box({ node, colorBy, level }: { node: CapabilityNode; colorBy: ColorBy;
 /** Nested boxes: what the business does, and how well applications support it in the selected architecture state. */
 export function CapabilityMap({ model, risks, parents }: { model: Omit<CapabilityInput, "risks">; risks: Record<string, ApplicationRisk>; parents: Option[] }) {
   const { mode } = useViewMode();
-  const [q, setQ] = useState("");
-  const [coverage, setCoverage] = useState("");
-  const [risk, setRisk] = useState("");
-  const [colorBy, setColorBy] = useState<ColorBy>("risk");
+  const [q, setQ] = useUrlState("q");
+  const [coverage, setCoverage] = useUrlState("coverage");
+  const [risk, setRisk] = useUrlState("risk");
+  const [colorBy, setColorBy] = useUrlState<ColorBy>("color", "risk", ["risk", "coverage"]);
 
   const tree = useMemo(() => capabilityTree({ ...model, risks: new Map(Object.entries(risks)) }, mode), [model, risks, mode]);
   const all = flatten(tree);
