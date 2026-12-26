@@ -9,12 +9,37 @@ import { EolPlanNote } from "@/components/eol-plan";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, formatMonth, relativeFromToday } from "@/lib/dates";
-import { buildDashboard } from "@/lib/data/dashboard";
+import { buildDashboard, type EolGap } from "@/lib/data/dashboard";
 import { loadModel } from "@/lib/data/model";
 import { DELTA_META, type DeltaStatus } from "@/lib/delta";
 import { formatCurrency } from "@/lib/utils";
 
 const KIND_HREF = { technology: "/technologies", asset: "/assets", application: "/applications" } as const;
+
+const SHOWN_GAPS = 8;
+
+function GapList({ gaps }: { gaps: EolGap[] }) {
+  return (
+    <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
+      {gaps.map((g) => (
+        <li key={`${g.kind}-${g.id}`} className="flex flex-col gap-0.5 border-b py-2">
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <Link href={`${KIND_HREF[g.kind]}/${g.id}`} className="text-sm font-medium hover:text-primary hover:underline">
+              {g.name}
+            </Link>
+            <span className="tabular text-xs text-muted-foreground">support until {formatDate(g.supportEnd)}</span>
+          </span>
+          <EolPlanNote label={g.kind === "technology" ? "Replacement" : "Plan"} plan={g.plan} />
+          {g.kind !== "application" && (
+            <span className="text-xs text-muted-foreground">
+              {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not moved in time
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default async function DashboardPage() {
   const model = await loadModel();
@@ -202,7 +227,7 @@ export default async function DashboardPage() {
 
       <Card className="mt-4">
         <CardHeader>
-          <CardTitle>End of life without a timely plan</CardTitle>
+          <CardTitle>End of life without a timely plan ({d.eolGaps.length})</CardTitle>
           <CardDescription>
             Past or within 12 months, in use, and no initiative replaces it or moves all its applications before support (including extended support) ends.
           </CardDescription>
@@ -211,24 +236,15 @@ export default async function DashboardPage() {
           {d.eolGaps.length === 0 ? (
             <p className="text-sm text-muted-foreground">Every upcoming end of life is covered in time.</p>
           ) : (
-            <ul className="grid grid-cols-1 gap-x-8 lg:grid-cols-2">
-              {d.eolGaps.map((g) => (
-                <li key={`${g.kind}-${g.id}`} className="flex flex-col gap-0.5 border-b py-2">
-                  <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <Link href={`${KIND_HREF[g.kind]}/${g.id}`} className="text-sm font-medium hover:text-primary hover:underline">
-                      {g.name}
-                    </Link>
-                    <span className="tabular text-xs text-muted-foreground">support until {formatDate(g.supportEnd)}</span>
-                  </span>
-                  <EolPlanNote label={g.kind === "technology" ? "Replacement" : "Plan"} plan={g.plan} />
-                  {g.kind !== "application" && (
-                    <span className="text-xs text-muted-foreground">
-                      {g.uncovered.length} of {g.impactedApplications} affected application{g.impactedApplications === 1 ? "" : "s"} not moved in time
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <>
+              <GapList gaps={d.eolGaps.slice(0, SHOWN_GAPS)} />
+              {d.eolGaps.length > SHOWN_GAPS && (
+                <details>
+                  <summary className="mt-3 w-fit cursor-pointer text-xs text-primary hover:underline">Show {d.eolGaps.length - SHOWN_GAPS} more</summary>
+                  <GapList gaps={d.eolGaps.slice(SHOWN_GAPS)} />
+                </details>
+              )}
+            </>
           )}
         </CardContent>
       </Card>

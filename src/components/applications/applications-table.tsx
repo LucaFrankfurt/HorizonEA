@@ -90,21 +90,13 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <SearchInput value={q} onChange={setQ} placeholder="Search applications…" />
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-          <FilterSelect label="Domains" value={domain} onChange={setDomain} options={domains} />
-          <FilterSelect label="Criticalities" value={criticality} onChange={setCriticality} options={CRITICALITIES} />
-          <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={[...Object.keys(LIFECYCLE_GROUPS), ...LIFECYCLE_STATUSES]} />
-          <FilterSelect label="Hosting models" value={hosting} onChange={setHosting} options={HOSTING_MODELS} />
-          <FilterSelect label="Risks" value={risk} onChange={setRisk} options={Object.keys(RISK_FILTERS)} />
-          <FilterSelect label="Changes" value={change} onChange={setChange} options={Object.values(DELTA_META).map((m) => m.label)} />
-        </div>
         <label className="flex shrink-0 items-center gap-2 text-sm text-muted-foreground">
           <input type="checkbox" checked={withoutCosts} onChange={(e) => setWithoutCosts(e.target.checked)} className="size-4 accent-[var(--primary)]" />
           Without run costs
         </label>
-        <div className="lg:ml-auto">
+        <div className="ml-auto">
           <EntityFormDialog
             trigger={
               <Button>
@@ -118,6 +110,15 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
             wide
           />
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <FilterSelect label="Domains" value={domain} onChange={setDomain} options={domains} />
+        <FilterSelect label="Criticalities" value={criticality} onChange={setCriticality} options={CRITICALITIES} />
+        <FilterSelect label="Lifecycles" value={lifecycle} onChange={setLifecycle} options={[...Object.keys(LIFECYCLE_GROUPS), ...LIFECYCLE_STATUSES]} />
+        <FilterSelect label="Hosting models" value={hosting} onChange={setHosting} options={HOSTING_MODELS} />
+        <FilterSelect label="Risks" value={risk} onChange={setRisk} options={Object.keys(RISK_FILTERS)} />
+        <FilterSelect label="Changes" value={change} onChange={setChange} options={Object.values(DELTA_META).map((m) => m.label)} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
