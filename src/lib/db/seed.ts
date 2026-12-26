@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as s from "./schema";
+import { seedCosts } from "./seed-costs";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
 const ALL_TABLES = [
@@ -105,6 +106,11 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
     );
     if (appAssets.length) await tx.insert(s.applicationAssets).values(appAssets);
 
+    const costs = Object.entries(seedCosts).flatMap(([name, lines]) =>
+      lines.map(([category, annualAmount, validFrom, validTo, notes]) => ({ applicationId: app(name), category, annualAmount, validFrom, validTo, notes })),
+    );
+    await tx.insert(s.applicationCosts).values(costs);
+
     await tx.insert(s.interfaces).values(
       seedInterfaces.map((i) => ({
         name: i.name,
@@ -171,6 +177,7 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       technologies: techRows.length,
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
+      applicationCosts: costs.length,
       initiatives: seedInitiatives.length,
     };
   });

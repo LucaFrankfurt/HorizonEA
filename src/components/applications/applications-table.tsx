@@ -17,11 +17,14 @@ import { DELTA_META, visibleInMode, type DeltaStatus } from "@/lib/delta";
 import { CRITICALITIES, HOSTING_MODELS, LIFECYCLE_STATUSES } from "@/lib/domain";
 import type { Application } from "@/lib/db/schema";
 import { eolStatus, SEVERITY_ORDER, type RiskLevel } from "@/lib/risk";
+import { formatCurrency } from "@/lib/utils";
 
 export interface ApplicationRow extends Application {
   riskLevel: RiskLevel;
   riskScore: number;
   delta: DeltaStatus;
+  /** Run cost per year valid today; null when none is recorded. */
+  annualCost: number | null;
   techCount: number;
   interfaceCount: number;
 }
@@ -53,6 +56,7 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
     criticality: (r) => r.criticality,
     lifecycle: (r) => LIFECYCLE_STATUSES.indexOf(r.lifecycleStatus),
     eol: (r) => r.plannedEolDate,
+    cost: (r) => r.annualCost,
     risk: (r) => -(SEVERITY_ORDER[r.riskLevel] * 1000 + r.riskScore),
     delta: (r) => ["new", "modified", "removed", "unchanged"].indexOf(r.delta),
   });
@@ -120,6 +124,7 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
                 )}
                 <TH className="hidden xl:table-cell">Hosting</TH>
                 <SortableTH label="Planned EOL" sortKey="eol" sort={sort} onSort={toggle} className="hidden md:table-cell" />
+                <SortableTH label="Cost / year" sortKey="cost" sort={sort} onSort={toggle} className="text-right" />
                 <SortableTH label="Risk" sortKey="risk" sort={sort} onSort={toggle} />
               </TR>
             </THead>
@@ -150,6 +155,9 @@ export function ApplicationsTable({ rows, domains, today }: { rows: ApplicationR
                           <EolBadge status={eol} label={eol === "expired" ? "Overdue" : undefined} />
                         )}
                       </div>
+                    </TD>
+                    <TD className="tabular whitespace-nowrap text-right" title={r.annualCost === null ? "No run cost recorded for today" : undefined}>
+                      {formatCurrency(r.annualCost)}
                     </TD>
                     <TD>
                       <RiskBadge level={r.riskLevel} score={r.riskScore} />

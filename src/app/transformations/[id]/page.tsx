@@ -6,8 +6,10 @@ import { EolBadge, InitiativeStatusBadge, LifecycleBadge, PhaseStatusBadge, Risk
 import { Gantt } from "@/components/charts/gantt";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { PageHeader } from "@/components/layout/page-header";
+import { InitiativeCostCard } from "@/components/transformations/initiative-cost-card";
 import { AddItemButton, AddPhaseButton, EditItemButton, EditPhaseButton, InitiativeHeaderActions } from "@/components/transformations/initiative-actions";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { initiativeCosts } from "@/lib/costs";
 import { daysBetween, formatDate, relativeFromToday } from "@/lib/dates";
 import { STRATEGY_DESCRIPTIONS } from "@/lib/domain";
 import { loadModel } from "@/lib/data/model";
@@ -184,6 +186,8 @@ export default async function InitiativeDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
+
+          <InitiativeCostCard costs={initiativeCosts(model, initiative)} today={today} />
 
           <Card>
             <CardHeader className="flex-row items-center justify-between">

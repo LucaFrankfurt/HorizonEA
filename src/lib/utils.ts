@@ -5,7 +5,7 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-const CURRENCY = process.env.NEXT_PUBLIC_CURRENCY ?? "EUR";
+export const CURRENCY = process.env.NEXT_PUBLIC_CURRENCY ?? "EUR";
 const SYMBOLS: Record<string, string> = { EUR: "€", USD: "$", GBP: "£", CHF: "CHF ", JPY: "¥" };
 
 /** Deterministic thousands separators (identical on server and in every browser – no ICU differences). */

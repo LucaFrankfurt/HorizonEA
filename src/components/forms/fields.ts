@@ -1,6 +1,7 @@
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
+  COST_CATEGORIES,
   CRITICALITIES,
   ENVIRONMENTS,
   HOSTING_MODELS,
@@ -16,6 +17,7 @@ import {
   STRATEGY_DESCRIPTIONS,
   TECH_CATEGORIES,
 } from "@/lib/domain";
+import { CURRENCY } from "@/lib/utils";
 import type { FieldDef, Option } from "./entity-form";
 
 export const opts = (values: readonly string[]): Option[] => values.map((v) => ({ value: v, label: v }));
@@ -153,5 +155,15 @@ export function appAssetFields(assets: Option[]): FieldDef[] {
   return [
     { name: "assetId", label: "IT asset", type: "select", options: assets, required: true, full: true },
     { name: "role", label: "Role", placeholder: "e.g. Application server", full: true },
+  ];
+}
+
+export function costFields(): FieldDef[] {
+  return [
+    { name: "category", label: "Category", type: "select", options: opts(COST_CATEGORIES) },
+    { name: "annualAmount", label: `Amount per year (${CURRENCY})`, type: "number", required: true, placeholder: "e.g. 120000", help: "Enter 0 if it costs nothing" },
+    { name: "validFrom", label: "Valid from", type: "date", help: "Leave empty if it has always applied" },
+    { name: "validTo", label: "Valid to (last day)", type: "date", help: "Leave empty if no end is planned" },
+    { name: "notes", label: "Notes", full: true, placeholder: "e.g. contract number" },
   ];
 }

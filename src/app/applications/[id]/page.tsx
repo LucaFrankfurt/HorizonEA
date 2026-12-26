@@ -8,6 +8,7 @@ import {
   ApplicationHeaderActions,
 } from "@/components/applications/application-actions";
 import { InterfaceList, type InterfaceRow } from "@/components/applications/interface-list";
+import { RunCostCard } from "@/components/applications/run-cost-card";
 import {
   CriticalityBadge,
   DeltaBadge,
@@ -241,6 +242,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
+
+          <RunCostCard app={app} costs={model.applicationCosts.filter((c) => c.applicationId === app.id)} today={today} />
 
           <Card>
             <CardHeader>

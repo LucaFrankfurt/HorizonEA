@@ -81,7 +81,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Portfolio summary",
       description:
-        "Overview of the whole landscape and the best first call: KPIs, business domains, distributions, the ten riskiest applications and the next ten end-of-life dates.",
+        "Overview of the whole landscape and the best first call: KPIs, business domains, distributions, yearly run costs, the ten riskiest applications and the next ten end-of-life dates.",
       annotations,
     },
     guarded(async () => result(portfolioSummary(await model()))),
@@ -112,7 +112,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "list_applications",
     {
       title: "List applications",
-      description: `Applications with owner, lifecycle, delta and computed risk. ${DELTA_HELP}.`,
+      description: `Applications with owner, lifecycle, delta, computed risk and yearly run cost (annualCost; null = none recorded for today). ${DELTA_HELP}.`,
       inputSchema: z.strictObject({
         query,
         businessDomain: domain,
@@ -122,7 +122,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
         hostingModel: z.enum(HOSTING_MODELS).optional(),
         delta: z.enum(DELTAS).optional().describe(DELTA_HELP),
         minRiskLevel: z.enum(["critical", "high", "medium", "low"]).optional().describe("Only applications at this risk level or worse"),
-        sortBy: z.enum(["name", "risk"]).default("name").describe("risk = highest score first"),
+        sortBy: z.enum(["name", "risk", "cost"]).default("name").describe("risk = highest score first, cost = most expensive first"),
         ...page,
       }),
       annotations,
@@ -143,6 +143,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
         .map((a) => applicationSummary(m, a))
         .filter((a) => equals(args.delta, a.delta) && (!args.minRiskLevel || SEVERITY_ORDER[a.riskLevel] >= SEVERITY_ORDER[args.minRiskLevel]));
       if (args.sortBy === "risk") rows.sort((a, b) => b.riskScore - a.riskScore);
+      if (args.sortBy === "cost") rows.sort((a, b) => (b.annualCost ?? -1) - (a.annualCost ?? -1));
       return result(paginate(rows, args));
     }),
   );
@@ -151,7 +152,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces and initiatives, with the ids of all linked records. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces, run cost lines and initiatives, with the ids of all linked records. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
@@ -311,7 +312,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_initiative",
     {
       title: "Get initiative",
-      description: "One initiative with its As-Is to To-Be mappings (items) and phases, including their ids.",
+      description: "One initiative with its As-Is to To-Be mappings (items) and phases, including their ids, and the run costs of the mapped applications before and after it with the payback time of the budget. Quote runCosts.payback.explanation and the notes: they say when a cost is missing or run costs rise.",
       inputSchema: z.strictObject({ initiative: z.string().min(1).describe("Initiative name or id") }),
       annotations,
     },

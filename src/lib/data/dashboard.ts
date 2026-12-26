@@ -1,3 +1,4 @@
+import { costOverview } from "../costs";
 import { addMonths } from "../dates";
 import { eolStatus, highRiskDependencies, isOperational, techLabel, type RiskLevel } from "../risk";
 import type { LoadedModel } from "./portfolio";
@@ -145,6 +146,7 @@ export function buildDashboard(model: LoadedModel) {
     pastEolInUse,
     radar,
     dependencies,
+    runCosts: costOverview(model),
     distributions: {
       lifecycle: count(model.applications, (a) => a.lifecycleStatus),
       standardization: count(model.technologies, (t) => t.standardizationStatus),

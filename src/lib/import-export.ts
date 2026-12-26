@@ -178,8 +178,10 @@ export async function importData(
   }
 
   const naturalKeyOf = (key: ResourceKey, row: Row) => {
-    const nk = RESOURCES[key].naturalKey;
-    return nk ? nk.map((f) => String(row[f] ?? "").trim().toLowerCase()).join("\u0000") : null;
+    const { naturalKey: nk, schema } = RESOURCES[key];
+    // Compared the way it is stored: "05.01.2027" in a file is the 2027-01-05 of an earlier import.
+    const stored = (f: string) => z.safeParse(schema.shape[f], row[f]).data ?? row[f];
+    return nk ? nk.map((f) => String(stored(f) ?? "").trim().toLowerCase()).join("\u0000") : null;
   };
 
   const ops: Op[] = [];
