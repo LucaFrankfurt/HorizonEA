@@ -175,6 +175,19 @@ test("what somebody else has done meanwhile is noticed, and does not block the w
   await expectAccessible(page);
   await save.click();
   await expect(cache.getByRole("link", { name: "E2E Shop 2" }), "saving again is a decision").toBeVisible();
+
+  // Several at once, and the page was loaded again in between.
+  for (const item of [shop, cache]) {
+    await item.getByRole("button", { name: "Change the decision" }).click();
+    await item.getByText("Ignore").click();
+  }
+  await decide("e2e-shop-db", { decision: "new" });
+  await decide("e2e-shop-cache", { decision: "new" });
+  await page.reload();
+  await save.click();
+  await expect(page.getByText("2 decisions need another look")).toBeVisible();
+  await save.click();
+  await expect(page.getByText("2 decisions saved")).toBeVisible();
 });
 
 for (const storage of ["with", "without"]) {

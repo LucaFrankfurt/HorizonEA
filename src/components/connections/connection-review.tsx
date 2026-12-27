@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
-import { draftsOf, isChange, newDraft, toDecisions, without, type Draft, type DraftIssues, type Records } from "@/lib/connections/drafts";
+import { draftsOf, isChange, newDraft, rebased, toDecisions, without, type Draft, type DraftIssues, type Records } from "@/lib/connections/drafts";
 import type { PlannedChange } from "@/lib/connections/plan";
 import type { ConnectionDetails, ItemView } from "@/lib/connections/store";
 import { collectionOf, type ItemKind } from "@/lib/connections/types";
@@ -89,11 +89,17 @@ export function ConnectionReview({ details, records, domains, today }: { details
       try {
         const saved = await api<ConnectionDetails>("PUT", `/api/connections/${connection.id}/items`, { decisions });
         setAnswer({ after: details, details: saved });
-        setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== drafts[id]))); // others may have been added meanwhile
+        // Others may have been added or changed meanwhile.
+        setDrafts((current) => rebased(Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== drafts[id])), decisions.map(({ itemId }) => itemId)));
         toast.success(`${pluralize(decisions.length, "decision")} saved`);
         if (saved.plan.changes.length) planRef.current?.scrollIntoView({ block: "nearest" });
       } catch (error) {
-        if (error instanceof RequestError && error.issues) setIssues(issuesOf(error.issues));
+        if (error instanceof RequestError && error.issues) {
+          const refused = issuesOf(error.issues);
+          setIssues(refused);
+          // Somebody else has decided. Whoever saves again after reading this means it.
+          if (error.status === 409) setDrafts((current) => rebased(current, Object.keys(refused)));
+        }
         throw error;
       }
     });

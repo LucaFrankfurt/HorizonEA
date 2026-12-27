@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { draftsOf, isChange, newDraft, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
+import { draftsOf, isChange, newDraft, rebased, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
 import type { ItemView } from "../src/lib/connections/store";
 
 const item = (id: string, more: Partial<ItemView> = {}): ItemView => ({
@@ -52,6 +52,13 @@ describe("drafts of decisions", () => {
   it("say what they are based on, so that nobody overwrites a decision without knowing", () => {
     const { decisions } = decide([item("a", { decision: "linked", record: shop }), item("b", { decision: "ignored" })], { a: draft("ignore"), b: draft("link", { record: "CRM" }) });
     assert.deepEqual(decisions.map((d) => d.previous), [{ decision: "linked", recordId: "app-1" }, { decision: "ignored", recordId: undefined }]);
+
+    // The page may load newer data while there are drafts.
+    const drafts = { a: newDraft(item("a"), "ignore"), b: newDraft(item("b"), "ignore") };
+    const now = ["a", "b"].map((id) => item(id, { decision: "linked", record: shop }));
+    const previous = (all: Drafts) => decide(now, JSON.parse(JSON.stringify(all)) as Drafts).decisions.map((d) => d.previous?.decision);
+    assert.deepEqual(previous(drafts), ["new", "new"], "what was on the screen when they were begun");
+    assert.deepEqual(previous(rebased(drafts, ["b"])), ["new", "linked"], "until the author knows of the change");
   });
 
   it("are left out when their item is gone", () => {

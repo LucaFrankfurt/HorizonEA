@@ -410,6 +410,16 @@ describe("connections", () => {
       await decide(db, id, [{ itemId: a.id, decision: "new", previous: { decision: "ignored" } }], ana);
       await assert.rejects(decide(db, id, [{ itemId: a.id, decision: "ignored", previous: { decision: "ignored" } }], ana), refused(409, /now undecided/));
 
+      show(item("a", "shop-db"), item("b", "shop-web"), item("c", "shop-cache"));
+      await read(id);
+      const { b, c } = await itemsOf(id);
+      await decide(db, id, [{ itemId: b.id, decision: "ignored" }], ana);
+      const list = [b, c, a].map(({ id: itemId }): ItemDecision => ({ itemId, decision: "ignored", previous: { decision: "linked" } }));
+      await assert.rejects(decide(db, id, list, ana), (error: ApiError) => {
+        assert.deepEqual([error.status, Object.keys(error.issues ?? {})], [409, ["0.previous", "1.previous", "2.previous"]], "all of them are named at once");
+        return true;
+      });
+
       // A linked item without its record is shown as undecided, so that is what the decision is based on.
       await decide(db, id, [create("Shop")], ana);
       await deleteRecord(db, "application", (await seen()).recordId!, ana);

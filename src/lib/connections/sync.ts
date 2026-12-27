@@ -206,21 +206,27 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
     const [connection] = await tx.select().from(connections).where(byId(id)).for("update");
     if (!connection) throw notFound();
     const items = new Map((await loadItems(tx)).filter((item) => item.connectionId === connection.id).map((item) => [item.id, item]));
+    // All of them at once, or somebody with a long list would have to save it once for each.
+    const overtaken = parsed.data.flatMap(({ itemId, previous }, index) => {
+      const item = items.get(itemId);
+      if (!item || !previous || (previous.decision === item.decision && (!previous.recordId || previous.recordId === item.recordId))) return [];
+      return [{ index, name: item.name, now: { new: "undecided", ignored: "ignored", linked: `linked to "${item.recordName}"` }[item.decision] }];
+    });
+    if (overtaken.length) {
+      const issues = Object.fromEntries(overtaken.map(({ index, now }) => [`${index}.previous`, `Someone else was faster, it is now ${now}`]));
+      throw new ApiError(409, `Nothing was saved because of "${overtaken[0].name}"`, issues);
+    }
     const records = {
       application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
       asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),
     };
     /** Several items may stand for the same new record. */
     const created = new Map<string, string>();
-    for (const [index, { itemId, decision, recordId, create, previous }] of parsed.data.entries()) {
+    for (const [index, { itemId, decision, recordId, create }] of parsed.data.entries()) {
       const item = items.get(itemId);
-      const refuse = (field: string, message: string, status = 422) => new ApiError(status, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
+      const refuse = (field: string, message: string) => new ApiError(422, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
       if (!item) throw refuse("itemId", "This connection has no such item, or the list names it twice");
       items.delete(itemId);
-      if (previous && (previous.decision !== item.decision || (previous.recordId && previous.recordId !== item.recordId))) {
-        const now = { new: "undecided", ignored: "ignored", linked: `linked to "${item.recordName}"` }[item.decision];
-        throw refuse("previous", `Someone else was faster, it is now ${now}`, 409);
-      }
       const collection = collectionOf(item.kind);
       if (decision !== "linked" && (recordId || create)) throw refuse("decision", "Only a linked item has a record");
       if (decision === "linked" && !recordId === !create) throw refuse("recordId", "Name either an existing record or a new one");
