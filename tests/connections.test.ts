@@ -384,6 +384,40 @@ describe("connections", () => {
       await assert.rejects(decide(db, other, [{ itemId: a.id, decision: "ignored" }], ana), refused(422, /no such item/), "items of another connection");
     });
 
+    it("refuses a decision when somebody else has decided meanwhile", async () => {
+      const id = await add();
+      show(item("a", "shop-db"));
+      await read(id);
+      const { a } = await itemsOf(id);
+      const create = (name: string) => ({ itemId: a.id, decision: "linked" as const, create: { name, businessDomain: "Sales" } });
+      /** What a page shows that was opened at this moment. */
+      const seen = async () => {
+        const { decision, record } = (await itemsOf(id)).a;
+        return { decision, recordId: record?.id ?? null };
+      };
+      const undecided = await seen();
+      await decide(db, id, [{ ...create("Shop by Ben"), previous: undecided }], ana);
+      const byBen = await seen();
+      await assert.rejects(decide(db, id, [{ ...create("Shop by Ana"), previous: undecided }], ana), refused(409, /shop-db.*Someone else was faster, it is now linked to \\"Shop by Ben\\"/, "0.previous"));
+      assert.deepEqual((await records("application")).map((r) => r.name), ["Shop by Ben"], "nothing is created");
+      assert.deepEqual(await seen(), byBen);
+
+      await decide(db, id, [{ ...create("Shop by Ana"), previous: byBen }], ana);
+      await assert.rejects(decide(db, id, [{ itemId: a.id, decision: "ignored", previous: byBen }], ana), refused(409, /now linked to \\"Shop by Ana/), "another record is another decision");
+      const byAna = await seen();
+      await decide(db, id, [{ itemId: a.id, decision: "ignored" }], ana); // without it the last one wins
+      await assert.rejects(decide(db, id, [{ itemId: a.id, decision: "new", previous: byAna }], ana), refused(409, /now ignored/));
+      await decide(db, id, [{ itemId: a.id, decision: "new", previous: { decision: "ignored" } }], ana);
+      await assert.rejects(decide(db, id, [{ itemId: a.id, decision: "ignored", previous: { decision: "ignored" } }], ana), refused(409, /now undecided/));
+
+      // A linked item without its record is shown as undecided, so that is what the decision is based on.
+      await decide(db, id, [create("Shop")], ana);
+      await deleteRecord(db, "application", (await seen()).recordId!, ana);
+      assert.deepEqual(await seen(), undecided);
+      await decide(db, id, [{ itemId: a.id, decision: "ignored", previous: undecided }], ana);
+      assert.equal((await seen()).decision, "ignored");
+    });
+
     it("treats an item as undecided while its record does not exist", async () => {
       const id = await add();
       const shop = await app("Shop");

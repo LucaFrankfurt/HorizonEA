@@ -647,7 +647,7 @@ curl -X POST http://localhost:3000/api/applications \
   -d '{"name":"Pricing Engine","businessDomain":"Sales & CRM","criticality":"Tier 2","architectureState":"To-Be","lifecycleStatus":"Planned","hostingModel":"Cloud"}'
 ```
 
-**Two people at once**: every answer with a single record carries its revision as `ETag`. Send it back as `If-Match` with a change, and you get `412` with the stored record in `current` if somebody was faster. Without `If-Match` the last write wins. The dialogs of the app always send it and then show both versions.
+**Two people at once**: every answer with a single record carries its revision as `ETag`. Send it back as `If-Match` with a change, and you get `412` with the stored record in `current` if somebody was faster. Without `If-Match` the last write wins. The dialogs of the app always send it and then show both versions. Decisions about the items of a connection carry `previous` for the same purpose and are refused with `409`.
 
 **Other websites** cannot write with the login stored in your browser: writes with a foreign `Origin` are answered with `403`. Scripts send no `Origin` and are not affected.
 

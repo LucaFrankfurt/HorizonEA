@@ -355,7 +355,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     put: {
       tag: "Connections",
       summary: "Link items to records or ignore them",
-      description: "All or nothing. `linked` needs either `recordId` or `create`, which adds an application or, for a server, an IT asset. Links follow with `/apply`.",
+      description: "All or nothing. `linked` needs either `recordId` or `create`, which adds an application or, for a server, an IT asset. Links follow with `/apply`. 409 when an item is no longer in the state that `previous` names.",
       role: "editor",
       path: { id: uuid },
       body: asJson(
@@ -367,6 +367,12 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
               decision: { type: "string", enum: [...DECISIONS] },
               recordId: { ...uuid, description: "Existing application, or IT asset for a server" },
               create: { type: "object", properties: { name: text("Name of the new record"), businessDomain: text("Needed for an application") }, required: ["name"] },
+              previous: {
+                type: "object",
+                description: "What the item showed when you decided. Without it the last decision wins",
+                properties: { decision: { type: "string", enum: [...DECISIONS] }, recordId: { ...uuid, description: "The record it was linked to" } },
+                required: ["decision"],
+              },
             },
             required: ["itemId", "decision"],
           }),

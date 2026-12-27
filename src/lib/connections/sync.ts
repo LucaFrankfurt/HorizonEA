@@ -157,15 +157,20 @@ export const connectionDetails = (db: Database, id: string): Promise<ConnectionD
     };
   });
 
+const decided = {
+  decision: z.enum(DECISIONS, `Must be one of: ${DECISIONS.join(", ")}`),
+  recordId: z.guid("Must be a valid id").toLowerCase().nullish(),
+};
 const decisionsSchema = z
   .array(
     z.strictObject({
       itemId: z.guid("Must be the id of an item").toLowerCase(),
-      decision: z.enum(DECISIONS, `Must be one of: ${DECISIONS.join(", ")}`),
-      recordId: z.guid("Must be a valid id").toLowerCase().nullish(),
+      ...decided,
       create: z
         .strictObject({ name: z.string("Required").trim().min(1, "Required").max(200), businessDomain: z.string().trim().max(120).nullish() })
         .nullish(),
+      /** What the item showed when the decision was made. Without it the last one wins. */
+      previous: z.strictObject(decided).nullish(),
     }),
     "Must be a list of decisions",
   )
@@ -200,18 +205,22 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
   await withChanges(db, by, async (tx, changes) => {
     const [connection] = await tx.select().from(connections).where(byId(id)).for("update");
     if (!connection) throw notFound();
-    const items = new Map((await tx.select().from(connectionItems).where(eq(connectionItems.connectionId, connection.id))).map((item) => [item.id, item]));
+    const items = new Map((await loadItems(tx)).filter((item) => item.connectionId === connection.id).map((item) => [item.id, item]));
     const records = {
       application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
       asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),
     };
     /** Several items may stand for the same new record. */
     const created = new Map<string, string>();
-    for (const [index, { itemId, decision, recordId, create }] of parsed.data.entries()) {
+    for (const [index, { itemId, decision, recordId, create, previous }] of parsed.data.entries()) {
       const item = items.get(itemId);
-      const refuse = (field: string, message: string) => new ApiError(422, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
+      const refuse = (field: string, message: string, status = 422) => new ApiError(status, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
       if (!item) throw refuse("itemId", "This connection has no such item, or the list names it twice");
       items.delete(itemId);
+      if (previous && (previous.decision !== item.decision || (previous.recordId && previous.recordId !== item.recordId))) {
+        const now = { new: "undecided", ignored: "ignored", linked: `linked to "${item.recordName}"` }[item.decision];
+        throw refuse("previous", `Someone else was faster, it is now ${now}`, 409);
+      }
       const collection = collectionOf(item.kind);
       if (decision !== "linked" && (recordId || create)) throw refuse("decision", "Only a linked item has a record");
       if (decision === "linked" && !recordId === !create) throw refuse("recordId", "Name either an existing record or a new one");
