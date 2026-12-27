@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -122,6 +123,8 @@ describe("connections", () => {
       delete process.env.ENCRYPTION_KEY;
       await assert.rejects(add(), refused(503, /ENCRYPTION_KEY/));
       assert.deepEqual(await listConnections(db), []);
+      // With docker compose the variable has another name, but people do what the message says.
+      assert.match(readFileSync("docker-compose.local.yml", "utf8"), /- ENCRYPTION_KEY=\$\{ENCRYPTION_KEY:-\$\{SERVICE_PASSWORD_ENCRYPTION:-\}\}$/m);
     });
 
     it("checks what is entered", async () => {

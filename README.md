@@ -555,7 +555,7 @@ The dates come from <https://endoflife.date>, so `EOL_LOOKUP=false` switches con
 
 ### Set up
 
-Admins add connections under **Settings → Connections**. The server needs `ENCRYPTION_KEY`, any long random text, to store the access tokens; the docker compose files take it from `SERVICE_PASSWORD_ENCRYPTION`, which Coolify generates.
+Admins add connections under **Settings → Connections**. The server needs `ENCRYPTION_KEY`, any long random text, to store the access tokens; the docker compose files take it from `SERVICE_PASSWORD_ENCRYPTION`, which Coolify generates. With `docker-compose.local.yml`, `ENCRYPTION_KEY` in `.env` works as well.
 
 - **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`.
 - **GitHub**: under **Settings → Developer settings → Fine-grained tokens** create a token with access to the repositories in question and the permission **Contents: Read-only**. Enter the repositories as `owner/name`, one per line, at most 50. For a GitHub Enterprise Server also enter the address of its API, e.g. `https://github.example.com/api/v3`.
@@ -634,6 +634,7 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
+| Connections (editor; add, change and delete: admin) | `GET/POST /api/connections` · `GET/PATCH/DELETE /api/connections/:id` · `POST …/:id/read` · `GET/PUT …/:id/items` · `POST …/:id/apply` |
 | Administration (admin) | `/api/users` · `/api/tokens` · `/api/webhooks` |
 | Description | `GET /api/openapi.json` |
 | Bulk | `GET /api/export` · `GET /api/export/:collection?format=csv\|json` · `POST /api/import` · `POST /api/demo-data[?empty=1]` |
