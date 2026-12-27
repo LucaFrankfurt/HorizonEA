@@ -24,9 +24,9 @@ const FIRST_ADMIN = "Admin";
 
 /**
  * Creates the admin from ADMIN_EMAIL, once: as soon as there is any account the
- * variables have no effect. The exception is the admin prepared here for single
- * sign-on who has never got in: a wrong address can be corrected while there is
- * nobody else, and adding ADMIN_PASSWORD later opens the door.
+ * variables have no effect. The exception is the admin prepared here who has
+ * never got in: a wrong address can be corrected while there is nobody else, and
+ * without a password adding ADMIN_PASSWORD later opens the door.
  */
 export async function ensureFirstAdmin(db: Database) {
   const settings = authSettings();
@@ -34,11 +34,11 @@ export async function ensureFirstAdmin(db: Database) {
   const { email, password } = settings.firstAdmin;
   const accounts = await db.select({ id: users.id }).from(users).limit(2);
   if (accounts.length) {
-    const unused = and(eq(users.role, "admin"), isNull(users.passwordHash), isNull(users.oidcSubject), isNull(users.lastLoginAt));
-    // The account moves to the new address, so that the wrong one does not stay an invitation.
-    if (accounts.length === 1) await db.update(users).set({ email }).where(and(eq(users.id, accounts[0].id), unused, eq(users.name, FIRST_ADMIN), not(hasEmail(email))));
+    const unused = and(eq(users.role, "admin"), isNull(users.oidcSubject), isNull(users.lastLoginAt));
+    // The account moves to the new address, so that the wrong one does not stay an invitation. A password follows from the variable below.
+    if (accounts.length === 1) await db.update(users).set({ email, passwordHash: null }).where(and(eq(users.id, accounts[0].id), unused, eq(users.name, FIRST_ADMIN), not(hasEmail(email))));
     if (!password) return;
-    const stranded = and(hasEmail(email), unused);
+    const stranded = and(hasEmail(email), unused, isNull(users.passwordHash));
     if ((await db.select({ id: users.id }).from(users).where(stranded)).length) await db.update(users).set({ passwordHash: await hashPassword(password) }).where(stranded);
     return;
   }

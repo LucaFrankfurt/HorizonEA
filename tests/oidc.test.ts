@@ -18,7 +18,7 @@ const { GET: callback } = await import("../src/app/api/auth/oidc/callback/route"
 const { GET: listApplications } = await import("../src/app/api/applications/route");
 const { GET: metadata, OPTIONS: preflight } = await import("../src/app/.well-known/oauth-protected-resource/api/mcp/route");
 const { createUser, updateUser } = await import("../src/lib/auth/users");
-const { ensureFirstAdmin } = await import("../src/lib/auth/accounts");
+const { ensureFirstAdmin, signInWithPassword } = await import("../src/lib/auth/accounts");
 const { verifyPassword } = await import("../src/lib/auth/passwords");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
 const { authenticate } = await import("../src/lib/auth/request");
@@ -394,6 +394,16 @@ describe("Google", () => {
     await ensureFirstAdmin(db);
     const [admin, ...others] = await db.select().from(users);
     assert.deepEqual([admin.email, others.length, await verifyPassword("added afterwards", admin.passwordHash)], [gmail.email, 0, true]);
+  });
+
+  it("lets a wrong ADMIN_EMAIL be corrected although ADMIN_PASSWORD was added first", async () => {
+    Object.assign(process.env, { ADMIN_EMAIL: "aad@gmail.com", ADMIN_PASSWORD: "added first" });
+    await assert.rejects(signInWithPassword(db, gmail.email, "added first", "192.0.2.1"), /wrong/, "the typo is still there");
+    Object.assign(process.env, { ADMIN_EMAIL: gmail.email, ADMIN_PASSWORD: "changed as well" });
+    assert.equal((await signInWithPassword(db, gmail.email, "changed as well", "192.0.2.1")).role, "admin");
+    process.env.ADMIN_EMAIL = "aad@gmail.com";
+    await ensureFirstAdmin(db);
+    assert.deepEqual((await db.select().from(users)).map((user) => user.email), [gmail.email], "from then on the variables have no effect");
   });
 
   it("changes no account that an admin has added", async () => {
