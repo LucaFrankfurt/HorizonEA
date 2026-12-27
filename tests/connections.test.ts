@@ -506,11 +506,12 @@ describe("connections", () => {
     it("keeps a link until the last item that justifies it is gone", async () => {
       const id = await add();
       const [shop, host] = [await app("Shop"), await asset("host")];
-      const [s, a, b, z] = [server("s", "host"), item("a", "web", { technologies: [next16], runsOn: ["s"] }), item("b", "worker", { technologies: [next16], runsOn: ["s"] }), item("z", "z")];
+      const [s, a, b, z] = [server("s", "host"), item("a", "web", { facts: { Project: "Shop" }, technologies: [next16], runsOn: ["s"] }), item("b", "worker", { technologies: [next16], runsOn: ["s"] }), item("z", "z")];
       show(s, a, b, z);
       await read(id);
       await linkTo(id, { s: host, a: shop, b: shop });
       await apply(id);
+      assert.deepEqual((await records("applicationAsset")).map((l) => l.role), ["Runs here"]);
       show(s, b, z);
       await read(id);
       assert.deepEqual(await apply(id), []);
@@ -524,17 +525,58 @@ describe("connections", () => {
       const [first, second] = [await add(), await add({ name: "Second" })];
       const shop = await app("Shop");
       show(item("a", "shop", { technologies: [next16] }), item("z", "z"));
-      for (const id of [first, second]) {
-        await read(id);
-        await linkTo(id, { a: shop });
-      }
+      await read(first);
+      await linkTo(first, { a: shop });
       await apply(first);
+      await read(second);
+      await linkTo(second, { a: shop });
       assert.deepEqual(await planned(second), [], "so nobody would click there");
       show(item("z", "z"));
       await read(first);
       assert.deepEqual([await apply(first), await links()], [[], ["Shop → Next.js 16"]]);
       await read(second);
       assert.deepEqual([await apply(second), await links()], [["Shop no longer uses Next.js 16"], []]);
+    });
+
+    it("does only its own work", async () => {
+      const [first, second] = [await add(), await add({ name: "Second" })];
+      const [shop, host] = [await app("Shop"), await asset("host")];
+      await technology("Next.js", "16");
+      show(server("s", "host", { operatingSystem: ubuntu("24.04") }), item("a", "shop", { technologies: [next16, postgres], runsOn: ["s"] }));
+      await read(second);
+      await linkTo(second, { a: shop, s: host });
+      show(item("b", "blog", { runsOn: ["s"] }));
+      await read(first);
+      await linkTo(first, { b: shop });
+      assert.deepEqual(await planned(first), [], "servers are those of the same connection");
+      assert.equal((await planned(second)).length, 7);
+    });
+
+    it("passes a link on when another item takes over", async () => {
+      const id = await add();
+      const shop = await app("Shop");
+      show(item("a", "old", { technologies: [next16] }));
+      await read(id);
+      await linkTo(id, { a: shop });
+      await apply(id);
+      show(item("b", "new", { technologies: [next16] }));
+      await read(id);
+      await linkTo(id, { b: shop });
+      assert.deepEqual([await apply(id), await links()], [[], ["Shop → Next.js 16"]]);
+      show(item("b", "new"));
+      await read(id);
+      assert.deepEqual([await apply(id), await links()], [["Shop no longer uses Next.js 16"], []]);
+    });
+
+    it("puts together what several items know about a new technology", async () => {
+      const id = await add();
+      show(item("a", "shop", { technologies: [{ ...next16, eolDate: null }] }), item("b", "shop", { technologies: [next16] }));
+      await read(id);
+      const shop = await app("Shop");
+      await linkTo(id, { a: shop, b: shop });
+      assert.deepEqual(await apply(id), ["Next.js 16 is added to the technologies", "Shop uses Next.js 16"]);
+      assert.equal((await records("technology"))[0].eolDate, "2027-01-01");
+      assert.deepEqual(await apply(id), []);
     });
 
     it("moves links when a decision changes", async () => {
@@ -562,11 +604,9 @@ describe("connections", () => {
         await read(id);
       };
       const host = await asset("host");
-      const system = async () => (await records("technology")).find((t) => t.id === undefined || t.id === hostRow.operatingSystemId);
-      let hostRow = (await records("asset"))[0];
       const current = async () => {
-        [hostRow] = await records("asset");
-        const found = await system();
+        const [{ operatingSystemId }] = await records("asset");
+        const found = (await records("technology")).find((t) => t.id === operatingSystemId);
         return found ? `${found.name} ${found.version}` : null;
       };
       await report("22.04");
@@ -582,7 +622,7 @@ describe("connections", () => {
 
       await updateRecord(db, "asset", host, { operatingSystemId: await technology("Ubuntu", "24.04 LTS") }, ana);
       assert.deepEqual((await apply(id)).filter((text) => text.startsWith("host")), [], "the same release under the name somebody gave it");
-      assert.equal(await current(), "Ubuntu 24.04 LTS");
+      assert.deepEqual([await current(), (await connectionDetails(db, id)).plan], ["Ubuntu 24.04 LTS", { changes: [], notes: [] }]);
     });
 
     it("does not swing between two servers that stand for one asset", async () => {
@@ -591,8 +631,10 @@ describe("connections", () => {
       await read(id);
       const cluster = await asset("cluster");
       await linkTo(id, { s1: cluster, s2: cluster });
-      await apply(id);
-      assert.deepEqual(await apply(id), []);
+      assert.equal((await apply(id)).length, 2);
+      assert.deepEqual(await planned(id), []);
+      await updateRecord(db, "asset", cluster, { operatingSystemId: await technology("Ubuntu", "24.04", { eolProduct: "ubuntu", eolCycle: "24.04", releaseDate: "2024-01-01", eolDate: "2027-01-01" }) }, ana);
+      assert.deepEqual(await planned(id), [], "one of them runs what is recorded");
     });
 
     it("survives clearing all data and a replace import", async () => {
@@ -626,7 +668,7 @@ describe("connections", () => {
       await deleteConnection(db, id);
       assert.deepEqual([await links(), await db.$count(schema.connectionItems), await db.$count(schema.connectionLinks)], [["Shop → Next.js 16"], 0, 0]);
       await assert.rejects(deleteConnection(db, id), refused(404, /not found/));
-      for (const work of [read(id), apply(id), planned(id), decide(db, id, [{ itemId: id, decision: "ignored" }], ana)]) await assert.rejects(work, refused(404, /not found/));
+      for (const work of [read, apply, planned, () => decide(db, id, [{ itemId: id, decision: "ignored" }], ana)]) await assert.rejects(work(id), refused(404, /not found/));
     });
   });
 

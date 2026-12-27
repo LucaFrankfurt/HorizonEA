@@ -124,7 +124,7 @@ export interface ConnectionDetails {
   plan: SyncPlan;
 }
 
-const notFound = () => new ApiError(404, "Connection not found");
+export const notFound = () => new ApiError(404, "Connection not found");
 export const byId = (id: string) => {
   if (!z.guid().safeParse(id).success) throw notFound();
   return eq(connections.id, id);

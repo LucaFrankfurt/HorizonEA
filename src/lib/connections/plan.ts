@@ -82,7 +82,8 @@ function missingData(tech: Partial<Entry>, found: FoundTechnology): Row {
 }
 
 const pairKey = (collection: LinkCollection, applicationId: string, targetId: string) => `${collection} ${applicationId} ${targetId}`;
-const environmentOf = (item: LoadedItem) => item.snapshot.facts.Project?.split(" / ").slice(1).join(" / ");
+/** "Shop / production" → ["production"]. */
+const environmentsOf = (item: LoadedItem) => item.snapshot.facts.Project?.split(" / ").slice(1).slice(-1) ?? [];
 /** Short and without versions, so that it stays true. */
 const usageOf = (sources: string[]) => `Found in ${[...new Set(sources)].slice(0, 3).join(", ")}`.slice(0, 200);
 const roleOf = (environments: string[]) => `Runs here${environments.length ? ` (${[...new Set(environments)].join(", ")})` : ""}`.slice(0, 200);
@@ -124,10 +125,12 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const complete = (tech: Entry, { found, item }: Found) => {
     const data = missingData(tech, found);
     if (!Object.keys(data).length) return;
+    Object.assign(tech, data);
+    const planned = creates.find((step) => step.plannedId === tech.id);
+    if (planned) return void Object.assign(planned.set!, data);
     const dates = Object.keys(data).filter((field) => field.endsWith("Date")).map(fieldLabel);
     const text = `${techLabel(tech)} ${dates.length ? `gets missing dates: ${dates.join(", ")}` : "is linked to endoflife.date"}`;
     updates.push({ action: "update", key: "technology", recordId: tech.id, set: data, itemId: item.id, text });
-    Object.assign(tech, data);
   };
   const findOrPlan = ({ found, item }: Found): Entry => {
     const known = find(found);
@@ -161,7 +164,7 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     }
     for (const server of item.snapshot.runsOn) {
       const assetId = servers.get(`${item.connectionId} ${server}`);
-      if (assetId) want("applicationAsset", item, assetId, [environmentOf(item) ?? []].flat());
+      if (assetId) want("applicationAsset", item, assetId, environmentsOf(item));
     }
   }
 

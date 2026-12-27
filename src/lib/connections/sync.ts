@@ -12,7 +12,7 @@ import { unseal } from "../secret-box";
 import { zodIssues } from "../validation";
 import { planSync, publicPlan, type PlannedChange } from "./plan";
 import { readSource } from "./read";
-import { byId, getConnection, loadItems, type ConnectionDetails, type ConnectionView, type ItemView, type LoadedItem } from "./store";
+import { byId, getConnection, loadItems, notFound, type ConnectionDetails, type ConnectionView, type ItemView, type LoadedItem } from "./store";
 import { suggester } from "./suggest";
 import { collectionOf, DECISIONS, SOURCE_KINDS } from "./types";
 
@@ -22,8 +22,6 @@ import { collectionOf, DECISIONS, SOURCE_KINDS } from "./types";
  * what changes links, technologies and assets.
  */
 export type Reader = typeof readSource;
-
-const notFound = () => new ApiError(404, "Connection not found");
 
 // ---------------------------------------------------------------------------
 // Read
