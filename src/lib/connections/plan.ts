@@ -119,7 +119,8 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
    * "17.2" and "17.4". The one the application is linked to comes first, so that
    * a further entry neither adds a link nor moves one. Next is the exact version,
    * of this item or else of another one of the application: an item that knows
-   * only the release must not add a second entry for it.
+   * only the release must not add a second entry for it. An entry of a narrower
+   * release, e.g. the LTS "2.516" of Jenkins for "2", is only better than none.
    */
   const find = ({ found, item }: Found): Entry | undefined => {
     const key = releaseKey(found);
@@ -128,7 +129,8 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     const rank = (tech: Entry) => {
       const isLinked = linked.has(pairKey("applicationTechnology", item.recordId!, tech.id));
       const isExact = !!found.version && fold(tech.version) === fold(found.version);
-      return (isLinked ? 100 : 0) + (isExact ? 20 : versions.has(versionKey({ found, item }, tech.version)) ? 10 : 0) + fit(tech, found);
+      const isNarrower = !!tech.eolCycle && fold(tech.eolCycle) !== fold(found.cycle);
+      return (isNarrower ? -1000 : 0) + (isLinked ? 100 : 0) + (isExact ? 20 : versions.has(versionKey({ found, item }, tech.version)) ? 10 : 0) + fit(tech, found);
     };
     return seen.get(key)!.filter((tech) => fit(tech, found)).sort((a, b) => rank(b) - rank(a))[0];
   };

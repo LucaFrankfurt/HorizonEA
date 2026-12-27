@@ -43,7 +43,7 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
     KIND_LABELS[connection.kind],
     connection.kind === "github" ? connection.repositories.join(", ") : connection.url,
     connection.lastReadAt && `last read ${formatTimestamp(connection.lastReadAt)}`,
-    connection.automatic && "reads and applies changes every day",
+    connection.automatic && "reads every day and applies the changes",
   ];
 
   return (

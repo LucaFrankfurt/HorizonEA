@@ -91,7 +91,7 @@ const CONNECTION: Record<string, JsonSchema> = {
   url: text("Address of the Coolify instance, or of the GitHub API (https://api.github.com by default)"),
   token: text("Access token. Stored encrypted and never returned. Leave it out to keep the stored one; a new address needs it again", { writeOnly: true }),
   repositories: { ...listOf({ type: "string" }), description: 'GitHub only: "owner/name", at most 50' },
-  automatic: { type: "boolean", default: false, description: "Read the source once a day and apply what follows for linked items" },
+  automatic: { type: "boolean", default: false, description: "Read the source once a day, and apply what follows for linked items within the hour" },
 };
 
 /** Every route besides the collections, keyed by its path. */

@@ -532,6 +532,21 @@ describe("connections", () => {
       assert.deepEqual([await links(), await apply(id)], [["Shop → PostgreSQL 17.2"], []]);
     });
 
+    it("follows a change to a release that another one is part of", async () => {
+      const id = await add();
+      const jenkins = (cycle: string) => item("a", "ci", { technologies: [tech("jenkins", "Jenkins", cycle)] });
+      await technology("Jenkins", "2", { eolProduct: "jenkins", eolCycle: "2" });
+      show(jenkins("2.516"));
+      await read(id);
+      await linkTo(id, { a: await app("CI") });
+      await apply(id);
+      assert.deepEqual(await links(), ["CI → Jenkins 2.516"]);
+      show(jenkins("2")); // from the LTS line to the weekly one
+      await read(id);
+      await apply(id);
+      assert.deepEqual([await links(), await apply(id)], [["CI → Jenkins 2"], []]);
+    });
+
     it("follows an update, and leaves alone what people have linked", async () => {
       const id = await add();
       const shop = await app("Shop");
