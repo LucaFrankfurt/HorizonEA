@@ -1,0 +1,245 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { isRelevant, parseFile, readFolders } from "../src/lib/connections/components";
+import { imageComponent, osComponent } from "../src/lib/connections/images";
+import type { Component } from "../src/lib/connections/types";
+import { lowestVersion } from "../src/lib/connections/versions";
+
+const short = (components: Component[]) => Object.fromEntries(components.map((c) => [c.purl.replace("pkg:", ""), c.version]));
+const parse = (path: string, text: string) => short(parseFile(path, text));
+/** [purl, version] */
+const image = (reference: string) => {
+  const found = imageComponent(reference, "Docker image");
+  return found && [found.purl.replace("pkg:docker/", ""), found.version];
+};
+
+describe("versions", () => {
+  it("takes the lowest version of a range", () => {
+    for (const [range, version] of [["16.4.6", "16.4.6"], ["v1.2.3", "1.2.3"], ["^16.4.6", "16.4.6"], ["~4.2.1", "4.2.1"], ["1.x", "1"], ["==4.2.*", "4.2"], ["~=4.2", "4.2"], [">=4.2,<5.0", "4.2"], [">= 4.2 <= 4.9", "4.2"], ["^8.2 || ^8.3", "8.2"]]) {
+      assert.equal(lowestVersion(range), version, range);
+    }
+  });
+
+  it("does not take a minimum for the version in use", () => {
+    for (const range of [">=20.9", ">4", "*", "latest", "", "^17 || ^18 || ^19", "^10.0|^11.0", ">=18 <23", "dev-main", "<5"]) assert.equal(lowestVersion(range), null, range);
+  });
+
+  it("wants the minor version where support depends on it", () => {
+    for (const [range, version] of [["~8.2.0", "8.2.0"], ["8.3.*", "8.3"], ["==3.12.4", "3.12.4"], [">=3.11,<3.12", "3.11"], ["^8.1", null], ["~8.1", null], [">=3.10,<3.13", null], ["3", null]] as const) {
+      assert.equal(lowestVersion(range, 2), version, range);
+    }
+  });
+});
+
+describe("Docker images", () => {
+  it("reads name and version", () => {
+    assert.deepEqual(imageComponent("postgres:17-alpine", "Docker image"), { purl: "pkg:docker/library/postgres", name: "postgres", version: "17", source: "Docker image" });
+    assert.deepEqual(image("grafana/otel-lgtm:0.44.0@sha256:0a1b2c"), ["grafana/otel-lgtm", "0.44.0"]);
+    assert.deepEqual(image("traefik:v3.8"), ["library/traefik", "3.8"]);
+    assert.deepEqual(image("mcr.microsoft.com/mssql/server:2022-latest"), ["mssql/server", "2022"]);
+    assert.deepEqual(image("node:22.11.0-bookworm-slim"), ["library/node", "22.11.0"]);
+  });
+
+  it("recognises an image in any registry", () => {
+    for (const reference of ["docker.io/library/postgres:17", "index.docker.io/postgres:17", "mirror.example.com:5000/hub/library/postgres:17"]) assert.deepEqual(image(reference), ["library/postgres", "17"], reference);
+    assert.deepEqual(imageComponent("quay.io/keycloak/keycloak:26.0.7", "x"), { purl: "pkg:docker/keycloak/keycloak", name: "quay.io/keycloak/keycloak", version: "26.0.7", source: "x" });
+    // Only Docker Hub calls its official images by a single name.
+    assert.deepEqual(image("registry.example.com/horizon:1.2"), ["horizon", "1.2"]);
+  });
+
+  it("names no version when the tag has none", () => {
+    for (const reference of ["nginx", "nginx:latest", "nginx:alpine", "nginx:stable-alpine", "nginx:3b5f2c1", "nginx@sha256:0a1b", "nginx:"]) assert.deepEqual(image(reference), ["library/nginx", null], reference);
+    assert.deepEqual(image("debian:bookworm-slim"), ["library/debian", "bookworm"]);
+    assert.deepEqual(image("debian:latest"), ["library/debian", null]);
+  });
+
+  it("finds the PostgreSQL version behind an extension", () => {
+    for (const [reference, version] of [["pgvector/pgvector:pg17", "17"], ["pgvector/pgvector:0.8.0-pg16", "16"], ["timescale/timescaledb:2.17.2-pg16", "16"], ["timescale/timescaledb:2.17.2", null], ["postgis/postgis:16-3.4", "16"]] as const) {
+      assert.equal(image(reference)?.[1], version, reference);
+    }
+  });
+
+  it("ignores what is no image", () => {
+    for (const text of ["", ":17", "${IMAGE}", "a b", "acme/"]) assert.equal(image(text), undefined, text);
+  });
+});
+
+describe("operating systems", () => {
+  it("reads how systems introduce themselves", () => {
+    for (const [text, purl, version] of [
+      ["Ubuntu 24.04.5 LTS", "ubuntu", "24.04.5"],
+      ["Debian GNU/Linux 12 (bookworm)", "debian", "12"],
+      ["Raspbian GNU/Linux 12 (bookworm)", "debian", "12"],
+      ["Alpine Linux v3.20", "alpine%20linux", "3.20"],
+      ["Arch Linux", "arch%20linux", null],
+    ] as const) {
+      assert.deepEqual(osComponent(text, "Server"), { purl: `pkg:generic/${purl}`, name: text, version, source: "Server" });
+    }
+  });
+});
+
+describe("files of a repository", () => {
+  it("package.json", () => {
+    const text = JSON.stringify({
+      engines: { node: "22.x" },
+      dependencies: { next: "^16.0.0", "@nestjs/core": "~11.1.0", old: "npm:react@^18.2.0", ui: "workspace:*", lib: "file:../lib", fork: "github:acme/fork", other: "acme/other", odd: "*" },
+      devDependencies: { eslint: "^9.0.0" },
+    });
+    assert.deepEqual(parse("package.json", text), { "generic/node": "22", "npm/next": "16.0.0", "npm/%40nestjs/core": "11.1.0", "npm/react": "18.2.0", "npm/odd": null });
+  });
+
+  it("composer.json, requirements.txt, pyproject.toml and go.mod", () => {
+    assert.deepEqual(parse("composer.json", JSON.stringify({ require: { php: "^8.2", "ext-json": "*", "laravel/framework": "^11.9" } })), { "generic/php": null, "composer/laravel/framework": "11.9" });
+    assert.deepEqual(
+      parse("requirements.txt", '# web\nDjango==4.2.7 \\\n    --hash=sha256:00\ncelery[redis]>=5.3,<6 ; python_version > "3.8"\nZope.Interface\n-r base.txt\nlib @ https://example.com/lib-1.0.zip\ngit+https://example.com/x.git\n'),
+      { "pypi/django": "4.2.7", "pypi/celery": "5.3", "pypi/zope-interface": null },
+    );
+    assert.deepEqual(
+      parse("pyproject.toml", '[project]\nname = "shop"\nrequires-python = ">=3.12,<3.13"\ndependencies = [\n  "django[argon2]>=5.2,<6", # web\n  \'numpy~=2.1\',\n]\n[project.optional-dependencies]\ndev = ["wagtail==6.0"]\n'),
+      { "generic/python": "3.12", "pypi/django": "5.2", "pypi/numpy": "2.1" },
+    );
+    assert.deepEqual(
+      parse("pyproject.toml", '[tool.poetry.dependencies]\npython = "~3.11.0"\ndjango = { extras = ["argon2"], version = "^4.2" }\nlib = { git = "https://example.com/x.git" }\n[tool.poetry.group.dev.dependencies]\nwagtail = "^6.0"\n'),
+      { "generic/python": "3.11.0", "pypi/django": "4.2" },
+    );
+    assert.deepEqual(
+      parse("go.mod", "module example.com/shop\n\ngo 1.24\n\ntoolchain go1.26.4\n\nrequire (\n\tgithub.com/gorilla/mux v1.8.1\n\tgolang.org/x/text v0.3.0 // indirect\n)\n"),
+      { "generic/go": "1.26.4", "golang/github.com/gorilla/mux": "1.8.1" },
+    );
+  });
+
+  it("files that only fix a version", () => {
+    assert.deepEqual([parse(".nvmrc", "v22.11.0\n"), parse(".node-version", "24"), parse(".nvmrc", "lts/*")], [{ "generic/node": "22.11.0" }, { "generic/node": "24" }, { "generic/node": null }]);
+    assert.deepEqual(parse(".python-version", "# local\n3.12.4\n"), { "generic/python": "3.12.4" });
+    assert.deepEqual(parse(".tool-versions", "nodejs 22.11.0\n# comment\npostgres 16.2\n"), { "generic/nodejs": "22.11.0", "generic/postgres": "16.2" });
+  });
+
+  it("Dockerfiles: arguments, stages and platforms", () => {
+    const text = `# syntax=docker/dockerfile:1.7
+ARG NODE_VERSION=22
+ARG BASE="node:\${NODE_VERSION}-alpine"
+ARG UNKNOWN
+FROM --platform=$BUILDPLATFORM \${BASE} AS deps
+ARG NODE_VERSION=18
+RUN python3 <<EOF
+from os import path
+EOF
+FROM deps AS build
+FROM golang:\${GO:-1.27} as Tools
+FROM build
+FROM node:\${NODE_VERSION}-slim
+FROM \${UNKNOWN}
+FROM redis:\${UNKNOWN}
+FROM scratch
+FROM \\
+  nginx:1.30@sha256:0a1b
+`;
+    assert.deepEqual(parse("Dockerfile", text), { "docker/library/node": "22", "docker/library/golang": "1.27", "docker/library/redis": null, "docker/library/nginx": "1.30" });
+  });
+
+  it("compose files: images, but not the names of own builds", () => {
+    const text = `services:
+  db:
+    image: "postgres:\${PG_VERSION:-17}-alpine" # pinned
+    environment:
+      - IMAGE=mysql:8
+  # image: mariadb:11
+  cache:
+    image: redis:\${REDIS_VERSION}
+  app:
+    image: ghcr.io/acme/shop:1.0
+
+    build:
+      context: .
+  worker:
+    image: \${WORKER_IMAGE}
+`;
+    assert.deepEqual(parse("docker-compose.yml", text), { "docker/library/postgres": "17", "docker/library/redis": null });
+  });
+
+  it("knows which files matter", () => {
+    for (const path of ["package.json", "apps/web/Dockerfile", "Dockerfile.prod", "api.Dockerfile", "compose.yaml", "docker-compose.prod.yml", "yarn.lock", ".nvmrc"]) assert.equal(isRelevant(path), true, path);
+    for (const path of ["Dockerfile.dockerignore", "README.md", "src/package.json.ts", "compose.ts", "composer.lock"]) assert.equal(isRelevant(path), false, path);
+  });
+
+  it("a broken file yields nothing and does not stop the others", () => {
+    const broken = ["package.json", "composer.json", "pyproject.toml", "go.mod", "Dockerfile", "compose.yml", ".nvmrc", "requirements.txt", ".tool-versions"].flatMap((path) => ["", "{", "null", "\0\u{1f600}\n: [", "[project]\ndependencies = ["].flatMap((text) => parseFile(path, text)));
+    assert.deepEqual(broken.filter((c) => c.version), []);
+    const folders = readFolders([{ path: "package.json", text: "{" }, { path: "package-lock.json", text: "[" }, { path: "web/package.json", text: '{"dependencies":{"next":"^16.0.0"}}' }]);
+    assert.deepEqual(short(folders.get("web")!), { "npm/next": "16.0.0" });
+  });
+});
+
+describe("lock files", () => {
+  const manifest = (dependencies: Record<string, string>) => JSON.stringify({ dependencies });
+  const web = { path: "apps/web/package.json", text: manifest({ next: "^16.0.0", react: "^18.0.0 || ^19.0.0" }) };
+
+  it("package-lock.json: hoisted, and nested where a workspace needs another version", () => {
+    const lock = { lockfileVersion: 3, packages: { "": {}, "node_modules/next": { version: "16.4.6" }, "node_modules/react": { version: "19.3.1" }, "apps/web/node_modules/react": { version: "18.3.1" }, "apps/web": {} } };
+    const folders = readFolders([web, { path: "package.json", text: manifest({ react: "^19.0.0" }) }, { path: "package-lock.json", text: JSON.stringify(lock) }]);
+    assert.deepEqual(short(folders.get("apps/web")!), { "npm/next": "16.4.6", "npm/react": "18.3.1" });
+    assert.deepEqual(short(folders.get("")!), { "npm/react": "19.3.1" });
+  });
+
+  it("the nearest lock file counts, and only for what is below it", () => {
+    const lock = (version: string) => JSON.stringify({ packages: { "node_modules/next": { version } } });
+    const folders = readFolders([web, { path: "package-lock.json", text: lock("16.0.1") }, { path: "apps/web/package-lock.json", text: lock("16.4.6") }, { path: "apps/we/package-lock.json", text: lock("1.0.0") }]);
+    assert.equal(short(folders.get("apps/web")!)["npm/next"], "16.4.6");
+  });
+
+  it("pnpm-lock.yaml", () => {
+    const text = `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    devDependencies:
+      next:
+        specifier: ^15.0.0
+        version: 15.0.0
+
+  apps/web:
+    dependencies:
+      '@acme/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      next:
+        specifier: ^16.0.0
+        version: 16.4.6(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: ^18.0.0 || ^19.0.0
+        version: 19.3.1
+
+packages:
+
+  next@16.4.6:
+    resolution: {integrity: sha512-x}
+`;
+    assert.deepEqual(short(readFolders([web, { path: "pnpm-lock.yaml", text }]).get("apps/web")!), { "npm/next": "16.4.6", "npm/react": "19.3.1" });
+    const single = "lockfileVersion: '6.0'\n\ndependencies:\n  next:\n    specifier: ^16.0.0\n    version: 16.1.0(react@19.0.0)\n\ndevDependencies:\n  react:\n    specifier: ^19\n    version: 19.0.0\n";
+    assert.deepEqual(short(readFolders([{ ...web, path: "package.json" }, { path: "pnpm-lock.yaml", text: single }]).get("")!), { "npm/next": "16.1.0", "npm/react": null });
+  });
+
+  it("yarn.lock, classic and Berry", () => {
+    const classic = '# yarn lockfile v1\n\n\nnext@^15.0.0, next@^16.0.0:\n  version "16.4.6"\n  resolved "https://example.com"\n\n"react@^18.0.0 || ^19.0.0":\n  version "19.3.1"\n';
+    const berry = '__metadata:\n  version: 8\n\n"next@npm:^16.0.0":\n  version: 16.4.6\n  resolution: "next@npm:16.4.6"\n\n"react@npm:^18.0.0 || ^19.0.0":\n  version: 19.3.1\n';
+    for (const text of [classic, berry]) assert.deepEqual(short(readFolders([web, { path: "yarn.lock", text }]).get("apps/web")!), { "npm/next": "16.4.6", "npm/react": "19.3.1" });
+  });
+});
+
+describe("this repository", () => {
+  it("is read correctly", () => {
+    const root = new URL("..", import.meta.url).pathname;
+    const files = readdirSync(root).filter(isRelevant).map((path) => ({ path, text: readFileSync(root + path, "utf8") }));
+    const found = readFolders(files).get("")!;
+    const installed = JSON.parse(readFileSync(`${root}node_modules/next/package.json`, "utf8")).version;
+    assert.equal(found.find((c) => c.purl === "pkg:npm/next")?.version, installed);
+    const images = found.filter((c) => c.purl.startsWith("pkg:docker/"));
+    assert.deepEqual(new Set(images.map((c) => `${c.name} in ${c.source}`)), new Set(["node in Dockerfile", "postgres in docker-compose.yml"]));
+    assert.ok(images.every((c) => /^\d+/.test(c.version ?? "")));
+  });
+});
