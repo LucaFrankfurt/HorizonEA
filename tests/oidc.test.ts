@@ -365,6 +365,45 @@ describe("Google", () => {
     await signIn();
     assert.equal((await account("ada@googlemail.com")).role, "admin");
   });
+
+  it("lets a wrong ADMIN_EMAIL be corrected until somebody has signed in", async () => {
+    const owner = { ...gmail, sub: "owner", email: "aad@gmail.com" };
+    const addresses = async () => (await db.select().from(users)).map((user) => user.email);
+    process.env.ADMIN_EMAIL = owner.email; // meant for ada@gmail.com
+    provider.person = gmail;
+    assert.equal(errorOf(await signIn()), "not_invited");
+    assert.deepEqual(await addresses(), [owner.email], "the wrong address is prepared");
+    process.env.ADMIN_EMAIL = "Ada@gmail.com";
+    provider.person = owner;
+    assert.equal(errorOf(await signIn()), "not_invited", "the wrong address invites nobody any more");
+    provider.person = gmail;
+    await signIn();
+    const [admin, ...others] = await db.select().from(users);
+    assert.deepEqual([admin.email, admin.role, admin.oidcSubject, others.length], ["Ada@gmail.com", "admin", "ada", 0]);
+    process.env.ADMIN_EMAIL = owner.email;
+    provider.person = owner;
+    assert.equal(errorOf(await signIn()), "not_invited", "from then on the variable has no effect");
+    assert.deepEqual(await addresses(), ["Ada@gmail.com"]);
+  });
+
+  it("combines a corrected ADMIN_EMAIL with a password added at the same time", async () => {
+    process.env.ADMIN_EMAIL = "ada@company.example"; // an address Google does not confirm
+    provider.person = { ...person, email: "ada@company.example" };
+    assert.equal(errorOf(await signIn()), "email_taken");
+    Object.assign(process.env, { ADMIN_EMAIL: gmail.email, ADMIN_PASSWORD: "added afterwards" });
+    await ensureFirstAdmin(db);
+    const [admin, ...others] = await db.select().from(users);
+    assert.deepEqual([admin.email, others.length, await verifyPassword("added afterwards", admin.passwordHash)], [gmail.email, 0, true]);
+  });
+
+  it("changes no account that an admin has added", async () => {
+    process.env.ADMIN_EMAIL = gmail.email;
+    await createUser(db, { email: "bob@example.com", name: "Bob", role: "admin" });
+    await ensureFirstAdmin(db);
+    await createUser(db, { email: "eve@example.com", name: "Admin", role: "admin" });
+    await ensureFirstAdmin(db);
+    assert.deepEqual((await db.select().from(users)).map((user) => user.email).sort(), ["bob@example.com", "eve@example.com"]);
+  });
 });
 
 describe("OAuth for MCP clients", () => {

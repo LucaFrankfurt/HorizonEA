@@ -186,9 +186,9 @@ What protects an instance follows from its settings:
 | Editor | also create, change, delete and import records, and work with connections |
 | Admin | also replace or reset all data, manage users, API tokens, webhooks and connections |
 
-**Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, add `ADMIN_PASSWORD` and sign in with it.
+**Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, correct `ADMIN_EMAIL`, which works until somebody has signed in, or add `ADMIN_PASSWORD` and sign in with it.
 
-An account stays linked to the provider it was first used with. Before you change the provider, give an admin a password: that admin then deletes the other accounts and adds them again.
+An account stays linked to the provider it was first used with, and to the same person there: a new address under Settings → Users does not change who signs in. To hand an account to somebody else, delete it and add the person again. Before you change the provider, give an admin a password: that admin then deletes the other accounts and adds them again.
 
 **Users** (Settings → Users): add people, change roles, set passwords, deactivate. Changes count from the next request. The last active admin cannot be removed. A session ends after 7 days without a visit and after 30 days in any case.
 
@@ -200,7 +200,7 @@ curl -H "Authorization: Bearer hea_…" https://ea.example.com/api/applications
 
 ### Sign in with Google
 
-1. Open the [Google Cloud console](https://console.cloud.google.com/auth/overview), create or choose a project and set up the **OAuth consent screen** (“Google Auth Platform”): a name, a contact address, and the audience. *Internal* admits only your own Google Workspace. With *External*, publish the app afterwards: while it is in testing, only listed test users can sign in. HorizonEA asks for name and e-mail address only, so Google does not have to verify it.
+1. Open the [Google Cloud console](https://console.cloud.google.com/auth/overview), create or choose a project and set up the **OAuth consent screen** (“Google Auth Platform”): a name, a contact address, and the audience. *Internal* admits only your own Google Workspace. With *External*, anybody with a Google account can reach the sign-in, also while the app is in testing, because HorizonEA asks for name and e-mail address only. The rules below decide who gets in. Google does not have to verify the app.
 2. Under **Clients**, create a client of the type **Web application** with the authorised redirect URI `https://<your address>/api/auth/oidc/callback`.
 3. Set these variables and restart:
 
@@ -208,7 +208,7 @@ curl -H "Authorization: Bearer hea_…" https://ea.example.com/api/applications
 APP_URL=https://ea.example.com
 GOOGLE_CLIENT_ID=….apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=…
-# Your Gmail or Google Workspace address: the first admin, while there is no account yet
+# Your Gmail or Google Workspace address: the first admin. Can be corrected until somebody has signed in
 ADMIN_EMAIL=you@example.com
 # Optional: everybody from these Google Workspace domains may sign in
 GOOGLE_ALLOWED_DOMAINS=example.com
@@ -250,7 +250,7 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `NEXT_PUBLIC_CURRENCY` | `EUR` | Currency for budgets and run costs (build-time for client components; a Docker build arg). |
 | `MIGRATIONS_DIR` | `./drizzle` | Location of the SQL migrations. |
 | `APP_URL` | the forwarded host | Public address, e.g. `https://ea.example.com`. Needed for single sign-on and for MCP clients that sign in. |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | – | First admin (password: at least 8 characters), created once while there is no account; switches on user accounts. With single sign-on the password may be left out: the person then signs in with this verified address. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | – | First admin (password: at least 8 characters), created once while there is no account; switches on user accounts. With single sign-on the password may be left out: the person then signs in with this verified address, which can be corrected until somebody has signed in. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | – | OAuth client for [signing in with Google](#sign-in-with-google). Together they switch on user accounts. They replace the three `OIDC_…` variables below. |
 | `GOOGLE_ALLOWED_DOMAINS` | – | Comma-separated Google Workspace domains whose people get an account at the first sign-in. Unset: only people an admin has added. |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OpenID Connect provider and client. Together they switch on single sign-on and user accounts. |
