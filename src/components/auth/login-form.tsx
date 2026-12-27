@@ -6,8 +6,20 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/client-api";
+import { GoogleLogo } from "./google-logo";
 
-export function LoginForm({ next, withSso, withPassword, initialError }: { next: string; withSso: boolean; withPassword: boolean; initialError?: string }) {
+/** Colours of Google's light and dark sign-in button. https://developers.google.com/identity/branding-guidelines */
+const GOOGLE_BUTTON = "h-10 border-[#747775] bg-white text-[#1f1f1f] hover:bg-[#f2f2f2] hover:text-[#1f1f1f] dark:border-[#8e918f] dark:bg-[#131314] dark:text-[#e3e3e3] dark:hover:bg-[#232324] dark:hover:text-[#e3e3e3] [&_svg]:size-[18px]";
+
+interface LoginFormProps {
+  next: string;
+  /** The kind of single sign-on, if there is one. */
+  sso?: "google" | "other";
+  withPassword: boolean;
+  initialError?: string;
+}
+
+export function LoginForm({ next, sso, withPassword, initialError }: LoginFormProps) {
   const [error, setError] = useState(initialError);
   const [busy, setBusy] = useState(false);
 
@@ -42,14 +54,14 @@ export function LoginForm({ next, withSso, withPassword, initialError }: { next:
             {error}
           </p>
         )}
-        {withSso && (
-          <Button asChild variant={withPassword ? "outline" : "default"}>
+        {sso && (
+          <Button asChild variant={withPassword || sso === "google" ? "outline" : "default"} className={sso === "google" ? GOOGLE_BUTTON : undefined}>
             <a href={`/api/auth/oidc?next=${encodeURIComponent(next)}`}>
-              <KeyRound /> Continue with single sign-on
+              {sso === "google" ? <GoogleLogo /> : <KeyRound />} {sso === "google" ? "Sign in with Google" : "Continue with single sign-on"}
             </a>
           </Button>
         )}
-        {withSso && withPassword && (
+        {sso && withPassword && (
           <div className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">or</div>
         )}
         {withPassword && (

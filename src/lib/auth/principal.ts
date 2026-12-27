@@ -7,7 +7,7 @@ export interface Principal {
   id: string | null;
   name: string;
   role: Role;
-  source: "ui" | "api" | "mcp" | "import" | "system";
+  source: "ui" | "api" | "mcp" | "import" | "connection" | "system";
 }
 
 export const SYSTEM: Principal = { id: null, name: "System", role: "admin", source: "system" };

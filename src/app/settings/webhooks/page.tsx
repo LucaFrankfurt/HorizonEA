@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { EmptyState, PageHeader, SubNav } from "@/components/layout/page-header";
-import { SETTINGS_TABS } from "@/components/settings/tabs";
+import { EmptyState, PageHeader } from "@/components/layout/page-header";
+import { SettingsNav } from "@/components/settings/settings-nav";
 import { AddWebhook, WebhookActions } from "@/components/settings/webhook-actions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -66,9 +66,7 @@ export default async function WebhooksPage() {
         description="Webhooks send every change to other systems, for example a CMDB, a chat or a ticket system."
         actions={allowed && <AddWebhook events={EVENT_OPTIONS} />}
       >
-        <div className="overflow-x-auto whitespace-nowrap scrollbar-thin">
-          <SubNav items={SETTINGS_TABS.filter((tab) => hasRole(viewer, tab.role))} active={PATH} />
-        </div>
+        <SettingsNav principal={viewer} active={PATH} />
       </PageHeader>
 
       {!allowed ? (

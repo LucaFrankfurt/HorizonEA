@@ -7,7 +7,7 @@ import { proxy } from "../src/proxy";
 
 process.env.PGLITE_DATA_DIR = "memory://";
 process.env.SEED_DEMO_DATA = "false";
-const VARIABLES = ["NODE_ENV", "AUTH_DISABLED", "DATABASE_URL", "APP_URL", "BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "ADMIN_EMAIL", "ADMIN_PASSWORD", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DEFAULT_ROLE", "MCP_TOKEN", "MCP_READ_TOKEN"];
+const VARIABLES = ["NODE_ENV", "AUTH_DISABLED", "DATABASE_URL", "APP_URL", "BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "ADMIN_EMAIL", "ADMIN_PASSWORD", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DEFAULT_ROLE", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_ALLOWED_DOMAINS", "MCP_TOKEN", "MCP_READ_TOKEN"];
 const reset = () => VARIABLES.forEach((name) => delete process.env[name]);
 reset();
 
@@ -34,6 +34,7 @@ import type { Role } from "../src/lib/domain";
 const APP = "http://localhost:3000";
 const ADMIN = { ADMIN_EMAIL: "root@example.com", ADMIN_PASSWORD: "correct horse" };
 const OIDC = { OIDC_ISSUER: "https://id.example.com", OIDC_CLIENT_ID: "horizon", OIDC_CLIENT_SECRET: "secret" };
+const GOOGLE = { GOOGLE_CLIENT_ID: "horizon.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "secret" };
 const root: Principal = { id: null, name: "Root", role: "admin", source: "ui" };
 const configure = (variables: Record<string, string>) => {
   reset();
@@ -73,7 +74,9 @@ describe("which login protects the instance", () => {
     assert.equal(mode({ ...OIDC }), "accounts");
     assert.equal(mode({ ...OIDC, ADMIN_EMAIL: "root@example.com" }), "accounts");
     assert.equal(mode({ ...ADMIN, AUTH_DISABLED: "true" }), "accounts", "a login that is set up always counts");
-    assert.equal(mode({ NODE_ENV: "production", ADMIN_EMAIL: "", ADMIN_PASSWORD: "", OIDC_ISSUER: "", BASIC_AUTH_PASSWORD: "" }), "setup", "docker compose passes empty values");
+    assert.equal(mode({ NODE_ENV: "production", ADMIN_EMAIL: "", ADMIN_PASSWORD: "", OIDC_ISSUER: "", GOOGLE_CLIENT_ID: "", GOOGLE_ALLOWED_DOMAINS: " ", BASIC_AUTH_PASSWORD: "" }), "setup", "docker compose passes empty values");
+    assert.equal(mode({ ...OIDC, GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "", GOOGLE_ALLOWED_DOMAINS: "" }), "accounts");
+    assert.equal(mode({ ...GOOGLE, OIDC_ISSUER: "", OIDC_CLIENT_ID: "", OIDC_CLIENT_SECRET: "", ADMIN_EMAIL: "root@example.com" }), "accounts", "Google needs no password for the first admin");
   });
 
   it("reports an incomplete setup instead of ignoring it", () => {
@@ -83,6 +86,16 @@ describe("which login protects the instance", () => {
       [{ ...OIDC, OIDC_ISSUER: "http://localhost.evil.example" }, /https/],
       [{ ...OIDC, OIDC_ISSUER: "id.example.com" }, /https/],
       [{ ...OIDC, OIDC_DEFAULT_ROLE: "owner" }, /viewer, editor, admin/],
+      [{ GOOGLE_CLIENT_ID: "x" }, /Google.*Missing: GOOGLE_CLIENT_SECRET$/],
+      [{ GOOGLE_CLIENT_SECRET: "x", ...ADMIN }, /Google.*Missing: GOOGLE_CLIENT_ID$/],
+      [{ GOOGLE_ALLOWED_DOMAINS: "example.com", ...ADMIN }, /Google.*Missing: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET$/],
+      [{ ...GOOGLE, ...OIDC }, /only one/],
+      [{ ...GOOGLE, OIDC_CLIENT_ID: "left over" }, /only one/],
+      [{ ...OIDC, GOOGLE_ALLOWED_DOMAINS: "example.com" }, /only one/],
+      ...["ada@example.com", "@example.com", "https://example.com", "example.com/", "*.example.com", "example", "example.com example.org", "example.com; example.org"].map(
+        (domains): [Record<string, string>, RegExp] => [{ ...GOOGLE, GOOGLE_ALLOWED_DOMAINS: `example.net, ${domains}` }, /GOOGLE_ALLOWED_DOMAINS must be/],
+      ),
+      [{ ...GOOGLE, OIDC_DEFAULT_ROLE: "owner" }, /viewer, editor, admin/],
       [{ ADMIN_EMAIL: "root@example.com" }, /ADMIN_PASSWORD is missing/],
       [{ ADMIN_PASSWORD: "correct horse" }, /ADMIN_EMAIL is missing/],
       [{ ADMIN_EMAIL: "root@example.com", ADMIN_PASSWORD: "short" }, /at least 8/],
@@ -97,11 +110,28 @@ describe("which login protects the instance", () => {
     for (const issuer of ["http://localhost:8080/realms/x", "http://127.0.0.1", "http://[::1]:9"]) assert.equal(mode({ ...OIDC, OIDC_ISSUER: issuer }), "accounts", issuer);
   });
 
+  it("knows Google by its own variables and by its address", () => {
+    const oidc = (variables: Record<string, string>) => {
+      configure(variables);
+      const settings = authSettings();
+      assert.ok(settings.mode === "accounts" && settings.oidc, JSON.stringify(settings));
+      return settings.oidc;
+    };
+    const google = oidc({ ...GOOGLE, GOOGLE_ALLOWED_DOMAINS: " Example.com,example.org , " });
+    assert.deepEqual([google.issuer.href, google.clientId, google.clientSecret, google.scopes, google.defaultRole], ["https://accounts.google.com/", GOOGLE.GOOGLE_CLIENT_ID, "secret", "openid profile email", "viewer"]);
+    assert.deepEqual(google.google, { allowedDomains: ["example.com", "example.org"] });
+    assert.deepEqual(oidc(GOOGLE).google, { allowedDomains: [] }, "nobody but prepared accounts");
+    for (const address of ["https://accounts.google.com", "https://accounts.google.com/", "https://Accounts.Google.com/.well-known/openid-configuration"]) {
+      assert.deepEqual(oidc({ ...OIDC, OIDC_ISSUER: address }).google, { allowedDomains: [] }, address);
+    }
+    for (const address of [OIDC.OIDC_ISSUER, "https://accounts.google.com.evil.example"]) assert.equal(oidc({ ...OIDC, OIDC_ISSUER: address }).google, undefined, address);
+  });
+
   it("explains itself on every page and answer until a login exists", async () => {
     configure({ NODE_ENV: "production" });
     const page = proxy(request("/applications"));
     assert.deepEqual([page.status, page.headers.get("content-type")], [503, "text/html; charset=utf-8"]);
-    assert.match(await page.text(), /OIDC_ISSUER.*ADMIN_EMAIL.*BASIC_AUTH_PASSWORD.*AUTH_DISABLED=true/s);
+    assert.match(await page.text(), /OIDC_ISSUER.*GOOGLE_CLIENT_ID.*ADMIN_EMAIL.*BASIC_AUTH_PASSWORD.*AUTH_DISABLED=true/s);
     for (const method of ["GET", "POST"]) {
       const api = proxy(request("/api/applications", { method }));
       assert.equal(api.status, 503);
@@ -347,6 +377,8 @@ describe("managing users", () => {
     assert.equal((await add({ email: "sso@example.com", name: "Sso", password: null })).status, 422, "nobody could sign in without single sign-on");
     Object.assign(process.env, OIDC);
     assert.equal((await add({ email: "sso@example.com", name: "Sso", password: null })).status, 201);
+    configure({ ...ADMIN, ...GOOGLE });
+    assert.equal((await add({ email: "ada@gmail.com", name: "Ada" })).status, 201, "waits for a sign-in with Google");
 
     const patch = (body: unknown, id = bo.id) => usersApi.PATCH(request(`/api/users/${id}`, { method: "PATCH", body, ...headers }), at(id));
     assert.equal((await (await patch({ role: "viewer", name: "Bob" })).json()).name, "Bob");

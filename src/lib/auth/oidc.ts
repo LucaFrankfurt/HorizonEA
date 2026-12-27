@@ -45,6 +45,7 @@ export async function beginSignIn(oidc: OidcSettings, redirectUri: string): Prom
     nonce: flow.nonce,
     code_challenge: await client.calculatePKCECodeChallenge(flow.verifier),
     code_challenge_method: "S256",
+    ...(oidc.google ? { prompt: "select_account" } : {}), // many people have a private account next to the one for work
   });
   return { url, flow };
 }

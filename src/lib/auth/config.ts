@@ -1,4 +1,5 @@
 import { ROLES, type Role } from "../domain";
+import { GOOGLE_ISSUER, isDomain, isGoogle, type GoogleSettings } from "./google";
 
 export interface OidcSettings {
   issuer: URL;
@@ -13,6 +14,8 @@ export interface OidcSettings {
   defaultRole: Role;
   /** Links accounts by e-mail address although the provider does not confirm the address, as Entra ID does. */
   trustEmail: boolean;
+  /** Only when Google is the provider: it has rules of its own. */
+  google?: GoogleSettings;
 }
 
 export type AuthSettings =
@@ -26,7 +29,7 @@ export type AuthSettings =
 export const MIN_PASSWORD_LENGTH = 8;
 
 const NO_LOGIN =
-  "This instance runs in production without a login, so it does not show any data. Set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET for single sign-on, or ADMIN_EMAIL and ADMIN_PASSWORD for a first local admin, or BASIC_AUTH_PASSWORD for one shared login, and restart the app. Set AUTH_DISABLED=true only if something in front of the app already controls who gets in.";
+  "This instance runs in production without a login, so it does not show any data. Set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET for single sign-on, or GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and ADMIN_EMAIL to sign in with Google, or ADMIN_EMAIL and ADMIN_PASSWORD for a first local admin, or BASIC_AUTH_PASSWORD for one shared login, and restart the app. Set AUTH_DISABLED=true only if something in front of the app already controls who gets in.";
 
 /** Empty variables count as unset: docker compose passes on optional ones that way. */
 export const env = (name: string) => process.env[name]?.trim() || undefined;
@@ -36,7 +39,10 @@ export const isLoopback = (hostname: string) => ["localhost", "127.0.0.1", "[::1
 /** The value as an address; null when it is none. */
 const urlOf = (name: string) => (env(name) === undefined ? undefined : URL.canParse(env(name)!) ? new URL(env(name)!) : null);
 
-const list = (name: string, fallback: string) => (env(name) ?? fallback).split(",").map((value) => value.trim()).filter(Boolean);
+const list = (name: string, fallback = "") => (env(name) ?? fallback).split(",").map((value) => value.trim()).filter(Boolean);
+
+const GOOGLE_NAMES = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
+const OIDC_NAMES = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"];
 
 /**
  * Which login protects this instance. Read on every request, so nothing in here
@@ -48,12 +54,18 @@ export function authSettings(): AuthSettings {
   const appUrl = urlOf("APP_URL");
   if (appUrl !== undefined && !/^https?:$/.test(appUrl?.protocol ?? "")) return setup("APP_URL must be the public address of this app, e.g. https://ea.example.com");
 
-  const names = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"];
-  const missing = names.filter((name) => !env(name));
+  const withGoogle = [...GOOGLE_NAMES, "GOOGLE_ALLOWED_DOMAINS"].some(env);
+  const withOidc = OIDC_NAMES.some(env);
   let oidc: OidcSettings | undefined;
-  if (missing.length < names.length) {
-    if (missing.length) return setup(`Single sign-on is set up only in part. Missing: ${missing.join(", ")}`);
-    const issuer = urlOf("OIDC_ISSUER");
+  if (withGoogle && withOidc) {
+    return setup(`Two kinds of single sign-on are set up. Use only one: ${GOOGLE_NAMES.join(" and ")} for Google, or ${OIDC_NAMES.join(", ")} for another provider`);
+  }
+  if (withGoogle || withOidc) {
+    const missing = (withGoogle ? GOOGLE_NAMES : OIDC_NAMES).filter((name) => !env(name));
+    if (missing.length) return setup(`${withGoogle ? "Sign-in with Google" : "Single sign-on"} is set up only in part. Missing: ${missing.join(", ")}`);
+    const allowedDomains = list("GOOGLE_ALLOWED_DOMAINS").map((domain) => domain.toLowerCase());
+    if (!allowedDomains.every(isDomain)) return setup("GOOGLE_ALLOWED_DOMAINS must be a list of domains separated by commas, e.g. example.com, example.org");
+    const issuer = withGoogle ? GOOGLE_ISSUER : urlOf("OIDC_ISSUER");
     if (!issuer || !(issuer.protocol === "https:" || (issuer.protocol === "http:" && isLoopback(issuer.hostname)))) {
       return setup("OIDC_ISSUER must be an https:// address (http:// works for localhost only)");
     }
@@ -61,13 +73,14 @@ export function authSettings(): AuthSettings {
     if (!ROLES.includes(defaultRole)) return setup(`OIDC_DEFAULT_ROLE must be one of: ${ROLES.join(", ")}`);
     oidc = {
       issuer,
-      clientId: env("OIDC_CLIENT_ID")!,
-      clientSecret: env("OIDC_CLIENT_SECRET")!,
+      clientId: env(withGoogle ? "GOOGLE_CLIENT_ID" : "OIDC_CLIENT_ID")!,
+      clientSecret: env(withGoogle ? "GOOGLE_CLIENT_SECRET" : "OIDC_CLIENT_SECRET")!,
       scopes: env("OIDC_SCOPES") ?? "openid profile email",
       roleClaim: env("OIDC_ROLE_CLAIM"),
       roleValues: { admin: list("OIDC_ADMIN_VALUES", "admin"), editor: list("OIDC_EDITOR_VALUES", "editor"), viewer: list("OIDC_VIEWER_VALUES", "viewer") },
       defaultRole,
       trustEmail: env("OIDC_TRUST_EMAIL")?.toLowerCase() === "true",
+      google: isGoogle(issuer) ? { allowedDomains } : undefined,
     };
   }
 

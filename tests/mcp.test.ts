@@ -5,16 +5,20 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 process.env.PGLITE_DATA_DIR = "memory://";
 delete process.env.DATABASE_URL;
 delete process.env.SEED_DEMO_DATA;
-for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED"]) delete process.env[name];
+for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED", "ADMIN_EMAIL", "ADMIN_PASSWORD", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_ALLOWED_DOMAINS", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"]) delete process.env[name];
 
 const { getDb } = await import("../src/lib/db/client");
 const { handleMcpRequest, recheck } = await import("../src/lib/mcp/http");
+const { handleMetadataRequest } = await import("../src/lib/mcp/oauth");
 const { createToken, revokeToken } = await import("../src/lib/auth/tokens");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
 const { REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
 const { SYSTEM } = await import("../src/lib/auth/principal");
 const { FIELD_DESCRIPTIONS } = await import("../src/lib/mcp/schemas");
+const { createConnection, deleteConnection } = await import("../src/lib/connections/store");
+const { readConnection } = await import("../src/lib/connections/sync");
+import type { FoundTechnology } from "../src/lib/connections/types";
 
 type Json = Record<string, unknown>;
 const URL_ = "http://localhost:3000/api/mcp";
@@ -71,7 +75,7 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 42);
+        assert.equal((await c.listTools()).tools.length, 46);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
         assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
@@ -98,10 +102,15 @@ describe("MCP server", () => {
     it("marks reads as read-only and deletes as destructive", async () => {
       const { tools } = await client.listTools();
       for (const { name, annotations } of tools) {
+        if (name === "read_connection") {
+          // It stores what it has found, but changes no record.
+          assert.deepEqual(annotations, { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true });
+          continue;
+        }
         const reads = /^(get|list|search|compare|analyze)/.test(name);
         assert.equal(annotations?.readOnlyHint, reads, name);
         if (!reads) assert.equal(annotations?.destructiveHint, !name.startsWith("create_"), name);
-        if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete|import)_/.test(name), name);
+        if (!reads) assert.equal(annotations?.idempotentHint, /^(update|delete|import|apply)_/.test(name), name);
       }
     });
   });
@@ -309,6 +318,79 @@ describe("MCP server", () => {
     });
   });
 
+  describe("connection tools", () => {
+    const TOKEN = "7|secretTokenOfTheSource";
+    const postgres: FoundTechnology = { product: "postgresql", name: "PostgreSQL", category: "Database", cycle: "17", version: "17.2", releaseDate: "2024-09-26", eolDate: "2029-11-08", extendedSupportEndDate: null, sources: ["Docker image"] };
+    let id = "";
+    before(async () => {
+      process.env.ENCRYPTION_KEY = "a long random text for the tests";
+      const db = await getDb();
+      // An address in the local network is refused before anything is sent.
+      ({ id } = await createConnection(db, { kind: "coolify", name: "Main Coolify", url: "http://127.0.0.1:9", token: TOKEN }));
+      const base = { facts: {}, technologies: [], unresolved: [], runsOn: [] };
+      await readConnection(db, id, async () => ({
+        items: [
+          { ...base, kind: "server", externalId: "s1", name: "hetzner-1" },
+          { ...base, kind: "application", externalId: "a1", name: "price-engine-staging", facts: { Project: "Prices / staging" }, technologies: [postgres], runsOn: ["s1"] },
+          { ...base, kind: "database", externalId: "d1", name: "cache", unresolved: [{ name: "redis", version: null, source: "Docker image", reason: "The version is not fixed (latest)" }] },
+          { ...base, kind: "database", externalId: "d2", name: "cache" },
+        ],
+        problems: [],
+      }));
+      await createRecord(db, "application", { name: "Price Engine", businessDomain: "Finance" }, SYSTEM);
+    });
+    after(async () => {
+      const db = await getDb();
+      await deleteConnection(db, id);
+      delete process.env.ENCRYPTION_KEY;
+      await seedDatabase(db, { reset: true });
+    });
+
+    it("lists, decides and applies, dry run first", async () => {
+      const { connections } = await call(client, "list_connections");
+      assert.deepEqual([connections.length, connections[0].name, connections[0].items], [1, "Main Coolify", { new: 4, linked: 0, ignored: 0, missing: 0 }]);
+
+      const first = await call(client, "read_connection", { connection: "main coolify", refresh: false, limit: 2 });
+      assert.deepEqual([first.undecided.total, first.undecided.returned, first.undecided.nextOffset], [4, 2, 2]);
+      const engine = first.undecided.items[1];
+      assert.deepEqual([engine.name, engine.technologies, engine.suggestion.name], ["price-engine-staging", ["PostgreSQL 17 (supported until 2029-11-08)"], "Price Engine"]);
+      assert.ok(!JSON.stringify([connections, first]).includes(TOKEN));
+
+      const decided = await call(client, "decide_connection_items", {
+        connection: id,
+        decisions: [
+          { item: "price-engine-staging", decision: "linked", record: "price engine" },
+          { item: "hetzner-1", decision: "linked", create: { name: "hetzner-1" } },
+          { item: "d1", decision: "ignored" },
+        ],
+      });
+      assert.deepEqual([decided.decided, decided.undecided.items.map((i: Json) => i.id === undefined)], [3, [false]]);
+      assert.deepEqual(decided.plan.changes, ["PostgreSQL 17 is linked to endoflife.date", "Price Engine uses PostgreSQL 17", "Price Engine runs on hetzner-1"], "the technology of the demo data is used");
+
+      const dry = await call(client, "apply_connection", { connection: "Main Coolify" });
+      assert.deepEqual([dry.dryRun, dry.applied, dry.changes], [true, false, decided.plan.changes]);
+      assert.deepEqual((await call(client, "get_application", { application: "Price Engine" })).technologies, []);
+      const done = await call(client, "apply_connection", { connection: "Main Coolify", dryRun: false });
+      assert.deepEqual([done.applied, done.changes], [true, decided.plan.changes]);
+      assert.equal((await call(client, "get_application", { application: "Price Engine" })).technologies[0].name, "PostgreSQL 17");
+      assert.deepEqual([(await call(client, "apply_connection", { connection: "Main Coolify", dryRun: false })).applied], [false]);
+    });
+
+    it("explains what cannot be found, and offers no way to a token", async () => {
+      await assert.rejects(call(client, "read_connection", { connection: "Coolify" }), /No connection found for "Coolify"\. Did you mean: Main Coolify/);
+      const decide = (decision: Json) => call(client, "decide_connection_items", { connection: id, decisions: [decision] });
+      await assert.rejects(decide({ item: "cache", decision: "ignored" }), /matches 2 items: .*Use the id/);
+      await assert.rejects(decide({ item: "nope", decision: "ignored" }), /No item found/);
+      await assert.rejects(decide({ item: "hetzner-1", decision: "linked", record: "Price Engine" }), /No asset found/);
+      await assert.rejects(decide({ item: "d2", decision: "linked", create: { name: "Cache" } }), /business domain/);
+      await assert.rejects(call(client, "read_connection", { connection: id }), (error: Error) => !error.message.includes(TOKEN));
+      const { connections } = await call(client, "list_connections");
+      assert.equal(connections[0].problems.length, 1, "the failed read is noted");
+      const { tools } = await client.listTools();
+      for (const tool of tools.filter(({ name }) => name.includes("connection"))) assert.ok(!/"(token|url)"/.test(JSON.stringify(tool.inputSchema)), tool.name);
+    });
+  });
+
   describe("resources, prompts and completion", () => {
     it("reads records, the dashboard, the guide and CSV exports", async () => {
       const { resources } = await client.listResources();
@@ -422,8 +504,8 @@ describe("MCP server", () => {
       const read = await toolNames(await post(bearer("ro")));
       assert.equal(read.length, 16);
       assert.ok(read.every((name) => /^(get|list|search|compare|analyze)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 42);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 42);
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 46);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 46);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);
@@ -458,6 +540,36 @@ describe("MCP server", () => {
       for (const name of ["authorization", "mcp-protocol-version", "mcp-method", "mcp-name"]) assert.ok(res.headers.get("access-control-allow-headers")!.includes(name));
       assert.equal((await post({ origin: "https://tools.example.com" })).status, 401);
       assert.equal((await post(bearer("rw"))).headers.get("access-control-allow-origin"), "*");
+    });
+
+    it("works with Google as without single sign-on", async (t) => {
+      t.mock.method(globalThis, "fetch", () => assert.fail("Google is not asked"));
+      const { token } = await createToken(await getDb(), { name: "Google", role: "viewer" }, SYSTEM);
+      const jwt = `${Buffer.from('{"alg":"RS256","kid":"k1"}').toString("base64url")}.${Buffer.from(JSON.stringify({ iss: "https://accounts.google.com", sub: "ada", aud: URL_, exp: 9e9 })).toString("base64url")}.c2ln`;
+      const answers = async (login: Record<string, string>) => {
+        const variables = { ...login, ADMIN_EMAIL: "root@example.com", ADMIN_PASSWORD: "correct horse", MCP_TOKEN: "rw", BASIC_AUTH_PASSWORD: "pw", MCP_OAUTH_SCOPES: "openid" };
+        Object.assign(process.env, variables);
+        try {
+          const refused = [];
+          for (const headers of [{}, bearer("ya29.opaque"), bearer(jwt), bearer("hea_unknown")]) {
+            const res = await post(headers);
+            refused.push([res.status, res.headers.get("www-authenticate"), await res.text()]);
+          }
+          const document = await handleMetadataRequest(new Request("http://localhost:3000/.well-known/oauth-protected-resource/api/mcp"));
+          const accepted = [];
+          for (const headers of [bearer("rw"), bearer(token), basic("admin", "pw")]) accepted.push((await toolNames(await post(headers))).length);
+          return { refused, document: [document.status, await document.text()], accepted };
+        } finally {
+          for (const name of Object.keys(variables)) delete process.env[name];
+        }
+      };
+      const without = await answers({});
+      assert.deepEqual(without.refused.map(([status]) => status), [401, 401, 401, 401]);
+      assert.deepEqual([without.refused[0][1], without.refused[1][1]], ['Bearer realm="HorizonEA MCP"', 'Bearer realm="HorizonEA MCP", error="invalid_token"']);
+      assert.equal(without.document[0], 404);
+      assert.ok(without.accepted.every((tools) => tools > 0));
+      assert.deepEqual(await answers({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", GOOGLE_ALLOWED_DOMAINS: "example.com" }), without);
+      assert.deepEqual(await answers({ OIDC_ISSUER: "https://accounts.google.com", OIDC_CLIENT_ID: "x", OIDC_CLIENT_SECRET: "y" }), without);
     });
 
     it("can be switched off", async () => {

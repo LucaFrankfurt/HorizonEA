@@ -1,5 +1,6 @@
 import { McpServer, type McpRequestContext } from "@modelcontextprotocol/server";
 import packageJson from "../../../package.json";
+import { registerConnectionTools } from "./connection-tools";
 import type { McpContext } from "./context";
 import { registerPrompts } from "./prompts";
 import { registerReadTools } from "./read-tools";
@@ -36,7 +37,10 @@ export function createHorizonServer(ctx: McpContext, era: McpRequestContext["era
     },
   );
   registerReadTools(server, ctx);
-  if (ctx.access === "write") registerWriteTools(server, ctx);
+  if (ctx.access === "write") {
+    registerWriteTools(server, ctx);
+    registerConnectionTools(server, ctx);
+  }
   registerResources(server, ctx);
   registerPrompts(server, ctx);
   return server;

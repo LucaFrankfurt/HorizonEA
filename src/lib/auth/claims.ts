@@ -1,6 +1,7 @@
 import { ROLES, type Role } from "../domain";
 import type { Identity } from "./accounts";
 import type { OidcSettings } from "./config";
+import { googleIdentity } from "./google";
 
 export type Claims = Record<string, unknown>;
 
@@ -20,11 +21,16 @@ export function roleFromClaims(claims: Claims, { roleClaim, roleValues, defaultR
   return ROLES.toReversed().find((role) => roleValues[role].some((value) => values.has(value))) ?? defaultRole;
 }
 
-export const identityFromClaims = (claims: Claims, oidc: OidcSettings): Identity => ({
-  issuer: String(claims.iss),
-  subject: String(claims.sub),
-  email: text(claims.email),
-  emailVerified: oidc.trustEmail || claims.email_verified === true || claims.email_verified === "true",
-  name: text(claims.name) ?? text(claims.preferred_username),
-  role: roleFromClaims(claims, oidc),
-});
+export function identityFromClaims(claims: Claims, oidc: OidcSettings): Identity {
+  const email = text(claims.email);
+  const emailVerified = claims.email_verified === true || claims.email_verified === "true";
+  return {
+    issuer: String(claims.iss),
+    subject: String(claims.sub),
+    email,
+    name: text(claims.name) ?? text(claims.preferred_username),
+    role: roleFromClaims(claims, oidc),
+    // OIDC_TRUST_EMAIL is not for Google, which says itself what it knows about an address.
+    ...(oidc.google ? googleIdentity(claims, { email, emailVerified }, oidc.google) : { emailVerified: emailVerified || oidc.trustEmail, mayJoin: true }),
+  };
+}

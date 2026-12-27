@@ -16,7 +16,7 @@ export const ACTION_META: Record<AuditAction, { label: string; tone: Tone }> = {
   clear: { label: "Everything cleared", tone: "red" },
 };
 
-export const SOURCE_LABELS: Record<string, string> = { ui: "web app", api: "REST API", mcp: "MCP", import: "import", system: "system" };
+export const SOURCE_LABELS: Record<string, string> = { ui: "web app", api: "REST API", mcp: "MCP", import: "import", connection: "connection", system: "system" };
 
 /** Readable field name, e.g. "plannedEolDate" → "Planned EOL date", "sourceApplicationId" → "Source application". */
 export function fieldLabel(field: string): string {

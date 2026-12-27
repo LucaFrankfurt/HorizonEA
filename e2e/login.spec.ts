@@ -18,6 +18,7 @@ test("nothing is visible without a login", async ({ page, request }) => {
   await page.goto("/landscape?color=risk");
   await expect(page.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/api/auth/oidc?next=%2Flandscape%3Fcolor%3Drisk");
   await expectAccessible(page);
 
   await signIn(page, { ...ADMIN, password: "wrong password" });
@@ -57,6 +58,7 @@ test("an admin adds a viewer, who can read but not change anything", async ({ pa
     ["/capabilities", /New capability/],
     ["/import-export", /Import|Reset|Clear/],
     ["/settings/history", /Restore/],
+    ["/settings/connections", /Connect|Read|Edit/],
   ] as [string, RegExp][]) {
     await viewer.goto(path);
     await expect(viewer.getByRole("heading", { level: 1 })).toBeVisible();
@@ -116,8 +118,10 @@ test("signing out ends the session", async ({ page }) => {
   await page.goto("/applications");
   await expect(page.getByRole("heading", { level: 1, name: "Applications" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.evaluate(() => sessionStorage.setItem("horizon-decisions:1", "{}"));
   await page.getByRole("button", { name: /Account of/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length), "nothing unsaved is left for the next person").toBe(0);
   expect((await page.request.get("/api/applications")).status()).toBe(401);
 });

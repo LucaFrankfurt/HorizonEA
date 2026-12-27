@@ -16,10 +16,20 @@ export const metadataUrl = (request: Request) => getOAuthProtectedResourceMetada
 /** Scopes a client should ask for. Some providers issue tokens for an API only with a scope of that API. */
 export const mcpScopes = (oidc: OidcSettings) => env("MCP_OAUTH_SCOPES") ?? oidc.scopes;
 
+/**
+ * The provider that MCP clients sign in at. Google cannot be one: it registers
+ * no clients by itself, and nobody else can check its access tokens. The endpoint
+ * then works like without single sign-on.
+ */
+export function mcpProvider(): OidcSettings | undefined {
+  const oidc = oidcSettings();
+  return oidc?.google ? undefined : oidc;
+}
+
 /** Answers the protected resource metadata, for pages of any website: it is public and needs no login. */
 export async function handleMetadataRequest(request: Request): Promise<Response> {
   const fail = (status: number, error: string) => Response.json({ error }, { status, headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
-  const oidc = oidcSettings();
+  const oidc = mcpProvider();
   if (!oidc || process.env.MCP_ENABLED === "false") return fail(404, "MCP clients cannot sign in on this instance; they need a token");
   try {
     const response = oauthMetadataResponse(request, {

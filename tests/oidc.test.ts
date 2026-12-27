@@ -7,7 +7,7 @@ import { CLIENT, startIdentityProvider } from "./identity-provider";
 
 process.env.PGLITE_DATA_DIR = "memory://";
 process.env.SEED_DEMO_DATA = "false";
-const VARIABLES = ["DATABASE_URL", "BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "ADMIN_EMAIL", "ADMIN_PASSWORD", "APP_URL", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ENABLED", "MCP_OAUTH_AUDIENCE", "MCP_OAUTH_SCOPES", "OIDC_SCOPES", "OIDC_DEFAULT_ROLE", "OIDC_ROLE_CLAIM", "OIDC_ADMIN_VALUES", "OIDC_EDITOR_VALUES", "OIDC_VIEWER_VALUES"];
+const VARIABLES = ["DATABASE_URL", "BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "ADMIN_EMAIL", "ADMIN_PASSWORD", "APP_URL", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ENABLED", "MCP_OAUTH_AUDIENCE", "MCP_OAUTH_SCOPES", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_ALLOWED_DOMAINS", "OIDC_SCOPES", "OIDC_DEFAULT_ROLE", "OIDC_TRUST_EMAIL", "OIDC_ROLE_CLAIM", "OIDC_ADMIN_VALUES", "OIDC_EDITOR_VALUES", "OIDC_VIEWER_VALUES"];
 const reset = () => VARIABLES.forEach((name) => delete process.env[name]);
 reset();
 
@@ -18,7 +18,7 @@ const { GET: callback } = await import("../src/app/api/auth/oidc/callback/route"
 const { GET: listApplications } = await import("../src/app/api/applications/route");
 const { GET: metadata, OPTIONS: preflight } = await import("../src/app/.well-known/oauth-protected-resource/api/mcp/route");
 const { createUser, updateUser } = await import("../src/lib/auth/users");
-const { ensureFirstAdmin } = await import("../src/lib/auth/accounts");
+const { ensureFirstAdmin, signInWithPassword } = await import("../src/lib/auth/accounts");
 const { verifyPassword } = await import("../src/lib/auth/passwords");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
 const { authenticate } = await import("../src/lib/auth/request");
@@ -72,6 +72,7 @@ describe("single sign-on", () => {
     assert.equal(location, "/applications?q=sap");
     for (const name of ["state", "nonce", "code_challenge"]) assert.ok(authorize!.searchParams.get(name)!.length >= 43, name);
     assert.deepEqual(["code_challenge_method", "scope", "redirect_uri"].map((name) => authorize!.searchParams.get(name)), ["S256", "openid profile email", `${APP}/api/auth/oidc/callback`]);
+    assert.equal(authorize!.searchParams.get("prompt"), null, "somebody who is signed in at the provider passes without a question");
     for (const line of [flow, session]) assert.match(line, /HttpOnly; SameSite=lax/i);
     assert.doesNotMatch(session, /Secure/i, "plain HTTP");
     const user = await account();
@@ -160,12 +161,15 @@ describe("single sign-on", () => {
     await createUser(db, { email: person.email, name: "Ada", role: "editor", password: "long enough" });
     provider.person = { ...person, email_verified: undefined };
     process.env.OIDC_TRUST_EMAIL = "true";
-    try {
-      await signIn();
-      assert.equal((await account()).role, "editor");
-    } finally {
-      delete process.env.OIDC_TRUST_EMAIL;
-    }
+    await signIn();
+    assert.equal((await account()).role, "editor");
+  });
+
+  it("knows no other form of an address", async () => {
+    await createUser(db, { email: "ada@gmail.com", name: "Ada", role: "admin" });
+    provider.person = { ...person, email: "ada@googlemail.com" };
+    await signIn();
+    assert.deepEqual([(await account("ada@googlemail.com")).role, (await account("ada@gmail.com")).oidcSubject], ["viewer", null]);
   });
 
   it("lets the first admin in with a password added later, when single sign-on does not work out", async () => {
@@ -222,6 +226,193 @@ describe("single sign-on", () => {
     await signIn();
     await updateUser(db, (await account()).id, { active: false });
     assert.equal(errorOf(await signIn()), "inactive");
+  });
+});
+
+describe("Google", () => {
+  const GOOGLE = "https://accounts.google.com";
+  const BY_NAME = { GOOGLE_CLIENT_ID: CLIENT.id, GOOGLE_CLIENT_SECRET: CLIENT.secret };
+  const BY_ADDRESS = { OIDC_ISSUER: GOOGLE, OIDC_CLIENT_ID: CLIENT.id, OIDC_CLIENT_SECRET: CLIENT.secret };
+  const gmail = { ...person, email: "ada@gmail.com" };
+  const configure = (variables: Record<string, string>) => {
+    reset();
+    Object.assign(process.env, variables);
+  };
+
+  // The local provider stands in at Google's address, so the settings and the rules are those of a real instance.
+  const realFetch = globalThis.fetch;
+  let localAddress = "";
+  before(() => {
+    localAddress = provider.issuer;
+    provider.issuer = GOOGLE;
+    globalThis.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      assert.equal(url.origin, GOOGLE, "no other address is asked");
+      return realFetch(localAddress + url.pathname + url.search, init);
+    };
+  });
+  after(() => {
+    provider.issuer = localAddress;
+    globalThis.fetch = realFetch;
+  });
+  beforeEach(() => configure(BY_NAME));
+
+  for (const [name, variables] of Object.entries({ GOOGLE_CLIENT_ID: BY_NAME, "Google as OIDC_ISSUER": BY_ADDRESS })) {
+    it(`lets in only prepared people, set up with ${name}`, async () => {
+      configure({ ...variables, OIDC_TRUST_EMAIL: "true", OIDC_DEFAULT_ROLE: "editor" });
+      for (const who of [gmail, { ...person, hd: "example.com" }, { ...person, email_verified: false }]) {
+        provider.person = who;
+        assert.equal(errorOf(await signIn()), "not_invited", JSON.stringify(who));
+      }
+      assert.equal((await db.select().from(users)).length, 0);
+
+      await createUser(db, { email: "Ada@Gmail.com", name: "Ada", role: "viewer" });
+      provider.person = gmail;
+      const { location, authorize } = await signIn({ next: "/applications" });
+      assert.equal(location, "/applications");
+      assert.deepEqual([authorize!.origin, authorize!.searchParams.get("prompt")], [GOOGLE, "select_account"]);
+      const [user, ...others] = await db.select().from(users);
+      assert.deepEqual([user.oidcIssuer, user.oidcSubject, user.role, others.length], [GOOGLE, "ada", "viewer", 0]);
+    });
+  }
+
+  it("creates accounts for the allowed Workspace domains, never by the text of the address", async () => {
+    configure({ ...BY_NAME, GOOGLE_ALLOWED_DOMAINS: "Example.com, example.org", OIDC_DEFAULT_ROLE: "editor" });
+    for (const claims of [{}, { hd: "other.example" }, { hd: "sub.example.com" }, { hd: "" }, { hd: ["example.com"] }, { hd: "example.com,example.org" }]) {
+      provider.person = { ...person, ...claims };
+      assert.equal(errorOf(await signIn()), "not_invited", JSON.stringify(claims));
+    }
+    assert.equal((await db.select().from(users)).length, 0);
+    provider.person = { ...person, email: "ada@brand.example", hd: "example.com" };
+    await signIn();
+    provider.person = { ...person, sub: "bo", email: "bo@example.org", hd: "Example.org" };
+    await signIn();
+    assert.deepEqual([(await account("ada@brand.example")).role, (await account("bo@example.org")).role], ["editor", "editor"]);
+  });
+
+  it("keeps everybody who has an account, until an admin deactivates it", async () => {
+    configure({ ...BY_NAME, GOOGLE_ALLOWED_DOMAINS: "example.com" });
+    provider.person = { ...person, hd: "example.com" };
+    await signIn();
+    process.env.GOOGLE_ALLOWED_DOMAINS = "example.org";
+    assert.equal((await signIn()).location, "/");
+    delete process.env.GOOGLE_ALLOWED_DOMAINS;
+    provider.person = { ...person, hd: undefined, email: "ada@elsewhere.example", email_verified: false };
+    assert.equal((await signIn()).location, "/", "the id at Google counts, not the address");
+    await updateUser(db, (await account()).id, { active: false });
+    assert.equal(errorOf(await signIn()), "inactive");
+  });
+
+  it("links a prepared account only by an address that belongs to Google", async () => {
+    process.env.OIDC_TRUST_EMAIL = "true";
+    await createUser(db, { email: person.email, name: "Ada", role: "admin" });
+    await createUser(db, { email: gmail.email, name: "Ada", role: "admin" });
+    const refused = [
+      person, // confirmed once, but Google does not run example.com
+      { ...person, hd: "" },
+      { ...person, hd: true },
+      { ...person, hd: "example.com", email_verified: false },
+      { ...person, hd: "example.com", email_verified: undefined },
+      { ...gmail, email_verified: false },
+      { ...gmail, email: "ADA@googlemail.com", email_verified: undefined },
+    ];
+    for (const who of refused) {
+      provider.person = who;
+      assert.equal(errorOf(await signIn()), "email_taken", JSON.stringify(who));
+    }
+    process.env.GOOGLE_ALLOWED_DOMAINS = "example.com";
+    provider.person = { ...person, hd: "example.com", email_verified: false };
+    assert.equal(errorOf(await signIn()), "email_taken", "an allowed domain takes over nothing");
+    assert.ok((await db.select().from(users)).every((user) => user.oidcSubject === null));
+
+    provider.person = { ...person, hd: "example.com" };
+    await signIn();
+    provider.person = { ...gmail, sub: "ada-private" };
+    await signIn();
+    assert.deepEqual([(await account()).oidcSubject, (await account(gmail.email)).oidcSubject], ["ada", "ada-private"]);
+  });
+
+  it("finds an account by both forms of a Gmail address", async () => {
+    for (const [prepared, reported] of [["ada@googlemail.com", "ada@gmail.com"], ["Ada@Gmail.com", "ada@googlemail.com"], ["ada@googlemail.com", "Ada@GMAIL.com"]]) {
+      await db.delete(users);
+      await createUser(db, { email: prepared, name: "Ada", role: "editor" });
+      provider.person = { ...person, email: reported };
+      assert.equal((await signIn()).location, "/", `${prepared} for ${reported}`);
+      const [user, ...others] = await db.select().from(users);
+      assert.deepEqual([user.email, user.role, user.oidcSubject, others.length], [prepared, "editor", "ada", 0]);
+    }
+    await db.delete(users);
+    for (const email of ["a.da@gmail.com", "ada@gmail.com.example", "ada@example.com"]) await createUser(db, { email, name: "Other", role: "admin" });
+    provider.person = { ...person, email: "ada@googlemail.com" };
+    assert.equal(errorOf(await signIn()), "not_invited", "nothing else is the same address");
+  });
+
+  it("prefers the exact form when both exist", async () => {
+    for (const exact of ["ada@googlemail.com", "ada@gmail.com"]) {
+      await db.delete(users);
+      for (const email of ["ada@gmail.com", "ada@googlemail.com"]) await createUser(db, { email, name: "Ada", role: "editor" });
+      provider.person = { ...person, email: exact };
+      await signIn();
+      assert.deepEqual((await db.select().from(users)).filter((user) => user.oidcSubject).map((user) => user.email), [exact]);
+    }
+  });
+
+  it("makes the address in ADMIN_EMAIL the first admin", async () => {
+    process.env.ADMIN_EMAIL = "ada@googlemail.com";
+    provider.person = { ...gmail, sub: "eve", email: "eve@gmail.com" };
+    assert.equal(errorOf(await signIn()), "not_invited", "coming first is not enough");
+    provider.person = gmail;
+    await signIn();
+    assert.equal((await account("ada@googlemail.com")).role, "admin");
+  });
+
+  it("lets a wrong ADMIN_EMAIL be corrected until somebody has signed in", async () => {
+    const owner = { ...gmail, sub: "owner", email: "aad@gmail.com" };
+    const addresses = async () => (await db.select().from(users)).map((user) => user.email);
+    process.env.ADMIN_EMAIL = owner.email; // meant for ada@gmail.com
+    provider.person = gmail;
+    assert.equal(errorOf(await signIn()), "not_invited");
+    assert.deepEqual(await addresses(), [owner.email], "the wrong address is prepared");
+    process.env.ADMIN_EMAIL = "Ada@gmail.com";
+    provider.person = owner;
+    assert.equal(errorOf(await signIn()), "not_invited", "the wrong address invites nobody any more");
+    provider.person = gmail;
+    await signIn();
+    const [admin, ...others] = await db.select().from(users);
+    assert.deepEqual([admin.email, admin.role, admin.oidcSubject, others.length], ["Ada@gmail.com", "admin", "ada", 0]);
+    process.env.ADMIN_EMAIL = owner.email;
+    provider.person = owner;
+    assert.equal(errorOf(await signIn()), "not_invited", "from then on the variable has no effect");
+    assert.deepEqual(await addresses(), ["Ada@gmail.com"]);
+  });
+
+  it("combines a corrected ADMIN_EMAIL with a password added at the same time", async () => {
+    process.env.ADMIN_EMAIL = "ada@company.example"; // an address Google does not confirm
+    provider.person = { ...person, email: "ada@company.example" };
+    assert.equal(errorOf(await signIn()), "email_taken");
+    Object.assign(process.env, { ADMIN_EMAIL: gmail.email, ADMIN_PASSWORD: "added afterwards" });
+    await ensureFirstAdmin(db);
+    const [admin, ...others] = await db.select().from(users);
+    assert.deepEqual([admin.email, others.length, await verifyPassword("added afterwards", admin.passwordHash)], [gmail.email, 0, true]);
+  });
+
+  it("lets a wrong ADMIN_EMAIL be corrected although ADMIN_PASSWORD was added first", async () => {
+    Object.assign(process.env, { ADMIN_EMAIL: "aad@gmail.com", ADMIN_PASSWORD: "added first" });
+    await assert.rejects(signInWithPassword(db, gmail.email, "added first", "192.0.2.1"), /wrong/, "the typo is still there");
+    Object.assign(process.env, { ADMIN_EMAIL: gmail.email, ADMIN_PASSWORD: "changed as well" });
+    assert.equal((await signInWithPassword(db, gmail.email, "changed as well", "192.0.2.1")).role, "admin");
+    process.env.ADMIN_EMAIL = "aad@gmail.com";
+    await ensureFirstAdmin(db);
+    assert.deepEqual((await db.select().from(users)).map((user) => user.email), [gmail.email], "from then on the variables have no effect");
+  });
+
+  it("changes no account that an admin has added", async () => {
+    process.env.ADMIN_EMAIL = gmail.email;
+    await createUser(db, { email: "bob@example.com", name: "Bob", role: "admin" });
+    await ensureFirstAdmin(db);
+    await createUser(db, { email: "eve@example.com", name: "Admin", role: "admin" });
+    await ensureFirstAdmin(db);
+    assert.deepEqual((await db.select().from(users)).map((user) => user.email).sort(), ["bob@example.com", "eve@example.com"]);
   });
 });
 

@@ -12,6 +12,7 @@ const PAGES: [path: string, heading: string][] = [
   ["/transformations/roadmap", "Transformations"],
   ["/import-export", "Import / Export"],
   ["/settings/history", "Settings"],
+  ["/settings/connections", "Settings"],
   ["/settings/tokens", "Settings"],
   ["/settings/webhooks", "Settings"],
 ];

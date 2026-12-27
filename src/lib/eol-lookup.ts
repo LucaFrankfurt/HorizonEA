@@ -16,16 +16,18 @@ const API = "https://endoflife.date/api/v1/products";
 const TIMEOUT_MS = 10_000;
 const PARALLEL = 4;
 
-interface Release {
+export interface Release {
   name: string;
   label: string;
+  /** E.g. "Bookworm" for Debian 12. */
+  codename?: string | null;
   releaseDate: string | null;
   isEol: boolean;
   eolFrom: string | null;
   /** End of extended support; absent when the product has none. */
   eoesFrom?: string | null;
 }
-interface Product {
+export interface Product {
   name: string;
   label: string;
   aliases: string[];
@@ -51,24 +53,25 @@ export interface EolProposal {
 
 export const eolLookupEnabled = () => process.env.EOL_LOOKUP?.trim().toLowerCase() !== "false";
 
-async function load<T>(path: string): Promise<T | null> {
-  let response: Response;
+/** Asks endoflife.date. Null when there is nothing at this path. */
+export async function askEol<T>(path: string, timeoutMs = TIMEOUT_MS): Promise<T | null> {
   try {
-    response = await fetch(`${API}${path}`, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const response = await fetch(`${API}${path}`, { headers: { accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new ApiError(502, `endoflife.date answered with status ${response.status}`);
+    return ((await response.json()) as { result: T }).result;
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     const timedOut = error instanceof Error && error.name === "TimeoutError";
     throw new ApiError(502, timedOut ? "endoflife.date did not answer in time" : "endoflife.date cannot be reached from this server");
   }
-  if (response.status === 404) return null;
-  if (!response.ok) throw new ApiError(502, `endoflife.date answered with status ${response.status}`);
-  return ((await response.json()) as { result: T }).result;
 }
 
 const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The product whose name, label or alias equals the technology name, with or without the vendor in front ("Microsoft .NET"). */
 export function guessProduct(tech: Pick<Technology, "name" | "vendor">, products: Product[]): string | null {
-  const wanted = squash(tech.name);
+  const wanted = squash(tech.name.replace(/\blts\b/i, "")); // "Ubuntu LTS" names the product together with the kind of release
   const names = (p: Product) => [p.name, p.label, ...p.aliases].map(squash);
   const exact = products.find((p) => names(p).includes(wanted));
   if (exact) return exact.name;
@@ -94,7 +97,21 @@ export function findRelease(releases: Release[], version: string): Release | und
 
 const datesOf = (tech: Technology): Dates => ({ releaseDate: tech.releaseDate, eolDate: tech.eolDate, extendedSupportEndDate: tech.extendedSupportEndDate });
 
-/** Compares one technology with its release. What the source does not know never replaces a stored date. */
+const NO_DATES: Dates = { releaseDate: null, eolDate: null, extendedSupportEndDate: null };
+
+/** The dates of a release. What the source does not know never replaces a stored date. */
+export function datesOfRelease(release: Release, stored = NO_DATES): Dates {
+  const eolDate = release.eolFrom ?? stored.eolDate;
+  // Extended support that ends with standard support, or before it, is none.
+  const extended = release.eoesFrom && release.eoesFrom !== release.eolFrom ? release.eoesFrom : stored.extendedSupportEndDate;
+  return {
+    releaseDate: release.releaseDate ?? stored.releaseDate,
+    eolDate,
+    extendedSupportEndDate: extended && eolDate && extended <= eolDate ? null : extended,
+  };
+}
+
+/** Compares one technology with its release. */
 export function propose(tech: Technology, product: string, guessed: boolean, releases: Release[]): EolProposal {
   const current = datesOf(tech);
   const base = { id: tech.id, name: techLabel(tech), revision: tech.revision, product, cycle: tech.eolCycle, guessed, current, proposed: current };
@@ -106,14 +123,7 @@ export function propose(tech: Technology, product: string, guessed: boolean, rel
     const problem = like.length ? `"${version}" fits several cycles of ${product}` : version ? `${product} has no release cycle "${version}"` : "The version is missing";
     return { ...base, status: "failed", message: `${problem}. Enter one of these as release cycle: ${cycles.join(", ")}` };
   }
-  const eolDate = release.eolFrom ?? current.eolDate;
-  // Extended support that ends with standard support, or before it, is none.
-  const extended = release.eoesFrom && release.eoesFrom !== release.eolFrom ? release.eoesFrom : current.extendedSupportEndDate;
-  const proposed: Dates = {
-    releaseDate: release.releaseDate ?? current.releaseDate,
-    eolDate,
-    extendedSupportEndDate: extended && eolDate && extended <= eolDate ? null : extended,
-  };
+  const proposed = datesOfRelease(release, current);
   const linked = tech.eolProduct === product && tech.eolCycle === release.name;
   const same = DATE_FIELDS.every((field) => proposed[field] === current[field]);
   const message = release.eolFrom ? undefined : release.isEol ? "Support has ended, but the source names no date" : "No end of life announced yet";
@@ -123,7 +133,7 @@ export function propose(tech: Technology, product: string, guessed: boolean, rel
 /** Looks up the given technologies, or all of them. Problems are reported per technology. */
 export async function lookupEolDates(rows: Technology[]): Promise<EolProposal[]> {
   if (!eolLookupEnabled()) throw new ApiError(403, "The EOL lookup is switched off on this instance");
-  const products = rows.some((t) => !t.eolProduct) ? ((await load<Product[]>("/")) ?? []) : [];
+  const products = rows.some((t) => !t.eolProduct) ? ((await askEol<Product[]>("/")) ?? []) : [];
   const links = rows.map((tech) => ({ tech, product: tech.eolProduct?.trim().toLowerCase() || guessProduct(tech, products), guessed: !tech.eolProduct }));
 
   const releases = new Map<string, Release[] | ApiError | null>();
@@ -131,7 +141,7 @@ export async function lookupEolDates(rows: Technology[]): Promise<EolProposal[]>
   await Promise.all(
     Array.from({ length: PARALLEL }, async () => {
       for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
-        const answer = await load<{ releases: Release[] }>(`/${encodeURIComponent(name)}/`).catch((error: ApiError) => error);
+        const answer = await askEol<{ releases: Release[] }>(`/${encodeURIComponent(name)}/`).catch((error: ApiError) => error);
         releases.set(name, answer instanceof ApiError ? answer : (answer?.releases ?? null));
       }
     }),

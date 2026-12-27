@@ -17,5 +17,6 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   if (settings.mode !== "accounts" || (await visitor())) redirect(next);
   const withPassword = !!settings.firstAdmin?.password || (await hasLocalAccounts(await getDb()));
   const message = error && Object.hasOwn(SIGN_IN_ERRORS, error) ? SIGN_IN_ERRORS[error as SignInErrorCode] : undefined;
-  return <LoginForm next={next} withSso={!!settings.oidc} withPassword={withPassword} initialError={message} />;
+  const sso = settings.oidc && (settings.oidc.google ? "google" : "other");
+  return <LoginForm next={next} sso={sso} withPassword={withPassword} initialError={message} />;
 }

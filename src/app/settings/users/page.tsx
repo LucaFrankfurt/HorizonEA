@@ -15,24 +15,27 @@ import { getDb } from "@/lib/db/client";
 
 export const metadata: Metadata = { title: "Users" };
 
-const signsInWith = (user: VisibleUser) => [user.hasSso && "Single sign-on", user.hasPassword && "Password"].filter(Boolean).join(", ") || "Waits for the first single sign-on";
+const signsInWith = (user: VisibleUser) => [user.hasSso && "Single sign-on", user.hasPassword && "Password"].filter(Boolean).join(", ") || "Waits for the first sign-in";
 
 export default async function UsersPage() {
   const principal = await pagePrincipal();
   const settings = authSettings();
   const accounts = settings.mode === "accounts" ? settings : null;
+  const google = accounts?.oidc?.google;
+  // With Google, people from outside its allowed domains do not come back by themselves.
+  const anybodyJoins = !!accounts?.oidc && (!google || google.allowedDomains.length > 0);
   const users = accounts && hasRole(principal, "admin") ? await listUsers(await getDb()) : [];
   return (
     <AdminPage
       principal={principal}
       tab="/settings/users"
       description="Viewers read, editors change records, admins also replace or reset all data and manage users and tokens."
-      actions={accounts && <AddUserButton withSso={!!accounts.oidc} />}
+      actions={accounts && <AddUserButton withSso={!!accounts.oidc} google={google} />}
     >
       {!accounts ? (
         <EmptyState
           title="User accounts are switched off"
-          description="Everybody shares one login with all rights. Set ADMIN_EMAIL and ADMIN_PASSWORD, or the OIDC_… variables for single sign-on, and restart the app to give each person an account and a role."
+          description="Everybody shares one login with all rights. Set ADMIN_EMAIL and ADMIN_PASSWORD, or the GOOGLE_… variables to sign in with Google, or the OIDC_… variables for another single sign-on, and restart the app to give each person an account and a role."
         />
       ) : (
         <Card>
@@ -66,7 +69,7 @@ export default async function UsersPage() {
                     <Badge tone={user.active ? "green" : "gray"}>{user.active ? "Active" : "Deactivated"}</Badge>
                   </TD>
                   <TD className="text-right">
-                    <UserActions user={user} roleFromSso={user.hasSso && !!accounts.oidc?.roleClaim} withSso={!!accounts.oidc} />
+                    <UserActions user={user} roleFromSso={user.hasSso && !!accounts.oidc?.roleClaim} anybodyJoins={anybodyJoins} />
                   </TD>
                 </TR>
               ))}
