@@ -55,7 +55,7 @@ async function ask({ id, kind, url, token, repositories }: Connection, read: Rea
       found,
       problems: problems.map(({ externalId, message }) => {
         const name = found.get(externalId)?.name ?? (externalId.includes("/") ? externalId : ""); // a Coolify id says nothing to people
-        return { externalId, message: clean(message.includes(name) ? message : `${name}: ${message}`) };
+        return { externalId, message: clean(message.toLowerCase().includes(name.toLowerCase()) ? message : `${name}: ${message}`) };
       }),
     };
   } catch (error) {

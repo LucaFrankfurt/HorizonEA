@@ -146,12 +146,12 @@ const coolify = (): Record<string, Answer> => ({
   "/api/v1/projects/prj-1": { uuid: "prj-1", environments: [{ id: 7, name: "production", uuid: "env-7" }, { id: 8, name: "staging" }] },
   "/api/v1/applications": [
     {
-      uuid: "app-1", name: "shop-web", description: "The shop", fqdn: "https://shop.example.com:3000,https://www.example.com/", git_repository: "https://x-access-token:SECRET@github.com/acme/shop.git", git_branch: "main",
+      uuid: "app-1", name: "shop-web", description: "The shop", fqdn: "https://shop.example.com:3000,HTTPS://u:SECRET@www.example.com:443/?key=SECRET", git_repository: "https://x-access-token:SECRET@github.com/acme/shop.git", git_branch: "main",
       build_pack: "nixpacks", docker_registry_image_name: "ghcr.io/acme/shop", status: "running:healthy", environment_id: 7, destination: { server: { uuid: "srv-1" } }, http_basic_auth_password: "SECRET",
       docker_compose: "SECRET", docker_compose_raw: "image: SECRET",
     },
     { uuid: "app-2", name: "search", fqdn: null, git_repository: "coollabsio/coolify", git_branch: "main", build_pack: "dockerimage", docker_registry_image_name: "grafana/loki", docker_registry_image_tag: "3.2.1", status: "exited:unhealthy", environment_id: 8, destination: { server: { uuid: "srv-1" } } },
-    { uuid: "app-3", name: "stack", git_repository: "git@gitlab.example.com:acme/stack.git", build_pack: "dockercompose", docker_compose_domains: '{"web":{"domain":"https://stack.example.com"},"db":null}' },
+    { uuid: "app-3", name: "stack", git_repository: "git@gitlab.example.com:acme/stack.git", build_pack: "dockercompose", docker_compose_domains: '{"web":{"domain":"https://u:SECRET@stack.example.com/@team#SECRET"},"db":null}' },
     { uuid: "app-4", name: "gone", deleted_at: "2026-01-01T00:00:00Z" },
     { name: "without an id" },
   ],
@@ -159,7 +159,7 @@ const coolify = (): Record<string, Answer> => ({
   "/api/v1/services": [
     {
       uuid: "svc-1", name: "monitoring", service_type: "grafana-with-postgresql", environment_id: 7, server: { uuid: "srv-1" }, docker_compose_raw: "SECRET",
-      applications: [{ name: "grafana", image: "grafana/grafana:11.2.0@sha256:0a1b", fqdn: "https://grafana.example.com" }],
+      applications: [{ name: "grafana", image: "grafana/grafana:11.2.0@sha256:0a1b", fqdn: "https://u:SECRET@grafana.example.com" }],
       databases: [{ name: "postgresql", image: "postgres:latest" }],
     },
   ],
@@ -193,7 +193,7 @@ describe("Coolify", () => {
       ["Description", "The shop"],
     ]);
     assert.deepEqual(facts["app-2"], { Project: "Shop / staging", Image: "grafana/loki:3.2.1", Server: "main", Status: "Exited (unhealthy)" }, "the repository is a default without a meaning");
-    assert.deepEqual(facts["app-3"], { Domains: "stack.example.com", Repository: "gitlab.example.com/acme/stack" });
+    assert.deepEqual(facts["app-3"], { Domains: "stack.example.com/@team", Repository: "gitlab.example.com/acme/stack" });
     assert.deepEqual(facts["svc-1"], { Project: "Shop / production", Domains: "grafana.example.com", Type: "grafana-with-postgresql", Image: "grafana/grafana:11.2.0, postgres:latest", Server: "main" });
     assert.deepEqual(items.map((i) => i.components.map((c) => `${c.name} ${c.version}`)), [[], [], [], ["grafana/loki 3.2.1"], [], ["postgres 16"], ["grafana/grafana 11.2.0", "postgres null"]], "an own build is no component");
     assert.deepEqual(items.map((i) => i.operatingSystem?.name), ["Ubuntu 24.04.5 LTS", ...Array(6).fill(undefined)]);
@@ -235,7 +235,7 @@ function github(repositories: Record<string, Record<string, string>>, prefix = "
   for (const [repository, files] of Object.entries(repositories)) {
     const at = `${prefix}/repos/${repository}`;
     answers[at] = { full_name: repository, default_branch: "release/2", html_url: `https://github.example.com/${repository}`, description: null, language: "TypeScript", archived: false };
-    const tree = Object.keys(files).map((path, i) => ({ path, type: "blob", sha: `sha${i}` }));
+    const tree = Object.entries(files).map(([path, text], i) => ({ path, type: "blob", sha: `sha${i}`, size: text.length }));
     answers[`${at}/git/trees/release%2F2?recursive=1`] = { tree: [{ path: "apps", type: "tree", sha: "t" }, ...tree], truncated: false };
     Object.values(files).forEach((text, i) => (answers[`${at}/git/blobs/sha${i}`] = (_req: unknown, res: http.ServerResponse) => res.end(text)));
   }
@@ -251,7 +251,7 @@ describe("GitHub", () => {
       "acme/shop": {
         "README.md": "# Shop",
         "package.json": manifest({}),
-        "package-lock.json": JSON.stringify({ packages: { "node_modules/next": { version: "16.4.6" } } }),
+        "package-lock.json": JSON.stringify({ packages: { "apps/web": {}, "node_modules/next": { version: "16.4.6" } } }),
         ".nvmrc": "22",
         "apps/web/package.json": manifest({ next: "^16.0.0" }),
         "apps/web/src/index.ts": "",
@@ -288,6 +288,21 @@ describe("GitHub", () => {
     }
   });
 
+  it("recognises a repository however its name is written", async () => {
+    github({ "Acme/Shop": { Dockerfile: "FROM node:22", "Web/Dockerfile": "FROM node:22" } });
+    const { items, problems } = await read(["Acme/Shop", "Acme/Other"]);
+    assert.deepEqual(items.map((i) => [i.externalId, i.name, i.facts.Repository]), [["acme/shop", "Shop", "Acme/Shop (release/2)"], ["acme/shop#Web", "Shop/Web", "Acme/Shop (release/2)"]]);
+    assert.deepEqual(problems, [{ externalId: "acme/other", message: "Acme/Other: Not found, or the token may not see it (HTTP 404)" }]);
+  });
+
+  it("links only to web pages", async () => {
+    github({ "acme/shop": { "web/Dockerfile": "FROM node:22" } });
+    for (const [address, expected] of [["javascript:alert(1)", undefined], ["ms-msdt:/id x", undefined], ["http://git.example.com/acme/shop", "http://git.example.com/acme/shop/tree/release/2/web"]]) {
+      (answers["/repos/acme/shop"] as { html_url: string }).html_url = address!;
+      assert.equal((await read(["acme/shop"])).items[0].url, expected, address);
+    }
+  });
+
   it("goes on when one repository cannot be read, and fails when none can", async () => {
     github({ "acme/shop": { Dockerfile: "FROM node:22" }, "acme/half": { Dockerfile: "FROM node:22" } });
     answers["/repos/acme/half/git/blobs/sha0"] = status(500);
@@ -313,6 +328,35 @@ describe("GitHub", () => {
       "acme/deep: Only 200 of 210 files were read",
       "acme/cut: GitHub shortened the list of files because the repository is very large. Some folders may be missing",
     ]);
+  });
+
+  it("leaves out a folder that was read only in part, so that nothing in it looks removed", async () => {
+    const many = Object.fromEntries(Array.from({ length: 199 }, (_, i) => [`api/Dockerfile.${String(i).padStart(3, "0")}`, "FROM node:22"]));
+    github({ "acme/mono": { ...many, "web/Dockerfile": "FROM node:22", "web/package.json": manifest({ next: "16" }) } });
+    const { items, problems } = await read(["acme/mono"]);
+    assert.deepEqual(ids(items), ["acme/mono#api"]);
+    assert.deepEqual(problems, [{ externalId: "acme/mono", message: "acme/mono: Only 200 of 201 files were read" }]);
+  });
+
+  it("does not load files that are too large, also not together", async () => {
+    const sizes: Record<string, number> = {
+      "yarn.lock": 9_000_000,
+      "a/requirements.txt": 1_500_000,
+      "b/compose.yml": 1_500_000,
+      "b/Dockerfile": 100,
+      "c/package.json": 1000,
+      "d/yarn.lock": 20_000_000,
+      "e/Dockerfile": 3_000_000,
+      "f/Dockerfile": 3_000_000,
+      "d/web/package.json": 1000,
+    };
+    github({ "acme/shop": Object.fromEntries(Object.keys(sizes).map((path) => [path, path.endsWith("package.json") ? manifest({ next: "16" }) : path.endsWith(".txt") ? "Django==5.2.1" : "FROM node:22"])) });
+    for (const file of (answers["/repos/acme/shop/git/trees/release%2F2?recursive=1"] as { tree: { path: string; size?: number }[] }).tree) file.size = sizes[file.path];
+    const { items, problems } = await read(["acme/shop"]);
+    // What lies below a lock file that was not read would have other versions.
+    assert.deepEqual(ids(items), ["acme/shop#a", "acme/shop#c"]);
+    assert.deepEqual(problems.map((p) => p.message), ["acme/shop: Not read, because the files are too large: b/compose.yml, d/yarn.lock, e/Dockerfile and 1 more"]);
+    assert.equal(received.filter((r) => r.path.includes("/blobs/")).length, 5);
   });
 });
 
@@ -351,5 +395,26 @@ describe("a whole reading", () => {
     github({ "acme/shop": { Dockerfile: "FROM postgres:16" } });
     const [repository] = (await readSource("github", { url: base, token: TOKEN, repositories: ["acme/shop"] })).items;
     assert.deepEqual([repository.externalId, repository.technologies.map((t) => t.product)], ["acme/shop", ["postgresql"]]);
+  });
+
+  it("keeps the items of a repository when somebody writes its name differently", async () => {
+    Object.assign(process.env, { PGLITE_DATA_DIR: "memory://", SEED_DEMO_DATA: "false", ENCRYPTION_KEY: "a long random text for the tests" });
+    delete process.env.DATABASE_URL;
+    const { getDb } = await import("../src/lib/db/client");
+    const { createConnection, updateConnection } = await import("../src/lib/connections/store");
+    const { readConnection } = await import("../src/lib/connections/sync");
+    const db = await getDb();
+    try {
+      globalThis.fetch = (async () => Response.json({ result: index })) as typeof fetch;
+      github({ "acme/shop": { Dockerfile: "FROM postgres:16" }, "Acme/Shop": { Dockerfile: "FROM postgres:16" } });
+      const { id } = await createConnection(db, { kind: "github", name: "Code", url: base, token: TOKEN, repositories: ["acme/shop", "acme/other"] });
+      const before = await readConnection(db, id);
+      await updateConnection(db, id, { repositories: ["Acme/Shop", "Acme/Other"] });
+      const after = await readConnection(db, id);
+      assert.deepEqual(after.items.map((i) => [i.id, i.name, i.missingSince]), [[before.items[0].id, "Shop", null]]);
+      assert.deepEqual(after.connection.problems, ["Acme/Other: Not found, or the token may not see it (HTTP 404)"]);
+    } finally {
+      await (await globalThis.__horizonDb)?.close();
+    }
   });
 });

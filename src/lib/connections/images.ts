@@ -11,6 +11,8 @@ const EXTENSION_FIRST = new Set([
   "tensorchord/vchord-postgres",
   "paradedb/paradedb",
 ]);
+/** The commercial editions of SonarQube are a product of their own, with other dates. */
+const SONARQUBE_SERVER = /developer|enterprise|datacenter/;
 /** These name their releases: "bookworm-slim". */
 const CODENAMED = new Set(["library/debian", "library/ubuntu"]);
 
@@ -30,12 +32,14 @@ function versionOf(path: string, tag: string): string | null {
  */
 export function imageComponent(reference: string, source: string): Component | undefined {
   const [, name, tag = ""] = reference.trim().replace(/@.*$/, "").match(/^((?:[\w.-]+(?::\d+)?\/)?[\w.-]+(?:\/[\w.-]+)*)(?::([\w.-]*))?$/) ?? [];
-  if (!name) return undefined;
+  // Docker allows no "-" there: it is left over from a variable without a value, e.g. "build-$TARGETARCH".
+  if (!name || /(^|\/)-|-(\/|$)/.test(name)) return undefined;
   const parts = name.split("/");
   const registry = parts.length > 1 && /[.:]|^localhost$/.test(parts[0]) ? parts.shift()! : "docker.io";
   const hub = /(^|\.)docker\.io$/.test(registry);
   if (hub && parts.length === 1) parts.unshift("library");
-  const path = parts.slice(-2).join("/").toLowerCase();
+  const image = parts.slice(-2).join("/").toLowerCase();
+  const path = image === "library/sonarqube" && SONARQUBE_SERVER.test(tag) ? `${image}-server` : image;
   return { purl: `pkg:docker/${path}`, name: hub ? parts.join("/").replace(/^library\//, "") : name, version: versionOf(path, tag), source };
 }
 

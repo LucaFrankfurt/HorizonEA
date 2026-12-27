@@ -1,6 +1,6 @@
 import { ApiError } from "../api/errors";
 import type { TechCategory } from "../domain";
-import { askEol, datesOfRelease, eolLookupEnabled, findRelease, guessProduct, type Product as ProductName, type Release } from "../eol-lookup";
+import { askEol, datesOfRelease, eolLookupEnabled, findRelease, type Product as ProductName, type Release } from "../eol-lookup";
 import type { Component, FoundTechnology, Unresolved } from "./types";
 
 /**
@@ -76,6 +76,7 @@ function normalPurl(purl: string): string {
   return `pkg:docker/${[...folders.slice(-1), id.slice("pkg:oci/".length)].join("/")}`;
 }
 
+const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 const isImage = (component: Component) => component.purl.startsWith("pkg:docker/");
 
 export function buildCatalog(index: Product[]): Catalog {
@@ -92,14 +93,20 @@ export function buildCatalog(index: Product[]): Catalog {
     }
   }
 
+  /** For the same comparison as in `guessProduct`, but at once: a long file names thousands of things. */
+  const byName = new Map<string, Known>();
+  for (const product of products) {
+    for (const name of [product.name, product.label, ...product.aliases].map(squash)) if (!byName.has(name)) byName.set(name, product);
+  }
+
   /** Usually one. Varnish is listed twice, before and after it was renamed. */
   function productsOf(purl: string): Known[] {
     const id = normalPurl(purl);
     const listed = byPurl.get(id);
     if (listed) return listed;
     const title = id.match(NAMED_LIKE_PRODUCT)?.[1];
-    const name = ALIASES[id] ?? (title && guessProduct({ name: title, vendor: null }, products));
-    if (name) return products.filter((product) => product.name === name);
+    const named = byName.get(squash(ALIASES[id] ?? title?.replace(/\blts\b/, "") ?? ""));
+    if (named) return [named];
     // Images are often called like their repository on GitHub, e.g. grafana/grafana.
     return byPurl.get(id.replace("pkg:docker/", "pkg:github/")) ?? [];
   }

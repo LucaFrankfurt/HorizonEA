@@ -24,8 +24,10 @@ function bounds(range: string): { lowest: string; highest?: Numbers } | undefine
     else if (operator === "<=") highest = numbers;
     else {
       lowest = version;
-      if (operator === "^") highest = numbers.slice(0, 1);
-      else if (operator.startsWith("~")) highest = numbers.slice(0, Math.max(1, numbers.length - 1));
+      // Below 1.0 the second number stands for the breaking changes: ^0.85.1 ends before 0.86.
+      if (operator === "^") highest = numbers.slice(0, numbers.findIndex((n) => n > 0) + 1 || numbers.length);
+      else if (operator === "~=") highest = numbers.slice(0, Math.max(1, numbers.length - 1));
+      else if (operator.startsWith("~")) highest = numbers.slice(0, 2);
       else if (!operator.startsWith(">")) highest = numbers;
     }
   }
@@ -33,13 +35,19 @@ function bounds(range: string): { lowest: string; highest?: Numbers } | undefine
 }
 
 /**
- * The lowest version of a range in the notation of npm, Composer or pip. Null
- * when the range leaves open what is in use: ">=20" is a minimum, and
- * "^17 || ^18" can be either. `fixed` says how many leading numbers all versions
- * of the range must share, 2 for languages that are supported per minor version.
+ * The leading numbers that all versions of a range share, in the notation of npm
+ * or pip: "^16.4.6" is some 16. The lowest version would be an answer too, but
+ * usually an old one with an earlier end of support than the one in use. Null
+ * when the range leaves everything open: ">=20" is a minimum, and "^17 || ^18"
+ * can be either. `least` says how many numbers must be shared, 2 for languages
+ * that are supported per minor version.
  */
-export function lowestVersion(range: string, fixed: 1 | 2 = 1): string | null {
-  const ranges = range.split(/\|\|?/).map(bounds);
-  const starts = ranges.flatMap((r) => (r?.highest && r.highest.length >= fixed ? [r.lowest.split(".").slice(0, fixed).join("."), r.highest.slice(0, fixed).join(".")] : [null]));
-  return starts[0] && new Set(starts).size === 1 ? ranges[0]!.lowest : null;
+export function fixedVersion(range: string, least: 1 | 2 = 1): string | null {
+  // "18 - 22" is a range as well.
+  const ranges = range.replace(/\s-\s+/g, " <=").split(/\|\|?/).map(bounds);
+  const ends = ranges.flatMap((r) => (r?.highest ? [r.lowest.split(".").map(Number), r.highest] : [[]]));
+  const numbers = ranges[0]?.lowest.split(".") ?? [];
+  const differs = numbers.findIndex((number, i) => ends.some((end) => end[i] !== Number(number)));
+  const shared = differs < 0 ? numbers : numbers.slice(0, differs);
+  return shared.length >= least ? shared.join(".") : null;
 }

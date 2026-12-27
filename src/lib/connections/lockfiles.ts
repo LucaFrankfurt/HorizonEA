@@ -3,10 +3,11 @@ import { leadingNumber } from "./versions";
 /** The installed version of a package, for the package.json in `folder` (relative to the lock file, "" = next to it). */
 type Lock = (folder: string, name: string, range: string) => string | undefined;
 
-/** Lock file version 2 and 3. Packages of workspaces are usually hoisted: they are in a folder further up. */
+/** Lock file version 2 and 3. It lists every workspace. Their packages are usually hoisted: they are in a folder further up. */
 function packageLock(text: string): Lock {
   const { packages = {} } = JSON.parse(text) as { packages?: Record<string, { version?: string } | undefined> };
   return (folder, name) => {
+    if (folder && !packages[folder]) return undefined; // a project of its own
     for (let at = folder.split("/").filter(Boolean); ; at = at.slice(0, -1)) {
       const version = packages[[...at, "node_modules", name].join("/")]?.version;
       if (version || !at.length) return version;
@@ -21,7 +22,7 @@ function pnpmLock(text: string): Lock {
   const versions = new Map<string, string>();
   const keys: string[] = [];
   for (const line of text.split("\n")) {
-    const [, indent, key, value] = line.match(/^( *)('[^']+'|"[^"]+"|[^\s#'"][^:]*):(?: +(.+))?$/) ?? [];
+    const [, indent, key, value] = line.match(/^( *)('[^']+'|"[^"]+"|[^\s#'"][^:]*):(?: +(\S.*))?$/) ?? [];
     if (key === undefined) continue;
     keys.length = indent.length / 2;
     keys.push(unquoted(key));
@@ -42,7 +43,7 @@ function yarnLock(text: string): Lock {
 
 const FORMATS: Record<string, (text: string) => Lock> = { "package-lock.json": packageLock, "pnpm-lock.yaml": pnpmLock, "yarn.lock": yarnLock };
 
-export const isLockfile = (fileName: string) => Object.hasOwn(FORMATS, fileName);
+export const isLockfile = (path: string) => Object.hasOwn(FORMATS, path.slice(path.lastIndexOf("/") + 1));
 
 /** Null for a file that cannot be read, and for versions that are none, e.g. "link:../ui". */
 export function readLock(fileName: string, text: string): (...args: Parameters<Lock>) => string | null {

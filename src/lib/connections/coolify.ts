@@ -50,9 +50,11 @@ const facts = (entries: Record<string, string | undefined>) => Object.fromEntrie
 
 const capital = (word: string) => `${word[0].toUpperCase()}${word.slice(1)}`;
 
-/** "https://shop.example.com:3000,https://…" → host names. Coolify writes the port of the container behind them. */
+/** "https://shop.example.com:3000,https://…" → host names. Coolify writes the port of the container behind them. Passwords and keys stay behind. */
 function domains(...addresses: (string | undefined)[]): string {
-  const names = addresses.flatMap((list) => list?.split(",") ?? []).map((address) => address.trim().replace(/^https?:\/\//, "").replace(/:\d+(?=\/|$)/, "").replace(/\/$/, ""));
+  const names = addresses
+    .flatMap((list) => list?.split(",") ?? [])
+    .map((address) => address.trim().replace(/^[a-z+]+:\/\//i, "").replace(/[?#].*$/, "").replace(/^[^/]*@/, "").replace(/:\d+(?=\/|$)/, "").replace(/\/$/, ""));
   return [...new Set(names)].filter(Boolean).join(", ");
 }
 

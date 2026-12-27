@@ -1,7 +1,7 @@
 import { imageComponent } from "./images";
 import { isLockfile, readLock } from "./lockfiles";
 import type { Component } from "./types";
-import { leadingNumber, lowestVersion } from "./versions";
+import { fixedVersion, leadingNumber } from "./versions";
 
 /**
  * Finds out what a repository is built with, from the text of its files. The
@@ -21,31 +21,32 @@ function packageJson(text: string, source: string, installed: InstalledVersion):
     const [, name = key, range] = String(value).match(/^(?:npm:(@?[^@]+)@)?(.*)$/) ?? [];
     // Workspaces, files and Git: nothing that has releases. "catalog:" stands for a range kept elsewhere.
     if (/[:/]/.test(range) && !range.startsWith("catalog:")) return [];
-    return [{ purl: `pkg:npm/${name.replace("@", "%40")}`, name, version: installed(key, range) ?? lowestVersion(range), source }];
+    return [{ purl: `pkg:npm/${name.replace("@", "%40")}`, name, version: installed(key, range) ?? fixedVersion(range), source }];
   });
-  return [...(typeof engines?.node === "string" ? [runtime("node", lowestVersion(engines.node), source)] : []), ...packages];
+  return [...(typeof engines?.node === "string" ? [runtime("node", fixedVersion(engines.node), source)] : []), ...packages];
 }
 
 function composerJson(text: string, source: string): Component[] {
   const { require = {} } = JSON.parse(text) as { require?: Record<string, unknown> };
-  return Object.entries(require).flatMap(([name, range]) => {
-    if (name === "php") return [runtime("php", lowestVersion(String(range), 2), source)];
-    return name.includes("/") ? [{ purl: `pkg:composer/${name}`, name, version: lowestVersion(String(range)), source }] : [];
+  return Object.entries(require).flatMap(([name, value]) => {
+    const range = String(value).replaceAll("~", "~="); // "~8.1" allows 8.4 here, as "~=8.1" does in Python
+    if (name === "php") return [runtime("php", fixedVersion(range, 2), source)];
+    return name.includes("/") ? [{ purl: `pkg:composer/${name}`, name, version: fixedVersion(range), source }] : [];
   });
 }
 
 /** One line of requirements.txt, or one entry of pyproject.toml: `django[argon2] >=4.2,<5 ; python_version > "3.8"`. */
 function pythonPackage(requirement: string, source: string): Component[] {
-  const [, name, range = ""] = requirement.match(/^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*([<>=!~][^;#\\]*?)?\s*(?:[;#\\].*)?$/i) ?? [];
-  return name ? [{ purl: `pkg:pypi/${name.toLowerCase().replace(/[-_.]+/g, "-")}`, name, version: lowestVersion(range), source }] : [];
+  const [, name, range = ""] = requirement.match(/^\s*([a-z0-9][\w.-]*)\s*(?:\[[^\]]*\]\s*)?([<>=!~][^;#\\]*)?(?:[;#\\].*)?$/i) ?? [];
+  return name ? [{ purl: `pkg:pypi/${name.toLowerCase().replace(/[-_.]+/g, "-")}`, name, version: fixedVersion(range), source }] : [];
 }
 
-const requirementsTxt: Parser = (text, source) => text.split(/\r?\n/).flatMap((line) => pythonPackage(line.replace(/\s+--hash=.*$/, ""), source));
+const requirementsTxt: Parser = (text, source) => text.split(/\r?\n/).flatMap((line) => pythonPackage(line.split("--hash=")[0], source));
 
 function pyprojectToml(text: string, source: string): Component[] {
   const section = (name: string) => text.split(/^(?=\[)/m).find((part) => part.startsWith(`[${name}]`)) ?? "";
   const project = section("project");
-  const python = (range: string | undefined) => (range ? [runtime("python", lowestVersion(range, 2), source)] : []);
+  const python = (range: string | undefined) => (range ? [runtime("python", fixedVersion(range, 2), source)] : []);
 
   const strings: string[] = [];
   const list = project.split(/^dependencies\s*=\s*\[/m)[1] ?? "";
@@ -57,22 +58,24 @@ function pyprojectToml(text: string, source: string): Component[] {
   return [
     ...python(project.match(/^requires-python\s*=\s*["'](.*?)["']/m)?.[1] ?? poetry.find(([, name]) => name === "python")?.[2]),
     ...strings.flatMap((entry) => pythonPackage(entry, source)),
-    ...poetry.filter(([, name]) => name !== "python").flatMap(([, name, range]) => pythonPackage(name, source).map((found) => ({ ...found, version: lowestVersion(range) }))),
+    ...poetry.filter(([, name]) => name !== "python").flatMap(([, name, range]) => pythonPackage(name, source).map((found) => ({ ...found, version: fixedVersion(range) }))),
   ];
 }
 
 function goMod(text: string, source: string): Component[] {
-  const go = text.match(/^toolchain\s+go(\S+)/m) ?? text.match(/^go\s+(\S+)/m);
+  const toolchain = text.match(/^toolchain\s+go(\S+)/m)?.[1];
   const modules = [...text.matchAll(/^[ \t]*(?:require\s+)?([\w-]+\.[\w.-]+\/\S+)\s+(v\d\S*)\s*(?:\/\/(?! indirect).*)?$/gm)];
   return [
-    ...(go ? [runtime("go", leadingNumber(go[1]), source)] : []),
+    // The "go" line names the oldest version that works, not the one in use.
+    ...(toolchain || /^go\s/m.test(text) ? [runtime("go", leadingNumber(toolchain ?? ""), source)] : []),
     ...modules.map(([, name, version]) => ({ purl: `pkg:golang/${name}`, name, version: leadingNumber(version), source })),
   ];
 }
 
 /** Fills in $NAME, ${NAME} and ${NAME:-default}. What is unknown becomes empty. */
 function fillIn(text: string, values = new Map<string, string>()): string {
-  const filled = text.replace(/\$(?:(\w+)|\{(\w+)(?::?-([^${}]*))?[^${}]*\})/g, (_, plain, name, fallback) => values.get(plain ?? name) ?? fallback ?? "");
+  if (text.length > 1000) return ""; // longer than any image. Arguments made of each other could double it until the memory is full.
+  const filled = text.replace(/\$(?:(\w+)|\{(\w+)(?::?-([^${}]*))?[^${}]*\})/g, (_, plain, name, fallback) => values.get(plain ?? name) || fallback || "");
   return filled === text ? text : fillIn(filled, values);
 }
 
@@ -90,7 +93,8 @@ function dockerfile(text: string, source: string): Component[] {
     const [, reference, stage] = line.match(/^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$/i) ?? [];
     if (!reference) continue;
     started = true;
-    const image = stages.has(reference.toLowerCase()) ? undefined : imageComponent(fillIn(reference, values), source);
+    const base = fillIn(reference, values);
+    const image = stages.has(base.toLowerCase()) ? undefined : imageComponent(base, source);
     if (image) found.push(image);
     if (stage) stages.add(stage.toLowerCase());
   }
@@ -150,7 +154,7 @@ const formatOf = (path: string) => FORMATS.find(({ file }) => file.test(fileName
 
 export const isManifest = (path: string) => !!formatOf(path)?.manifest;
 /** Worth reading at all. */
-export const isRelevant = (path: string) => !!formatOf(path) || isLockfile(fileName(path));
+export const isRelevant = (path: string) => !!formatOf(path) || isLockfile(path);
 
 export function parseFile(path: string, text: string, installed: InstalledVersion = () => null): Component[] {
   try {
@@ -163,7 +167,7 @@ export function parseFile(path: string, text: string, installed: InstalledVersio
 /** Components per folder. Lock files count for their folder and everything below it. */
 export function readFolders(files: { path: string; text: string }[]): Map<string, Component[]> {
   const locks = files
-    .filter(({ path }) => isLockfile(fileName(path)))
+    .filter(({ path }) => isLockfile(path))
     .map(({ path, text }) => ({ folder: folderOf(path), version: readLock(fileName(path), text) }))
     .sort((a, b) => b.folder.length - a.folder.length); // the nearest one first
   const folders = new Map<string, Component[]>();

@@ -32,6 +32,8 @@ const INDEX: Product[] = [
   product("postgresql", "PostgreSQL", "database", ["pkg:docker/library/postgres"], [release("17", "2029-11-08"), release("16", "2028-11-09")], ["postgres"]),
   product("react", "React", "framework", ["pkg:npm/react"], [release("19"), release("18")]),
   product("redis", "Redis", "database", ["pkg:docker/library/redis"], [release("7.4", "2029-12-01"), release("7.2", "2029-12-01")]),
+  product("sonarqube-community", "SonarQube Community Build", "server-app", [], [release("10", "2024-12-02")], ["sonarqube"]),
+  product("sonarqube-server", "SonarQube Server", "server-app", [], [release("2025.4", "2027-01-30"), release("10", "2025-03-26")]),
   product("varnish", "Varnish", "server-app", ["pkg:docker/library/varnish"], [release("9.1")]),
   product("vinyl-cache", "Vinyl Cache", "server-app", ["pkg:docker/library/varnish"], [release("9.1"), release("7.6")]),
 ];
@@ -74,11 +76,25 @@ describe("products and releases of components", () => {
     assert.equal(images("postgres:latest", "postgres:latest").unresolved.length, 1);
   });
 
+  it("does not take the oldest release of a range for the one in use", () => {
+    const [symfony, react] = [product("symfony", "Symfony", "framework", [], [release("7.4", "2029-11-30"), release("7.0", "2024-07-31")]), INDEX.find((p) => p.name === "react")!];
+    const { technologies, unresolved } = buildCatalog([symfony, react]).resolve([...parseFile("composer.json", '{"require":{"symfony/framework-bundle":"^7.0"}}'), ...parseFile("package.json", '{"dependencies":{"react":"^18.2.0"}}')]);
+    assert.deepEqual([technologies.map((t) => [t.product, t.cycle, t.version]), unresolved.map((u) => u.reason)], [[["react", "18", null]], ["Version 7 can be one of several releases: 7.4, 7.0"]]);
+  });
+
   it("does not repeat a requirement when something else names the version", () => {
     const both = [...parseFile("package.json", '{"engines":{"node":">=20.9"}}'), ...parseFile("Dockerfile", "FROM node:22-alpine")];
     const { technologies, unresolved } = catalog.resolve(both);
     assert.deepEqual([technologies.map((t) => `${t.product} ${t.cycle}`), unresolved], [["nodejs 22"], []]);
     assert.equal(images("postgres:17", "postgres:latest").unresolved.length, 1, "two images are two databases");
+  });
+
+  it("has the names of thousands of unknown things looked up in no time", () => {
+    const many = buildCatalog(Array.from({ length: 500 }, (_, i) => product(`product-${i}`, `Product ${i}`, "app", [], [release("1")], [`p${i}`, `the-product-${i}`])));
+    const components = parseFile(".tool-versions", Array.from({ length: 20_000 }, (_, i) => `tool${i} 1\n`).join(""));
+    const start = performance.now();
+    assert.deepEqual(many.resolve([...components, ...parseFile(".tool-versions", "the-product-7 1")]).technologies.map((t) => t.product), ["product-7"]);
+    assert.ok(performance.now() - start < 1000);
   });
 
   it("finds images the index lacks", () => {
@@ -94,6 +110,8 @@ describe("products and releases of components", () => {
       ["debian:bookworm-slim", "debian 12"],
       ["varnish:7.6", "vinyl-cache 7.6"], // listed for two products
       ["varnish:9.1", "varnish 9.1"],
+      ["sonarqube:10-community", "sonarqube-community 10"],
+      ["sonarqube:2025.4-developer", "sonarqube-server 2025.4"], // the index lists it as a product of its own
       ["registry.example.com/horizon:8", "? endoflife.date does not list it"], // somebody's own image
       ["acme/grafana:11.2", "? endoflife.date does not list it"],
     ]) assert.equal(only(reference), expected, reference);
