@@ -57,6 +57,7 @@ test("an admin adds a viewer, who can read but not change anything", async ({ pa
     ["/capabilities", /New capability/],
     ["/import-export", /Import|Reset|Clear/],
     ["/settings/history", /Restore/],
+    ["/settings/connections", /Connect|Read|Edit/],
   ] as [string, RegExp][]) {
     await viewer.goto(path);
     await expect(viewer.getByRole("heading", { level: 1 })).toBeVisible();
