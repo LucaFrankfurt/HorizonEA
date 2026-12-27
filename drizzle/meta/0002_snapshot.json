@@ -1176,7 +1176,7 @@
         },
         "snapshot": {
           "name": "snapshot",
-          "type": "jsonb",
+          "type": "json",
           "primaryKey": false,
           "notNull": true
         },

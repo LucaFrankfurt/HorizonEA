@@ -1,0 +1,80 @@
+import type { ItemView } from "./store";
+import { namesOf } from "./suggest";
+import type { ItemDecision } from "./sync";
+import { collectionOf } from "./types";
+
+/** What somebody has chosen for an item but not saved yet. What was typed stays while the choice changes. */
+export interface Draft {
+  choice: "link" | "create" | "ignore";
+  /** Name of the record to link to. */
+  record: string;
+  /** Name of the record to create. */
+  name: string;
+  businessDomain: string;
+}
+export type Drafts = Record<string, Draft>;
+/** Messages by field, "_" for the whole item. */
+export type DraftIssues = Record<string, string>;
+export interface Named {
+  id: string;
+  name: string;
+}
+export type Records = Record<ReturnType<typeof collectionOf>, Named[]>;
+
+/** A copy without one of the items. */
+export const without = <T>(byItem: Record<string, T>, id: string): Record<string, T> => Object.fromEntries(Object.entries(byItem).filter(([key]) => key !== id));
+
+export const newDraft = (item: ItemView, choice: Draft["choice"], businessDomain = ""): Draft => ({
+  choice,
+  record: item.record?.name ?? item.suggestion?.name ?? "",
+  name: item.kind === "repository" ? item.name : namesOf(item).at(-1)!,
+  businessDomain,
+});
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Names differ in case only by accident, unless both exist. */
+const byName = (records: Named[], name: string) => records.find((record) => record.name === name.trim()) ?? records.find((record) => same(record.name, name));
+
+/** False while a decision is only being looked at. */
+export function isChange(item: ItemView, draft: Draft | undefined): draft is Draft {
+  if (!draft) return false;
+  if (draft.choice === "ignore") return item.decision !== "ignored";
+  return draft.choice === "create" || !item.record || !same(item.record.name, draft.record);
+}
+
+const FIELDS: Record<string, string> = { recordId: "record", "create.name": "name", "create.businessDomain": "businessDomain" };
+
+/** Turns the drafts into the body of PUT …/items, or says what is missing. `issuesOf` brings the answer of the server back to the items. */
+export function toDecisions(items: ItemView[], drafts: Drafts, records: Records) {
+  const changed = items.filter((item) => isChange(item, drafts[item.id])).map((item) => ({ item, draft: drafts[item.id], collection: collectionOf(item.kind) as keyof Records }));
+  const issues: Record<string, DraftIssues> = {};
+  const decisions = changed.map(({ item, draft, collection }): ItemDecision => {
+    if (draft.choice === "ignore") return { itemId: item.id, decision: "ignored" };
+    const linked = { itemId: item.id, decision: "linked" as const };
+    const create = ({ name, businessDomain }: Draft) => ({ name: name.trim(), ...(collection === "application" && { businessDomain: businessDomain.trim() }) });
+    if (draft.choice === "create") {
+      const missing = Object.entries(create(draft)).filter(([, value]) => !value);
+      if (missing.length) issues[item.id] = Object.fromEntries(missing.map(([field]) => [field, "Required"]));
+      return { ...linked, create: create(draft) };
+    }
+    const wanted = draft.record.trim();
+    const known = byName(records[collection], wanted);
+    if (known) return { ...linked, recordId: known.id };
+    // Several items often make up one new application, so the others may name it before it exists.
+    const planned = wanted && changed.find((other) => other.draft.choice === "create" && other.collection === collection && same(other.draft.name, wanted));
+    if (planned) return { ...linked, create: create(planned.draft) };
+    issues[item.id] = { record: wanted ? `There is no "${wanted}". Choose one from the list, or create it` : "Choose one from the list" };
+    return linked;
+  });
+  /** `answer` has keys such as "3.create.name". */
+  const issuesOf = (answer: Record<string, string>) => {
+    const found: Record<string, DraftIssues> = {};
+    for (const [key, message] of Object.entries(answer)) {
+      const [, index, field] = /^(\d+)\.(.+)$/.exec(key) ?? [];
+      const id = decisions[Number(index)]?.itemId;
+      if (id) found[id] = { ...found[id], [FIELDS[field] ?? "_"]: message };
+    }
+    return found;
+  };
+  return { decisions, issues, issuesOf };
+}

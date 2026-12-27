@@ -11,7 +11,17 @@ const NEUTRAL = Object.fromEntries(
 const server = (port: number, env: Record<string, string>) => ({
   command: "node e2e/server.mjs",
   url: `http://127.0.0.1:${port}/api/health`,
-  env: { ...NEUTRAL, PORT: String(port), HOSTNAME: "127.0.0.1", PGLITE_DATA_DIR: "memory://", SEED_DEMO_DATA: "true", ...env },
+  env: {
+    ...NEUTRAL,
+    PORT: String(port),
+    HOSTNAME: "127.0.0.1",
+    PGLITE_DATA_DIR: "memory://",
+    SEED_DEMO_DATA: "true",
+    ENCRYPTION_KEY: "only for the end-to-end tests",
+    CONNECTION_ALLOW_PRIVATE: "true",
+    EOL_LOOKUP: "true",
+    ...env,
+  },
   reuseExistingServer: false,
 });
 

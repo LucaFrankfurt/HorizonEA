@@ -1,6 +1,7 @@
 import { z } from "zod";
 import packageJson from "../../../package.json";
 import { SESSION_COOKIE } from "../auth/cookies";
+import { CONNECTION_KINDS, DECISIONS, SOURCE_KINDS } from "../connections/types";
 import { ROLES, type Role } from "../domain";
 import { nounOf } from "../mcp/lookup";
 import { FIELD_DESCRIPTIONS } from "../mcp/schemas";
@@ -85,6 +86,13 @@ const WEBHOOK: JsonSchema = {
   },
 };
 const uuid = { type: "string", format: "uuid" };
+const CONNECTION: Record<string, JsonSchema> = {
+  name: text("Name"),
+  url: text("Address of the Coolify instance, or of the GitHub API (https://api.github.com by default)"),
+  token: text("Access token. Stored encrypted and never returned. Leave it out to keep the stored one; a new address needs it again", { writeOnly: true }),
+  repositories: { ...listOf({ type: "string" }), description: 'GitHub only: "owner/name", at most 50' },
+  automatic: { type: "boolean", default: false, description: "Read the source once a day and apply what follows for linked items" },
+};
 
 /** Every route besides the collections, keyed by its path. */
 export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
@@ -303,6 +311,81 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
   },
   "/api/webhooks/{id}/test": {
     post: { tag: "Webhooks", summary: "Send a test event now", role: "admin", returns: asJson({ type: "object" }), errors: [404] },
+  },
+  "/api/connections": {
+    get: { tag: "Connections", summary: "Connections to Coolify and GitHub, without their access tokens", role: "editor", returns: asJson(listOf(ref("Connection"))) },
+    post: {
+      tag: "Connections",
+      summary: "Add a connection",
+      description: "Needs ENCRYPTION_KEY on the server; 503 without it. Reads nothing yet.",
+      role: "admin",
+      body: asJson({ type: "object", properties: { kind: { type: "string", enum: [...CONNECTION_KINDS] }, ...CONNECTION }, required: ["kind", "name", "token"] }),
+      status: 201,
+      returns: asJson(ref("Connection")),
+      errors: [415, 422, 503],
+    },
+  },
+  "/api/connections/{id}": {
+    get: { tag: "Connections", summary: "Get a connection", role: "editor", path: { id: uuid }, returns: asJson(ref("Connection")), errors: [404] },
+    patch: {
+      tag: "Connections",
+      summary: "Change a connection",
+      description: "Fields that are not sent keep their value.",
+      role: "admin",
+      path: { id: uuid },
+      body: asJson({ type: "object", properties: CONNECTION }),
+      returns: asJson(ref("Connection")),
+      errors: [404, 415, 422, 503],
+    },
+    delete: { tag: "Connections", summary: "Delete a connection with everything it has found", description: "The records it created or linked stay.", role: "admin", path: { id: uuid }, status: 204, errors: [404] },
+  },
+  "/api/connections/{id}/read": {
+    post: {
+      tag: "Connections",
+      summary: "Read the source now",
+      description: "Stores what the source has and answers like `/items`. Changes no architecture record. 409 while another read of the connection runs, 502 when the source cannot be read.",
+      role: "editor",
+      path: { id: uuid },
+      returns: asJson(ref("ConnectionDetails")),
+      errors: [404, 409, 503],
+    },
+  },
+  "/api/connections/{id}/items": {
+    get: { tag: "Connections", summary: "What the last read found, and what applying it would change", role: "editor", path: { id: uuid }, returns: asJson(ref("ConnectionDetails")), errors: [404] },
+    put: {
+      tag: "Connections",
+      summary: "Link items to records or ignore them",
+      description: "All or nothing. `linked` needs either `recordId` or `create`, which adds an application or, for a server, an IT asset. Links follow with `/apply`.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson(
+        object({
+          decisions: listOf({
+            type: "object",
+            properties: {
+              itemId: uuid,
+              decision: { type: "string", enum: [...DECISIONS] },
+              recordId: { ...uuid, description: "Existing application, or IT asset for a server" },
+              create: { type: "object", properties: { name: text("Name of the new record"), businessDomain: text("Needed for an application") }, required: ["name"] },
+            },
+            required: ["itemId", "decision"],
+          }),
+        }),
+      ),
+      returns: asJson(ref("ConnectionDetails")),
+      errors: [404, 409, 415, 422],
+    },
+  },
+  "/api/connections/{id}/apply": {
+    post: {
+      tag: "Connections",
+      summary: "Bring the linked records in step with the last read",
+      description: "Adds technologies, links and operating systems, and removes links the connection has added before and the source no longer confirms. Never deletes a record or overwrites what people have entered.",
+      role: "editor",
+      path: { id: uuid },
+      returns: asJson(object({ applied: listOf(ref("PlannedChange")), connection: ref("Connection") })),
+      errors: [404, 409],
+    },
   },
   "/api/users": {
     get: { tag: "Administration", summary: "Accounts", role: "admin", returns: asJson(listOf({ type: "object" })) },
@@ -562,7 +645,65 @@ function collectionEndpoints(key: ResourceKey): typeof ENDPOINTS {
 const named = (enumeration: readonly string[]) => ({ type: "string", enum: enumeration });
 const thing = (types: string[]) => object({ type: named(types), id: uuid, name: { type: "string" } });
 
+const moment = (description: string) => ({ type: ["string", "null"], format: "date-time", description });
+const orNull = (schema: JsonSchema): JsonSchema => ({ anyOf: [schema, { type: "null" }] });
+const found = object({
+  product: text("Product on endoflife.date"),
+  name: { type: "string" },
+  category: { type: "string" },
+  cycle: text("Release cycle"),
+  version: { type: ["string", "null"], description: "Exact version, if known" },
+  releaseDate: { type: ["string", "null"] },
+  eolDate: { type: ["string", "null"] },
+  extendedSupportEndDate: { type: ["string", "null"] },
+  sources: { ...listOf({ type: "string" }), description: "Where it was found, e.g. package.json" },
+});
+
+const CONNECTION_SCHEMAS: Record<string, JsonSchema> = {
+  Connection: object({
+    id: uuid,
+    kind: named(CONNECTION_KINDS),
+    name: { type: "string" },
+    url: { type: "string" },
+    hasToken: { type: "boolean" },
+    repositories: listOf({ type: "string" }),
+    automatic: { type: "boolean" },
+    problems: { ...listOf({ type: "string" }), description: "Why the last read failed or was incomplete" },
+    lastReadAt: moment("Last read that worked"),
+    lastStartedAt: moment("Start of the last read"),
+    lastAppliedAt: moment("Last time changes were applied"),
+    createdAt: { type: "string", format: "date-time" },
+    items: object(Object.fromEntries([...DECISIONS, "missing"].map((state) => [state, { type: "integer" }])), "Number of items by decision; those the source no longer lists count as missing only"),
+  }),
+  PlannedChange: object({ action: named(["create", "link", "unlink", "update"]), text: text('For people, e.g. "Shop uses Node.js 22"'), itemId: uuid }),
+  ConnectionDetails: object({
+    connection: ref("Connection"),
+    items: listOf(
+      object({
+        id: uuid,
+        kind: named(SOURCE_KINDS),
+        externalId: text("Id at the source"),
+        name: { type: "string" },
+        url: { type: ["string", "null"], description: "Page at the source" },
+        facts: { type: "object", additionalProperties: { type: "string" } },
+        technologies: listOf(found),
+        operatingSystem: orNull(found),
+        unresolved: { ...listOf(object({ name: { type: "string" }, version: { type: ["string", "null"] }, source: { type: "string" }, reason: { type: "string" } })), description: "Components of which the lifecycle is not known" },
+        decision: named(DECISIONS),
+        record: orNull(object({ collection: named(["application", "asset"]), id: uuid, name: { type: "string" } })),
+        suggestion: orNull(object({ id: uuid, name: { type: "string" } }, "The record an undecided item probably is")),
+        missingSince: moment("Since when the source no longer lists it"),
+      }),
+    ),
+    plan: object({
+      changes: { ...listOf(ref("PlannedChange")), description: "What `/apply` would do now" },
+      notes: { ...listOf(object({ text: { type: "string" }, itemId: uuid })), description: "Differences a person has to decide about" },
+    }),
+  }),
+};
+
 const SCHEMAS: Record<string, JsonSchema> = {
+  ...CONNECTION_SCHEMAS,
   Error: {
     type: "object",
     properties: {

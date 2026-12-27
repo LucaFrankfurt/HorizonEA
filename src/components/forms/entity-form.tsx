@@ -25,7 +25,7 @@ export type Option = { value: string; label: string; group?: string };
 export interface FieldDef {
   name: string;
   label: string;
-  type?: "text" | "textarea" | "select" | "date" | "number";
+  type?: "text" | "textarea" | "select" | "date" | "number" | "password" | "checkbox";
   options?: Option[];
   required?: boolean;
   placeholder?: string;
@@ -88,6 +88,23 @@ export function FormFields({
             required: f.required,
             placeholder: f.placeholder,
           };
+          if (f.type === "checkbox") {
+            return (
+              <label key={f.name} className="flex cursor-pointer items-start gap-2.5 text-sm sm:col-span-2">
+                <input
+                  type="checkbox"
+                  name={f.name}
+                  checked={values[f.name] === "true"}
+                  onChange={(e) => onChange(f.name, String(e.target.checked))}
+                  className="mt-0.5 size-4 shrink-0 accent-[var(--primary)]"
+                />
+                <span>
+                  {f.label}
+                  {f.help && <span className="block text-xs text-muted-foreground">{f.help}</span>}
+                </span>
+              </label>
+            );
+          }
           return (
             <div key={f.name} className={cn("flex flex-col gap-1.5", (f.full || f.type === "textarea") && "sm:col-span-2")}>
               <Label htmlFor={id}>
@@ -121,7 +138,8 @@ export function FormFields({
                 <>
                   <Input
                     {...common}
-                    type={f.type === "date" ? "date" : f.type === "number" ? "number" : "text"}
+                    type={f.type === "date" || f.type === "number" || f.type === "password" ? f.type : "text"}
+                    autoComplete={f.type === "password" ? "off" : undefined}
                     min={f.type === "number" ? 0 : undefined}
                     list={f.suggestions ? `${id}-list` : undefined}
                     onChange={(e) => onChange(f.name, e.target.value)}
@@ -242,7 +260,7 @@ export function EntityFormDialog({
           payload[f.name] = null;
           continue;
         }
-        payload[f.name] = values[f.name] === "" ? null : values[f.name];
+        payload[f.name] = f.type === "checkbox" ? values[f.name] === "true" : values[f.name] === "" ? null : values[f.name];
       }
       const record = recordId
         ? await api<{ id: string }>("PATCH", `${endpoint}/${recordId}`, payload, { revision: revisionOf(base) || undefined })

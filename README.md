@@ -27,6 +27,7 @@
 - [How risk, EOL and delta are calculated](#how-risk-eol-and-delta-are-calculated)
 - [Planning tools](#planning-tools): EOL dates, impact, completing an initiative, capabilities, run costs
 - [Change history and webhooks](#change-history-and-webhooks)
+- [Connections](#connections) to Coolify and GitHub
 - [Import & export](#import--export)
 - [REST API](#rest-api)
 - [MCP server](#mcp-server)
@@ -48,8 +49,9 @@
 | **Capabilities** | [Business capability map](#capabilities) with any number of levels: which applications support what the business does, where support is missing, duplicated or at risk. |
 | **Users and roles** | [Sign in with Google](#sign-in-with-google), [single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
+| **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 42 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 46 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -159,6 +161,7 @@ docker run -d -p 3000:3000 -v horizon-data:/app/data -e ADMIN_EMAIL=you@example.
    - `SERVICE_PASSWORD_LOGIN` – generated password for one shared login with all rights. The user name is `admin` (change it with `BASIC_AUTH_USER`).
    - For user accounts instead, add `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or `APP_URL` and the variables for [Google](#sign-in-with-google) or another [single sign-on](#users-and-sign-in). The shared login then keeps working for scripts only.
    - `SERVICE_PASSWORD_MCP` – generated read-write token for the [MCP endpoint](#mcp-server). Add `MCP_READ_TOKEN` yourself if you want a read-only one.
+   - `SERVICE_PASSWORD_ENCRYPTION` – generated key that protects the access tokens of [connections](#connections).
    - `SEED_DEMO_DATA` (default `true`), `ALLOW_DEMO_RESET` and `ALLOW_REPLACE_IMPORT` (default `false`; an instance deployed earlier may still have `ALLOW_DEMO_RESET=true` stored), `NEXT_PUBLIC_CURRENCY` (default `EUR`).
 3. Domain: `SERVICE_URL_APP_3000` tells Coolify to route the resource's domain to port 3000 of the `app` service. With a wildcard domain configured, Coolify generates one; otherwise enter your own for the `app` service including the internal port, e.g. `https://ea.example.com:3000`. Visitors still use normal HTTPS.
 4. Deploy. Both containers have health checks; `/api/health` stays reachable without login so the check works. The `postgres-data` volume keeps the data across deployments.
@@ -180,8 +183,8 @@ What protects an instance follows from its settings:
 | Role | May |
 | --- | --- |
 | Viewer | read and export everything |
-| Editor | also create, change, delete and import records |
-| Admin | also replace or reset all data, manage users, API tokens and webhooks |
+| Editor | also create, change, delete and import records, and work with connections |
+| Admin | also replace or reset all data, manage users, API tokens, webhooks and connections |
 
 **Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, add `ADMIN_PASSWORD` and sign in with it.
 
@@ -264,13 +267,15 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `MCP_ALLOWED_ORIGINS` | – | Extra host names (comma-separated) of web pages that may call the MCP endpoint without a token. `localhost` is always allowed; pages that send a token are not restricted. |
 | `MCP_ENABLED` | `true` | Set to `false` to switch the MCP endpoint off. |
 | `MCP_OAUTH_AUDIENCE` / `MCP_OAUTH_SCOPES` | `<APP_URL>/api/mcp` / `OIDC_SCOPES` | Audience that access tokens must carry, and scopes that MCP clients are told to request. |
-| `EOL_LOOKUP` | `true` | `false` switches off the lookup at endoflife.date, e.g. for offline installations. |
+| `EOL_LOOKUP` | `true` | `false` switches off the lookup at endoflife.date, e.g. for offline installations, and with it reading connections. |
 | `EOL_DIGEST` | `true` | `false` stops the server from sending the end-of-life digest by itself. |
 | `WEBHOOK_ALLOW_PRIVATE` | `false` | `true` allows webhook receivers on private and loopback addresses. |
-| `SERVICE_PASSWORD_POSTGRES` / `SERVICE_PASSWORD_LOGIN` / `SERVICE_PASSWORD_MCP` | generated by Coolify | docker compose: database password, login password (mapped to `BASIC_AUTH_PASSWORD`) and MCP token (mapped to `MCP_TOKEN`). Set them in `.env` for local compose runs. |
+| `ENCRYPTION_KEY` | – | Protects the access tokens of [connections](#connections), which need it: at least 16 characters, e.g. from `openssl rand -hex 32`. After a change, enter the tokens again. |
+| `CONNECTION_ALLOW_PRIVATE` | `false` | `true` allows connections to Coolify or GitHub Enterprise on private and loopback addresses. |
+| `SERVICE_PASSWORD_POSTGRES` / `SERVICE_PASSWORD_LOGIN` / `SERVICE_PASSWORD_MCP` / `SERVICE_PASSWORD_ENCRYPTION` | generated by Coolify | docker compose: database password, login password (mapped to `BASIC_AUTH_PASSWORD`), MCP token (mapped to `MCP_TOKEN`) and encryption key (mapped to `ENCRYPTION_KEY`). Set them in `.env` for local compose runs. |
 | `APP_PORT` | `3000` | Host port used by `docker-compose.local.yml`. |
 
-Behind an outgoing HTTP proxy, start the server with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` in its environment (Node.js 22.21 or later; `.env` is read too late for this). The EOL lookup and the identity provider then go through the proxy; webhooks always connect directly.
+Behind an outgoing HTTP proxy, start the server with `NODE_USE_ENV_PROXY=1` and `HTTPS_PROXY` in its environment (Node.js 22.21 or later; `.env` is read too late for this). The EOL lookup and the identity provider then go through the proxy; webhooks and connections always connect directly.
 
 ## npm scripts
 
@@ -539,9 +544,49 @@ function isFromHorizon(headers, rawBody, secret) {
 }
 ```
 
+## Connections
+
+A connection asks another system what is really there and keeps applications, technologies, servers and end-of-life dates in step with it:
+
+- **Coolify** knows the servers with their operating system, the applications, databases and services, and which images run in which version.
+- **GitHub** knows which languages, frameworks and images your code uses: from `package.json`, `composer.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, their lock files where they help, version files such as `.nvmrc`, Dockerfiles and compose files. Every folder with files of this kind is an item of its own.
+
+The dates come from <https://endoflife.date>, so `EOL_LOOKUP=false` switches connections off as well. Packages without a known lifecycle are left out.
+
+### Set up
+
+Admins add connections under **Settings → Connections**. The server needs `ENCRYPTION_KEY`, any long random text, to store the access tokens; the docker compose files take it from `SERVICE_PASSWORD_ENCRYPTION`, which Coolify generates.
+
+- **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`.
+- **GitHub**: under **Settings → Developer settings → Fine-grained tokens** create a token with access to the repositories in question and the permission **Contents: Read-only**. Enter the repositories as `owner/name`, one per line, at most 50. For a GitHub Enterprise Server also enter the address of its API, e.g. `https://github.example.com/api/v3`.
+
+### Use
+
+1. **Read now** lists what the source has. Nothing in the landscape changes yet.
+2. **Decide** what each item is: link it to an application or a server you already have, create a new one, or ignore it. Several items can belong to one application, for example its frontend, its database and its repository. Similar names are suggested. New applications and servers are created when you save.
+3. **What will change** shows the consequences. **Apply** carries them out in one step, and the change history keeps them.
+
+With **Read every day and apply the changes** the server repeats the first and the third step once a day. New items wait for your decision in any case, and what could not be read appears with the connection. Editors do all this, admins also manage the connections. The same steps are available through the [REST API](#rest-api) (`/api/connections`) and [MCP](#what-clients-can-do), where tokens cannot be entered.
+
+| Changes by itself | Stays with you |
+| --- | --- |
+| Adds technologies that are missing in the catalog, with their dates | Which item is which application or server |
+| Links applications to the technologies they use and the servers they run on | Dates, names and links that somebody has entered. Only empty fields of a technology are filled in |
+| Updates the operating system of a server when its version changes, e.g. Ubuntu 22.04 → 24.04 | Any other difference in the operating system. It is only pointed out |
+| Removes links it has added itself when the source no longer confirms them | Records. A connection never deletes one, also not when you delete the connection |
+
+A link that you delete although the source still confirms it comes back with the next apply; ignore the item instead. An image without a fixed version, such as `redis:latest`, is listed but not linked.
+
+### Security
+
+- Connections only read. They use no passwords, variables or compose files that Coolify may show to a token with more rights.
+- Access tokens are stored encrypted (AES-256-GCM) and never shown again, neither in the app nor in the API, history or logs. Whoever changes the address has to enter the token again.
+- When `ENCRYPTION_KEY` changes or is lost, enter the tokens again. Everything else stays.
+- Redirects are not followed, and sources on private or loopback addresses are refused unless `CONNECTION_ALLOW_PRIVATE=true`. Connections do not use an outgoing proxy.
+
 ## Import & export
 
-- **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks or the change history; use `pg_dump` for those.
+- **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks, connections or the change history; use `pg_dump` for those.
 - **CSV per collection** (`GET /api/export/:collection?format=csv`): one row per record with `id` columns **and** readable reference columns, e.g. `sourceApplicationId, sourceApplication`.
 - **Import** (`POST /api/import`, or the Import / Export page), up to 20 MB as a file or JSON body:
   - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
@@ -681,6 +726,7 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Details | `get_application`, `get_technology`, `get_asset`, `get_initiative` |
 | Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
+| Connections to Coolify and GitHub (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`). Access tokens can only be entered in the app |
 
 - Records are addressed by **name or id**, e.g. `sourceApplication: "SAP ECC 6.0"`. Input passes the same validation as the REST API.
 - **Resources**: `horizon://data-model` (fields and rules), `horizon://dashboard`, `horizon://applications/{record}`, `…/technologies/{record}`, `…/assets/{record}`, `…/initiatives/{record}`, and `horizon://export/{collection}` (CSV).
@@ -725,6 +771,7 @@ Leave out `--read-only` for write access. Like the app, the script applies pendi
 │       ├── auth/               sign-in, sessions, roles, API tokens
 │       ├── data/               server-side read models (portfolio, dashboard, search)
 │       ├── mcp/                MCP server: tools, resources, prompts, access control
+│       ├── connections/        Coolify and GitHub: read, decide, plan and apply
 │       ├── changes.ts, audit.ts, webhooks.ts   the one write path, its history and its events
 │       ├── risk.ts, delta.ts   risk / EOL engine and As-Is / To-Be logic (pure, unit tested)
 │       ├── eol-plan.ts, impact.ts, costs.ts, capabilities.ts, completion.ts   planning tools (pure)
@@ -741,5 +788,5 @@ Leave out `--read-only` for write access. Like the app, the script applies pendi
 - **Several replicas**: with PostgreSQL, change notifications reach the MCP clients of every replica through `LISTEN` / `NOTIFY`, and webhooks and digests are sent once. This takes one more database connection per replica and does not work through a connection pooler in transaction mode. Failed sign-ins are counted per replica.
 - **Upgrading from a version without accounts**: a shared password keeps working and has admin rights. An instance that ran in production *without* a password now shows a setup page until you set up a login. Reset and replace imports are off with PostgreSQL unless you switch them on.
 - **Migrations** run automatically on start-up. When running several replicas, run `npm run db:migrate` once as a release step instead of letting replicas race.
-- **Backups**: standard PostgreSQL tooling (`pg_dump`) for the compose volume saves everything. The JSON snapshot export holds the architecture records only.
+- **Backups**: standard PostgreSQL tooling (`pg_dump`) for the compose volume saves everything; keep `ENCRYPTION_KEY` as well, or enter the access tokens of connections again after a restore. The JSON snapshot export holds the architecture records only.
 - **Schema changes**: edit `src/lib/db/schema.ts`, run `npm run db:generate`, commit the new file in `drizzle/`.
