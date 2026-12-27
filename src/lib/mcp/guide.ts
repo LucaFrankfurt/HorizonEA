@@ -62,7 +62,7 @@ export function dataModelGuide(): string {
     "",
     "## Connections",
     "",
-    "A connection reads from Coolify or GitHub which servers, applications and technologies exist. read_connection lists what was found, decide_connection_items says which record each item is, apply_connection updates the linked records. Applying never deletes a record or overwrites entered values: it adds technologies and links, fills in empty support dates, moves a server to another version of the same operating system, and removes only links it has added itself. Several items can belong to one application. An admin sets connections up in the app.",
+    "A connection reads from Coolify or GitHub which servers, applications and technologies exist. read_connection lists what was found, decide_connection_items says which record each item is, apply_connection updates the linked records. Applying never deletes a record or overwrites entered values: it adds technologies and links, fills in empty support dates, moves a server to a newer version of the same operating system, and removes only links it has added itself. Several items can belong to one application. An automatic connection is read every day and applies what follows by itself, decisions within the hour. An admin sets connections up in the app.",
     "",
     "## Migration strategies",
     "",

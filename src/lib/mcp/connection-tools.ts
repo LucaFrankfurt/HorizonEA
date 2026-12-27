@@ -100,7 +100,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
     {
       title: "Decide about connection items",
       description:
-        "Says what items of a connection are: linked = this application or, for a server, this IT asset, either an existing record or a new one (create); ignored = leave it out; new = undecided again. All or nothing. Several items can belong to one application, e.g. its web server and its database. Look records up first and ask the user when a suggestion is not certain. Technologies and links follow with apply_connection.",
+        "Says what items of a connection are: linked = this application or, for a server, this IT asset, either an existing record or a new one (create); ignored = leave it out; new = undecided again. All or nothing. Several items can belong to one application, e.g. its web server and its database. Look records up first and ask the user when a suggestion is not certain. Technologies and links follow with apply_connection, and within the hour by themselves when the connection is automatic.",
       inputSchema: z.strictObject({
         connection,
         decisions: z

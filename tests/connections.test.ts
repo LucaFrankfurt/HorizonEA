@@ -218,6 +218,16 @@ describe("connections", () => {
       assert.deepEqual((await read(id)).connection.problems, [], "the next read may follow at once and clears it");
     });
 
+    it("forgets the problem of settings that have been replaced", async () => {
+      const id = await add();
+      const fail = () => assert.rejects(readConnection(db, id, () => Promise.reject(new Error("The token was refused"))), refused(502, /refused/));
+      await fail();
+      assert.deepEqual((await updateConnection(db, id, { name: "Renamed" })).problems, ["The token was refused"], "the same token still does not work");
+      assert.deepEqual((await updateConnection(db, id, { token: "8|other" })).problems, []);
+      await fail();
+      assert.deepEqual((await updateConnection(db, id, { url: "https://new.example.com", token: "8|other" })).problems, []);
+    });
+
     it("does not believe an answer without anything", async () => {
       const id = await add();
       assert.deepEqual((await read(id)).items, [], "there may be nothing yet");
@@ -471,6 +481,72 @@ describe("connections", () => {
       assert.deepEqual(await planned(id), []);
     });
 
+    it("uses the entry an application is linked to when the catalog has several for one release", async () => {
+      const id = await add();
+      const [shop, blog] = [await app("Shop"), await app("Blog")];
+      const exact = { ...postgres, version: "17.4" };
+      const [, newer] = [await technology("PostgreSQL", "17.2"), await technology("PostgreSQL", "17.4")];
+      await createRecord(db, "applicationTechnology", { applicationId: shop, technologyId: newer, usage: "Orders" }, ana);
+      show(item("a", "shop", { technologies: [postgres] }), item("b", "blog", { technologies: [exact, next16] }));
+      await read(id);
+      await linkTo(id, { a: shop, b: blog });
+      await apply(id);
+      assert.deepEqual(await links(), ["Blog → Next.js 16", "Blog → PostgreSQL 17.4", "Shop → PostgreSQL 17.4"], "without a link the exact version decides");
+
+      await technology("Next", "16", { eolProduct: "nextjs", eolCycle: "16" });
+      await technology("Older", "17", { eolProduct: "postgresql", eolCycle: "17" });
+      assert.deepEqual(await apply(id), [], "a further entry moves nothing");
+    });
+
+    it("agrees on one entry when several items of an application name the same release", async () => {
+      const [first, second] = [await add(), await add({ name: "Second" })];
+      const shop = await app("Shop");
+      await technology("Database", "17", { eolProduct: "postgresql", eolCycle: "17" });
+      await technology("PostgreSQL", "17.4");
+      const [a, b, z] = [item("a", "a", { technologies: [postgres] }), item("b", "b", { technologies: [{ ...postgres, version: "17.4" }] }), item("z", "z")];
+      show(b, z);
+      await read(second);
+      await linkTo(second, { b: shop });
+      show(a, z);
+      await read(first);
+      await linkTo(first, { a: shop });
+      assert.deepEqual([(await apply(first)).filter((text) => text.startsWith("Shop")), await links()], [["Shop uses PostgreSQL 17.4"], ["Shop → PostgreSQL 17.4"]]);
+      for (const id of [first, second, first]) assert.deepEqual(await apply(id), []);
+
+      show(z);
+      await read(first);
+      assert.deepEqual([await apply(first), await links()], [[], ["Shop → PostgreSQL 17.4"]], "the other connection still justifies it");
+      await read(second);
+      assert.deepEqual([await apply(second), await links()], [["Shop no longer uses PostgreSQL 17.4"], []]);
+    });
+
+    it("finds nothing to do the second time when it has completed one of several entries", async () => {
+      const id = await add();
+      const shop = await app("Shop");
+      await technology("PostgreSQL", "17.2"); // not linked to endoflife.date yet, and first by name afterwards
+      await technology("Postgres server", "17.4", { eolProduct: "postgresql", eolCycle: "17" });
+      show(item("a", "a", { technologies: [postgres] }), item("b", "b", { technologies: [{ ...postgres, version: "17.2" }] }));
+      await read(id);
+      await linkTo(id, { a: shop, b: shop });
+      await apply(id);
+      assert.deepEqual([await links(), await apply(id)], [["Shop → PostgreSQL 17.2"], []]);
+    });
+
+    it("follows a change to a release that another one is part of", async () => {
+      const id = await add();
+      const jenkins = (cycle: string) => item("a", "ci", { technologies: [tech("jenkins", "Jenkins", cycle)] });
+      await technology("Jenkins", "2", { eolProduct: "jenkins", eolCycle: "2" });
+      show(jenkins("2.516"));
+      await read(id);
+      await linkTo(id, { a: await app("CI") });
+      await apply(id);
+      assert.deepEqual(await links(), ["CI → Jenkins 2.516"]);
+      show(jenkins("2")); // from the LTS line to the weekly one
+      await read(id);
+      await apply(id);
+      assert.deepEqual([await links(), await apply(id)], [["CI → Jenkins 2"], []]);
+    });
+
     it("follows an update, and leaves alone what people have linked", async () => {
       const id = await add();
       const shop = await app("Shop");
@@ -629,6 +705,20 @@ describe("connections", () => {
       assert.deepEqual([await current(), (await connectionDetails(db, id)).plan], ["Ubuntu LTS 24.04", { changes: [], notes: [] }], "the same system under another name");
     });
 
+    it("only points out an operating system that is older than the recorded one", async () => {
+      const [first, second] = [await add(), await add({ name: "Second" })];
+      const host = await asset("host", { operatingSystemId: await technology("Ubuntu", "24.04 LTS", { eolProduct: "ubuntu" }) });
+      for (const [id, cycle] of [[first, "22.04"], [second, "26.04"]] as const) {
+        show(server("s", "host", { operatingSystem: ubuntu(cycle) }));
+        await read(id);
+        await linkTo(id, { s: host });
+      }
+      const older = async () => (await connectionDetails(db, first)).plan.notes.map((note) => note.text);
+      assert.deepEqual([await apply(first), await older()], [[], ["host is recorded with Ubuntu 24.04 LTS, but the source reports Ubuntu 22.04"]]);
+      assert.deepEqual(await apply(second), ["Ubuntu 26.04 is added to the technologies", "host runs Ubuntu 26.04 instead of Ubuntu 24.04 LTS"]);
+      assert.deepEqual([await apply(first), await older(), await apply(second)], [[], ["host is recorded with Ubuntu 26.04, but the source reports Ubuntu 22.04"], []], "two sources do not take turns");
+    });
+
     it("does not swing between two servers that stand for one asset", async () => {
       const id = await add();
       show(server("s1", "node 1", { operatingSystem: ubuntu("22.04") }), server("s2", "node 2", { operatingSystem: ubuntu("24.04") }));
@@ -690,7 +780,7 @@ describe("connections", () => {
       return logged;
     };
 
-    it("reads and applies automatic connections once a day, under the name of the connection", async () => {
+    it("reads automatic connections once a day and applies the changes under the name of the connection", async () => {
       const id = await add({ automatic: true });
       const manual = await add({ name: "By hand" });
       const reads: string[] = [];
@@ -701,10 +791,10 @@ describe("connections", () => {
       show(item("a", "shop", { technologies: [next15] }));
       await quietly(() => syncDueConnections(db, counting));
       assert.deepEqual([reads.length, (await getConnection(db, manual)).lastReadAt, await links()], [1, null, []], "undecided items change nothing");
-      await linkTo(id, { a: await app("Shop") });
       await quietly(() => syncDueConnections(db, counting));
       assert.equal(reads.length, 1, "not due yet");
 
+      await linkTo(id, { a: await app("Shop") });
       await yesterday(id);
       const logged = await quietly(() => Promise.all([syncDueConnections(db, counting), syncDueConnections(db, counting)]));
       assert.equal(reads.length, 2, "two replicas read it once");
@@ -712,6 +802,48 @@ describe("connections", () => {
       assert.deepEqual(logged, ['[horizon-ea] Connection "Main": 2 changes applied.']);
       const { entries } = await listHistory(db, parseHistoryQuery([["collection", "application-technologies"]]));
       assert.deepEqual([entries[0].by, entries[0].source], ['Connection "Main"', "connection"]);
+    });
+
+    it("applies what somebody else has read, although no read is due", async () => {
+      const [id, manual] = [await add({ automatic: true }), await add({ name: "By hand" })];
+      const [shop, blog] = [await app("Shop"), await app("Blog")];
+      const sync = () => quietly(() => syncDueConnections(db, () => assert.fail("read again")));
+      for (const technologies of [[next15], [next16]]) {
+        show(item("a", "shop", { technologies }));
+        await read(id);
+        await read(manual);
+        await linkTo(id, { a: shop });
+        await linkTo(manual, { a: blog });
+        await sync();
+        assert.deepEqual(await links(), [`Shop → Next.js ${technologies[0].cycle}`]);
+      }
+      const before = await history();
+      assert.deepEqual([await sync(), await history()], [[], before]);
+    });
+
+    it("says once that the changes cannot be applied, and only as long as it is true", async () => {
+      const id = await add({ automatic: true });
+      source = { items: [item("a", "shop", { technologies: [{ ...next16, category: "Nonsense" as "Framework" }] })], problems: [{ externalId: "acme/blog", message: "Not found" }] };
+      await read(id);
+      await linkTo(id, { a: await app("Shop") });
+      const problems = async () => (await getConnection(db, id)).problems;
+      for (let hour = 0; hour < 3; hour++) {
+        assert.match((await quietly(() => syncDueConnections(db, reader))).join(), /could not be applied/);
+        assert.deepEqual(await problems(), ["acme/blog: Not found", "The changes could not be applied: Validation failed"]);
+      }
+
+      // A read by hand is running, which the empty list of problems shows.
+      await db.update(schema.connections).set({ lastStartedAt: sql`now()`, problems: [] });
+      await quietly(() => syncDueConnections(db, reader));
+      assert.deepEqual(await problems(), []);
+      await assert.rejects(read(id), refused(409, /being read right now/));
+
+      await db.update(schema.connections).set({ lastReadAt: sql`now()` });
+      await quietly(() => syncDueConnections(db, reader));
+      assert.equal((await problems()).length, 1);
+      await technology("Next.js", "16");
+      await quietly(() => syncDueConnections(db, reader));
+      assert.deepEqual([await problems(), await links()], [[], ["Shop → Next.js 16"]]);
     });
 
     it("notes a failure with the connection and in the log, and goes on with the next one", async () => {

@@ -482,7 +482,7 @@ export const connections = pgTable("connections", {
   token: text("token").notNull(),
   /** GitHub only: "owner/repo". */
   repositories: jsonb("repositories").$type<string[]>().notNull().default([]),
-  /** Read and apply once a day without asking. Only items somebody has linked are touched. */
+  /** Read once a day and apply what follows without asking. Only items somebody has linked are touched. */
   automatic: boolean("automatic").notNull().default(false),
   /** Last read that worked. */
   lastReadAt: timestamp("last_read_at", { withTimezone: true }),
