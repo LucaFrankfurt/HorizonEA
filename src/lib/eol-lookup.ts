@@ -71,7 +71,7 @@ const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The product whose name, label or alias equals the technology name, with or without the vendor in front ("Microsoft .NET"). */
 export function guessProduct(tech: Pick<Technology, "name" | "vendor">, products: Product[]): string | null {
-  const wanted = squash(tech.name);
+  const wanted = squash(tech.name.replace(/\blts\b/i, "")); // "Ubuntu LTS" names the product together with the kind of release
   const names = (p: Product) => [p.name, p.label, ...p.aliases].map(squash);
   const exact = products.find((p) => names(p).includes(wanted));
   if (exact) return exact.name;

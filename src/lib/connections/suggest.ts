@@ -8,7 +8,10 @@ interface Named {
 
 const words = (text: string) => text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** Say where or as which copy an application runs, not which one it is. */
-const ENVIRONMENT = new Set(["prod", "production", "live", "dev", "development", "staging", "stage", "test", "testing", "green", "blue", "main", "master", "clone", "of"]);
+const ENVIRONMENT = new Set(["prod", "production", "live", "dev", "development", "staging", "stage", "test", "testing", "green", "blue", "main", "master"]);
+
+/** Coolify's name for a copy of an application. Often a leftover or a trial, so it is not taken for the original. */
+const isClone = (name: string) => /^clone[-_ ]of[-_ ]/i.test(name);
 
 const exact = (name: string) => words(name).join("");
 /** The name without environment words, or as it is when there is nothing else in it. */
@@ -48,6 +51,7 @@ export function suggester(items: LoadedItem[], records: { application: Named[]; 
   const byEssence = index(records.application, (r) => essence(r.name));
   const linkedByRepository = index(items.filter((item) => item.decision === "linked"), repositoryOf);
   return (item) => {
+    if (isClone(item.name)) return null;
     const collection = collectionOf(item.kind);
     const names = namesOf(item);
     const called = (named: Map<string, Named[]>, form: (name: string) => string) => only(names.flatMap((name) => named.get(form(name)) ?? []).map((record) => record.id));

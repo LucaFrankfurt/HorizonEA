@@ -288,7 +288,7 @@ describe("connections", () => {
       const id = await add();
       await read(id);
       assert.deepEqual(await suggestions(id), {
-        a: "Shop", [uuid]: "Shop", c: "My Blog (Prod)", d: "Umami", e: "Shop", f: "Test", g: "Shop Admin", h: null,
+        a: "Shop", [uuid]: "Shop", c: "My Blog (Prod)", d: "Umami", e: null, f: "Test", g: "Shop Admin", h: null,
         i: "Portal North", j: null, // two applications are left with the same name
       });
       assert.deepEqual((await records("applicationTechnology")).length, 0);
@@ -623,6 +623,10 @@ describe("connections", () => {
       await updateRecord(db, "asset", host, { operatingSystemId: await technology("Ubuntu", "24.04 LTS") }, ana);
       assert.deepEqual((await apply(id)).filter((text) => text.startsWith("host")), [], "the same release under the name somebody gave it");
       assert.deepEqual([await current(), (await connectionDetails(db, id)).plan], ["Ubuntu 24.04 LTS", { changes: [], notes: [] }]);
+
+      await updateRecord(db, "asset", host, { operatingSystemId: await technology("Ubuntu LTS", "24.04") }, ana);
+      await apply(id);
+      assert.deepEqual([await current(), (await connectionDetails(db, id)).plan], ["Ubuntu LTS 24.04", { changes: [], notes: [] }], "the same system under another name");
     });
 
     it("does not swing between two servers that stand for one asset", async () => {
