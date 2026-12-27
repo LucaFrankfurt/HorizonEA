@@ -4,7 +4,7 @@ CREATE TABLE "connection_items" (
 	"kind" text NOT NULL,
 	"external_id" text NOT NULL,
 	"name" text NOT NULL,
-	"snapshot" jsonb NOT NULL,
+	"snapshot" json NOT NULL,
 	"decision" text DEFAULT 'new' NOT NULL,
 	"record_id" uuid,
 	"missing_since" timestamp with time zone,

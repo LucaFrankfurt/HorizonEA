@@ -49,7 +49,7 @@
 | **Users and roles** | [Single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 42 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 46 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -650,6 +650,7 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Details | `get_application`, `get_technology`, `get_asset`, `get_initiative` |
 | Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
+| Connections to Coolify and GitHub (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`). Access tokens can only be entered in the app |
 
 - Records are addressed by **name or id**, e.g. `sourceApplication: "SAP ECC 6.0"`. Input passes the same validation as the REST API.
 - **Resources**: `horizon://data-model` (fields and rules), `horizon://dashboard`, `horizon://applications/{record}`, `…/technologies/{record}`, `…/assets/{record}`, `…/initiatives/{record}`, and `horizon://export/{collection}` (CSV).

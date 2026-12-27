@@ -6,6 +6,7 @@ import {
   date,
   index,
   integer,
+  json,
   jsonb,
   pgEnum,
   pgTable,
@@ -509,7 +510,8 @@ export const connectionItems = pgTable(
     kind: text("kind").$type<ItemKind>().notNull(),
     externalId: text("external_id").notNull(),
     name: text("name").notNull(),
-    snapshot: jsonb("snapshot").$type<ItemSnapshot>().notNull(),
+    /** json, because jsonb would not keep the order of the facts. */
+    snapshot: json("snapshot").$type<ItemSnapshot>().notNull(),
     decision: text("decision").$type<Decision>().notNull().default("new"),
     /** The asset or application this item stands for, when linked. */
     recordId: uuid("record_id"),
