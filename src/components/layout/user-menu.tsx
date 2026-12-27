@@ -21,6 +21,11 @@ export function UserMenu({ user }: { user: SignedInUser }) {
     setBusy(true);
     try {
       await api("POST", "/api/auth/logout");
+      try {
+        sessionStorage.clear(); // unsaved decisions about connections, which outlive a reload
+      } catch {
+        // Where the browser refuses storage, there is nothing to clear.
+      }
       window.location.reload(); // leads to the sign-in page, and nothing of the last user stays in memory
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Signing out failed");

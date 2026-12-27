@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isChange, newDraft, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
+import { draftsOf, isChange, newDraft, rebased, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
 import type { ItemView } from "../src/lib/connections/store";
 
 const item = (id: string, more: Partial<ItemView> = {}): ItemView => ({
@@ -9,6 +9,7 @@ const item = (id: string, more: Partial<ItemView> = {}): ItemView => ({
 const shop = { collection: "application" as const, id: "app-1", name: "Shop" };
 const records: Records = { application: [{ id: "app-1", name: "Shop" }, { id: "app-2", name: "shop" }, { id: "app-3", name: "CRM" }], asset: [{ id: "asset-1", name: "Shop" }] };
 const draft = (choice: Draft["choice"], more: Partial<Draft> = {}): Draft => ({ choice, record: "", name: "", businessDomain: "", ...more });
+const undecided = { decision: "new" as const, recordId: undefined };
 const decide = (items: ItemView[], drafts: Drafts) => toDecisions(items, drafts, records);
 
 describe("drafts of decisions", () => {
@@ -33,10 +34,10 @@ describe("drafts of decisions", () => {
     const { decisions, issues } = decide(items, { a: draft("link", { record: "shop" }), b: draft("link", { record: " crm" }), c: draft("link", { record: "Shop" }), d: draft("ignore") });
     assert.deepEqual(issues, {});
     assert.deepEqual(decisions, [
-      { itemId: "a", decision: "linked", recordId: "app-2" },
-      { itemId: "b", decision: "linked", recordId: "app-3" },
-      { itemId: "c", decision: "linked", recordId: "asset-1" },
-      { itemId: "d", decision: "ignored" },
+      { itemId: "a", decision: "linked", recordId: "app-2", previous: undecided },
+      { itemId: "b", decision: "linked", recordId: "app-3", previous: undecided },
+      { itemId: "c", decision: "linked", recordId: "asset-1", previous: undecided },
+      { itemId: "d", decision: "ignored", previous: undecided },
     ]);
   });
 
@@ -44,8 +45,25 @@ describe("drafts of decisions", () => {
     const drafts = { a: draft("link", { record: "billing" }), b: draft("create", { name: "Billing ", businessDomain: "Finance" }), c: draft("link", { record: "Billing" }) };
     const { decisions, issues } = decide([item("a"), item("b"), item("c", { kind: "server" })], drafts);
     const create = { name: "Billing", businessDomain: "Finance" };
-    assert.deepEqual(decisions.slice(0, 2), [{ itemId: "a", decision: "linked", create }, { itemId: "b", decision: "linked", create }]);
+    assert.deepEqual(decisions.slice(0, 2), ["a", "b"].map((itemId) => ({ itemId, decision: "linked", create, previous: undecided })));
     assert.deepEqual(Object.keys(issues), ["c"], "an application is no home for a server");
+  });
+
+  it("say what they are based on, so that nobody overwrites a decision without knowing", () => {
+    const { decisions } = decide([item("a", { decision: "linked", record: shop }), item("b", { decision: "ignored" })], { a: draft("ignore"), b: draft("link", { record: "CRM" }) });
+    assert.deepEqual(decisions.map((d) => d.previous), [{ decision: "linked", recordId: "app-1" }, { decision: "ignored", recordId: undefined }]);
+
+    // The page may load newer data while there are drafts.
+    const drafts = { a: newDraft(item("a"), "ignore"), b: newDraft(item("b"), "ignore") };
+    const now = ["a", "b"].map((id) => item(id, { decision: "linked", record: shop }));
+    const previous = (all: Drafts) => decide(now, JSON.parse(JSON.stringify(all)) as Drafts).decisions.map((d) => d.previous?.decision);
+    assert.deepEqual(previous(drafts), ["new", "new"], "what was on the screen when they were begun");
+    assert.deepEqual(previous(rebased(drafts, ["b"])), ["new", "linked"], "until the author knows of the change");
+  });
+
+  it("are left out when their item is gone", () => {
+    const drafts = { a: draft("ignore"), gone: draft("create", { name: "Old", businessDomain: "Sales" }) };
+    assert.deepEqual(draftsOf([item("a"), item("b")], drafts), { a: drafts.a });
   });
 
   it("say what is missing, and bring the answer of the server to the right item", () => {

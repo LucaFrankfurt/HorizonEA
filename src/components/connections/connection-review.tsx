@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
-import { isChange, newDraft, toDecisions, without, type Draft, type DraftIssues, type Drafts, type Records } from "@/lib/connections/drafts";
+import { draftsOf, isChange, newDraft, rebased, toDecisions, without, type Draft, type DraftIssues, type Records } from "@/lib/connections/drafts";
 import type { PlannedChange } from "@/lib/connections/plan";
 import type { ConnectionDetails, ItemView } from "@/lib/connections/store";
 import { collectionOf, type ItemKind } from "@/lib/connections/types";
@@ -15,6 +15,7 @@ import { pluralize } from "@/lib/utils";
 import { DecisionField, LISTS } from "./decision-field";
 import { ItemRow } from "./item-row";
 import { PlanCard } from "./plan-card";
+import { useStoredDrafts } from "./stored-drafts";
 
 const GROUPS: { title: string; kinds: ItemKind[] }[] = [
   { title: "Servers", kinds: ["server"] },
@@ -37,7 +38,7 @@ const NameList = ({ id, names }: { id: string; names: string[] }) => (
 /** Everything the last read found, the decisions about it, and what follows from them. */
 export function ConnectionReview({ details, records, domains, today }: { details: ConnectionDetails; records: Records; domains: string[]; today: string }) {
   const refresh = useRefresh();
-  const [drafts, setDrafts] = useState<Drafts>({});
+  const [stored, setDrafts] = useStoredDrafts(details.connection.id);
   const [issues, setIssues] = useState<Record<string, DraftIssues>>({});
   const [busy, setBusy] = useState<"save" | "apply" | null>(null);
   /** The answer to the last change counts until the page itself brings newer data. */
@@ -46,8 +47,9 @@ export function ConnectionReview({ details, records, domains, today }: { details
   const itemsRef = useRef<HTMLDivElement>(null);
 
   const { connection, items, plan } = answer?.after === details ? answer.details : details;
+  const drafts = draftsOf(items, stored);
   const changed = items.filter((item) => isChange(item, drafts[item.id]));
-  const incomplete = Object.keys(issues).length;
+  const flagged = Object.keys(issues).length;
   const open = items.filter((item) => item.decision === "new" && !item.missingSince);
   const suggested = open.filter((item) => item.suggestion && !drafts[item.id]);
   const created = Object.entries(drafts).flatMap(([id, draft]) => (draft.choice === "create" ? [{ id, ...draft }] : []));
@@ -69,6 +71,8 @@ export function ConnectionReview({ details, records, domains, today }: { details
       refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Saving failed");
+      // A refusal often means that somebody else has changed something. Without an answer, a refresh would only leave the page.
+      if (error instanceof RequestError && error.status < 500) refresh();
     } finally {
       setBusy(null);
     }
@@ -77,16 +81,25 @@ export function ConnectionReview({ details, records, domains, today }: { details
   const save = () => {
     const { decisions, issues: missing, issuesOf } = toDecisions(items, drafts, records);
     setIssues(missing);
-    if (Object.keys(missing).length) return void requestAnimationFrame(() => itemsRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+    if (Object.keys(missing).length) {
+      if (Object.values(missing).some((issue) => issue.record)) refresh(); // it may have been added after this page was opened
+      return void requestAnimationFrame(() => itemsRef.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+    }
     return run("save", async () => {
       try {
         const saved = await api<ConnectionDetails>("PUT", `/api/connections/${connection.id}/items`, { decisions });
         setAnswer({ after: details, details: saved });
-        setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== drafts[id]))); // others may have been added meanwhile
+        // Others may have been added or changed meanwhile.
+        setDrafts((current) => rebased(Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== drafts[id])), decisions.map(({ itemId }) => itemId)));
         toast.success(`${pluralize(decisions.length, "decision")} saved`);
         if (saved.plan.changes.length) planRef.current?.scrollIntoView({ block: "nearest" });
       } catch (error) {
-        if (error instanceof RequestError && error.issues) setIssues(issuesOf(error.issues));
+        if (error instanceof RequestError && error.issues) {
+          const refused = issuesOf(error.issues);
+          setIssues(refused);
+          // Somebody else has decided. Whoever saves again after reading this means it.
+          if (error.status === 409) setDrafts((current) => rebased(current, Object.keys(refused)));
+        }
         throw error;
       }
     });
@@ -120,7 +133,7 @@ export function ConnectionReview({ details, records, domains, today }: { details
         {suggested.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-5 py-3 text-sm">
             <p>{pluralize(suggested.length, "undecided item looks", "undecided items look")} like something you already have.</p>
-            <Button variant="outline" size="sm" onClick={() => setDrafts({ ...drafts, ...Object.fromEntries(suggested.map((item) => [item.id, newDraft(item, "link")])) })}>
+            <Button variant="outline" size="sm" onClick={() => setDrafts((all) => ({ ...all, ...Object.fromEntries(suggested.map((item) => [item.id, newDraft(item, "link")])) }))}>
               <Sparkles /> {suggested.length === 1 ? "Accept the suggestion" : "Accept all suggestions"}
             </Button>
           </div>
@@ -142,7 +155,13 @@ export function ConnectionReview({ details, records, domains, today }: { details
               </CardHeader>
               <ul className="divide-y border-t">{main.map(row)}</ul>
               {aside.length > 0 && (
-                <details className="border-t">
+                <details
+                  // What is not saved yet stays in sight, also after a reload.
+                  ref={(element) => {
+                    if (element && aside.some((item) => drafts[item.id])) element.open = true;
+                  }}
+                  className="border-t"
+                >
                   <summary className="cursor-pointer px-5 py-3 text-sm text-muted-foreground">
                     {[aside.length > gone && `${aside.length - gone} ignored`, gone && `${gone} gone before anybody decided`].filter(Boolean).join(", ")}
                   </summary>
@@ -156,9 +175,9 @@ export function ConnectionReview({ details, records, domains, today }: { details
           <div role="region" aria-label="Unsaved decisions" className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-popover px-4 py-3 shadow-lg">
             <p className="text-sm">
               {pluralize(changed.length, "decision")} not saved yet
-              {incomplete > 0 && (
+              {flagged > 0 && (
                 <span role="alert" className="block text-destructive">
-                  {pluralize(incomplete, "decision is", "decisions are")} incomplete
+                  {pluralize(flagged, "decision needs", "decisions need")} another look
                 </span>
               )}
             </p>
@@ -168,7 +187,7 @@ export function ConnectionReview({ details, records, domains, today }: { details
                 size="sm"
                 disabled={!!busy}
                 onClick={() => {
-                  setDrafts({});
+                  setDrafts(() => ({}));
                   setIssues({});
                 }}
               >

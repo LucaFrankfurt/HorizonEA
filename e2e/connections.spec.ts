@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, expectAccessible, test } from "./fixtures";
 
 const TOKEN = "7|token-of-the-fake";
@@ -33,7 +33,7 @@ test.beforeEach(() => {
 });
 
 test.afterEach(async ({ request }) => {
-  for (const [path, name] of [["connections", "E2E Coolify"], ["applications", "E2E Shop"], ["assets", "e2e-server"]]) {
+  for (const [path, name] of [["connections", "E2E Coolify"], ["applications", "E2E Shop"], ["applications", "E2E Shop 2"], ["assets", "e2e-server"]]) {
     const records = (await (await request.get(`/api/${path}`)).json()) as { id: string; name: string }[];
     for (const record of records.filter((r) => r.name === name)) await request.delete(`/api/${path}/${record.id}`);
   }
@@ -70,7 +70,7 @@ test("a Coolify instance is connected, sorted out and applied", async ({ page })
   await itemOf(page, "e2e-shop-cache").getByText("Link", { exact: true }).click();
   await itemOf(page, "e2e-shop-cache").getByLabel("Application", { exact: true }).fill("e2e shop");
   await page.getByRole("button", { name: "Save decisions" }).click();
-  await expect(page.getByText("1 decision is incomplete")).toBeVisible();
+  await expect(page.getByText("1 decision needs another look")).toBeVisible();
   await expect(itemOf(page, "e2e-shop-db").getByLabel("Business domain")).toBeFocused();
   await page.getByRole("button", { name: "Read now" }).click();
   await expect(page.getByText("Done. 4 items wait for a decision").first()).toBeVisible();
@@ -128,3 +128,107 @@ test("what is gone at the source loses its links, and a refused token is explain
   await expect(page.getByText("No connections yet")).toBeVisible();
   expect((await (await request.get("/api/applications?name=E2E+Shop")).json()).length, "the application stays").toBe(1);
 });
+
+/** Connects and reads the fake. `decide` is somebody else, who works with the REST API at the same time. */
+async function connected(request: APIRequestContext) {
+  const { id } = await (await request.post("/api/connections", { data: { kind: "coolify", name: "E2E Coolify", url: address(), token: TOKEN } })).json();
+  const { items } = (await (await request.post(`/api/connections/${id}/read`)).json()) as { items: { id: string; name: string }[] };
+  const decide = async (name: string, decision: object) => {
+    const itemId = items.find((item) => item.name === name)!.id;
+    expect((await request.put(`/api/connections/${id}/items`, { data: { decisions: [{ itemId, ...decision }] } })).status()).toBe(200);
+  };
+  return { path: `/settings/connections/${id}`, decide };
+}
+const create = { name: "E2E Shop", businessDomain: "Sales & CRM" };
+
+test("what somebody else has done meanwhile is noticed, and does not block the way", async ({ page, request }) => {
+  const { path, decide } = await connected(request);
+  const [shop, cache] = [itemOf(page, "e2e-shop-db"), itemOf(page, "e2e-shop-cache")];
+  const save = page.getByRole("button", { name: "Save decisions" });
+  await page.goto(path);
+  await shop.getByText("Create new").click();
+  await shop.getByLabel("Name of the application").fill("E2E Shop");
+  await shop.getByLabel("Business domain").fill("Sales & CRM");
+  await decide("e2e-shop-cache", { decision: "linked", create });
+  await save.click();
+  await expect(shop.getByText("There is already an application with this name. Link the item to it")).toBeVisible();
+  await expect(cache.getByRole("link", { name: "E2E Shop" }), "the page shows the current state").toBeVisible();
+  await shop.getByText("Link", { exact: true }).click();
+  await shop.getByLabel("Application", { exact: true }).fill("E2E Shop");
+  await save.click();
+  await expect(shop.getByRole("link", { name: "E2E Shop" }), "the advice can be followed").toBeVisible();
+
+  // An application from another tab: unknown once, not for ever.
+  await cache.getByRole("button", { name: "Change the decision" }).click();
+  await cache.getByLabel("Application", { exact: true }).fill("E2E Shop 2");
+  expect((await request.post("/api/applications", { data: { ...create, name: "E2E Shop 2" } })).status()).toBe(201);
+  await save.click();
+  await expect(cache.getByText('There is no "E2E Shop 2"')).toBeVisible();
+  await expect(page.locator('#connection-applications option[value="E2E Shop 2"]')).toBeAttached();
+
+  // Somebody else decides about the same item.
+  await decide("e2e-shop-cache", { decision: "ignored" });
+  await save.click();
+  await expect(cache.getByText("Someone else was faster, it is now ignored")).toBeVisible();
+  await expect(cache.getByText("Ignored so far")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expectAccessible(page);
+  await save.click();
+  await expect(cache.getByRole("link", { name: "E2E Shop 2" }), "saving again is a decision").toBeVisible();
+
+  // Several at once, and the page was loaded again in between.
+  for (const item of [shop, cache]) {
+    await item.getByRole("button", { name: "Change the decision" }).click();
+    await item.getByText("Ignore").click();
+  }
+  await decide("e2e-shop-db", { decision: "new" });
+  await decide("e2e-shop-cache", { decision: "new" });
+  await page.reload();
+  await save.click();
+  await expect(page.getByText("2 decisions need another look")).toBeVisible();
+  await save.click();
+  await expect(page.getByText("2 decisions saved")).toBeVisible();
+});
+
+for (const storage of ["with", "without"]) {
+  test(`unsaved decisions survive a look at another page, ${storage} storage in the browser`, async ({ page, request }) => {
+    if (storage === "without") {
+      await page.addInitScript(() => Object.defineProperty(window, "sessionStorage", { get: () => { throw new DOMException("Access is denied", "SecurityError"); } }));
+    }
+    const { path, decide } = await connected(request);
+    await decide("e2e-shop-cache", { decision: "linked", create });
+    const [shop, cache, server] = [itemOf(page, "e2e-shop-db"), itemOf(page, "e2e-shop-cache"), itemOf(page, "e2e-server")];
+    const unsaved = page.getByRole("region", { name: "Unsaved decisions" });
+    await page.goto(path);
+    await shop.getByText("Create new").click();
+    await shop.getByLabel("Name of the application").fill("E2E Shop 2");
+    await server.getByText("Ignore").click();
+    await cache.getByRole("link", { name: "E2E Shop" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "E2E Shop" })).toBeVisible();
+    await page.goBack();
+    await expect(shop.getByLabel("Name of the application")).toHaveValue("E2E Shop 2");
+    await expect(server.getByLabel("Ignore")).toBeChecked();
+    await expect(unsaved).toContainText("2 decisions not saved yet");
+
+    await cache.getByRole("button", { name: "Change the decision" }).click();
+    await expect(cache.getByLabel("Link", { exact: true })).toBeFocused();
+    await cache.getByText("Ignore").click();
+    await page.reload();
+    if (storage === "without") return void (await expect(shop.getByText("Create new")).toBeVisible());
+    await expect(unsaved).toContainText("3 decisions not saved yet");
+    await expect(page.locator("body"), "the page does not jump to one of them").toBeFocused();
+    await shop.getByLabel("Business domain").fill("Sales & CRM");
+    await page.getByRole("button", { name: "Save decisions" }).click();
+    await expect(page.getByText("3 decisions saved")).toBeVisible();
+    await page.reload();
+    await expect(shop.getByRole("link", { name: "E2E Shop 2" })).toBeVisible();
+    await expect(unsaved).toHaveCount(0);
+
+    await shop.getByRole("button", { name: "Change the decision" }).click();
+    await shop.getByText("Ignore").click();
+    await page.getByRole("button", { name: "Discard" }).click();
+    await page.reload();
+    await expect(shop.getByRole("button", { name: "Change the decision" })).toBeVisible();
+    await expect(unsaved).toHaveCount(0);
+  });
+}

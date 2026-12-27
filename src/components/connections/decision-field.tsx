@@ -2,7 +2,7 @@
 
 import { Undo2 } from "lucide-react";
 import Link from "next/link";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { isChange, newDraft, type Draft, type DraftIssues } from "@/lib/connections/drafts";
@@ -62,6 +62,7 @@ export function DecisionField({
   onChange: (draft: Draft | undefined) => void;
 }) {
   const name = useId();
+  const [opened, setOpened] = useState(false);
   const collection = collectionOf(item.kind);
 
   if (!draft && item.decision !== "new") {
@@ -79,7 +80,15 @@ export function DecisionField({
             <span className="text-muted-foreground">Ignored</span>
           )}
         </p>
-        <Button variant="ghost" size="sm" aria-label={`Change the decision about ${item.name}`} onClick={() => onChange(newDraft(item, item.decision === "ignored" ? "ignore" : "link", lastDomain))}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={`Change the decision about ${item.name}`}
+          onClick={() => {
+            setOpened(true);
+            onChange(newDraft(item, item.decision === "ignored" ? "ignore" : "link", lastDomain));
+          }}
+        >
           Change
         </Button>
       </div>
@@ -102,11 +111,22 @@ export function DecisionField({
             )}
           >
             {/* "Change" disappears when it is pressed, so the focus moves on to here. */}
-            <input type="radio" name={name} checked={draft?.choice === value} autoFocus={item.decision !== "new" && draft?.choice === value} onChange={() => set({ choice: value })} className="sr-only" />
+            <input type="radio" name={name} checked={draft?.choice === value} autoFocus={opened && draft?.choice === value} onChange={() => set({ choice: value })} className="sr-only" />
             {label}
           </label>
         ))}
       </div>
+      {item.decision !== "new" && (
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {item.record ? (
+            <>
+              Linked to <span className="font-medium text-foreground">{item.record.name}</span> so far
+            </>
+          ) : (
+            "Ignored so far"
+          )}
+        </p>
+      )}
       {!draft && item.suggestion && (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
           Suggested: <span className="font-medium text-foreground">{item.suggestion.name}</span>

@@ -157,15 +157,20 @@ export const connectionDetails = (db: Database, id: string): Promise<ConnectionD
     };
   });
 
+const decided = {
+  decision: z.enum(DECISIONS, `Must be one of: ${DECISIONS.join(", ")}`),
+  recordId: z.guid("Must be a valid id").toLowerCase().nullish(),
+};
 const decisionsSchema = z
   .array(
     z.strictObject({
       itemId: z.guid("Must be the id of an item").toLowerCase(),
-      decision: z.enum(DECISIONS, `Must be one of: ${DECISIONS.join(", ")}`),
-      recordId: z.guid("Must be a valid id").toLowerCase().nullish(),
+      ...decided,
       create: z
         .strictObject({ name: z.string("Required").trim().min(1, "Required").max(200), businessDomain: z.string().trim().max(120).nullish() })
         .nullish(),
+      /** What the item showed when the decision was made. Without it the last one wins. */
+      previous: z.strictObject(decided).nullish(),
     }),
     "Must be a list of decisions",
   )
@@ -200,7 +205,17 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
   await withChanges(db, by, async (tx, changes) => {
     const [connection] = await tx.select().from(connections).where(byId(id)).for("update");
     if (!connection) throw notFound();
-    const items = new Map((await tx.select().from(connectionItems).where(eq(connectionItems.connectionId, connection.id))).map((item) => [item.id, item]));
+    const items = new Map((await loadItems(tx)).filter((item) => item.connectionId === connection.id).map((item) => [item.id, item]));
+    // All of them at once, or somebody with a long list would have to save it once for each.
+    const overtaken = parsed.data.flatMap(({ itemId, previous }, index) => {
+      const item = items.get(itemId);
+      if (!item || !previous || (previous.decision === item.decision && (!previous.recordId || previous.recordId === item.recordId))) return [];
+      return [{ index, name: item.name, now: { new: "undecided", ignored: "ignored", linked: `linked to "${item.recordName}"` }[item.decision] }];
+    });
+    if (overtaken.length) {
+      const issues = Object.fromEntries(overtaken.map(({ index, now }) => [`${index}.previous`, `Someone else was faster, it is now ${now}`]));
+      throw new ApiError(409, `Nothing was saved because of "${overtaken[0].name}"`, issues);
+    }
     const records = {
       application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
       asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),

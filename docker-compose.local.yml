@@ -21,4 +21,5 @@ services:
       - DATABASE_URL=postgres://horizon:${SERVICE_PASSWORD_POSTGRES:-horizon}@db:5432/horizon
       - BASIC_AUTH_PASSWORD=${SERVICE_PASSWORD_LOGIN:-}
       - MCP_TOKEN=${SERVICE_PASSWORD_MCP:-}
-      - ENCRYPTION_KEY=${SERVICE_PASSWORD_ENCRYPTION:-}
+      # The app asks for ENCRYPTION_KEY, so that name works in .env as well
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-${SERVICE_PASSWORD_ENCRYPTION:-}}

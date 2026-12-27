@@ -118,8 +118,10 @@ test("signing out ends the session", async ({ page }) => {
   await page.goto("/applications");
   await expect(page.getByRole("heading", { level: 1, name: "Applications" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  await page.evaluate(() => sessionStorage.setItem("horizon-decisions:1", "{}"));
   await page.getByRole("button", { name: /Account of/ }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length), "nothing unsaved is left for the next person").toBe(0);
   expect((await page.request.get("/api/applications")).status()).toBe(401);
 });

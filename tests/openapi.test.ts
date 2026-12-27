@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { NextRequest } from "next/server";
@@ -94,6 +94,13 @@ describe("OpenAPI document", () => {
     const documented = operations().map(({ path: route, method }) => `${method.toUpperCase()} ${route}`);
     assert.deepEqual(actual.filter((route) => !documented.includes(route)), [], "add an entry to ENDPOINTS in src/lib/api/openapi.ts");
     assert.deepEqual(documented.filter((route) => !actual.includes(route)), [], "remove the entry");
+  });
+
+  it("has every group of endpoints for scripts in the README, too", () => {
+    const others = ["/api/auth", "/api/views", "/api/mcp"]; // the app itself uses them, and MCP has a section of its own
+    const section = readFileSync("README.md", "utf8").split(/^## /m).find((text) => text.startsWith("REST API"))!;
+    const groups = new Set(operations().map(({ path: route }) => route.split("/").slice(0, 3).join("/")));
+    assert.deepEqual([...groups].filter((group) => !others.includes(group) && !section.includes(group)), []);
   });
 
   it("is a valid OpenAPI 3.1 document", () => {

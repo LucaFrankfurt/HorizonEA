@@ -12,10 +12,10 @@ import type { VisibleUser } from "@/lib/auth/users";
 import { api } from "@/lib/client-api";
 import { ROLE_OPTIONS } from "./roles";
 
-const profileFields = (roleHelp?: string): FieldDef[] => [
+const profileFields = (help: { email?: string; role?: string } = {}): FieldDef[] => [
   { name: "name", label: "Name", required: true },
-  { name: "email", label: "E-mail address", required: true },
-  { name: "role", label: "Role", type: "select", required: true, options: ROLE_OPTIONS, full: true, help: roleHelp },
+  { name: "email", label: "E-mail address", required: true, help: help.email },
+  { name: "role", label: "Role", type: "select", required: true, options: ROLE_OPTIONS, full: true, help: help.role },
 ];
 
 /** Says who gets in without being added here. */
@@ -81,7 +81,10 @@ export function UserActions({ user, roleFromSso, anybodyJoins }: { user: Visible
           </Button>
         }
         title={`Edit ${user.name}`}
-        fields={profileFields(roleFromSso ? "The identity provider decides the role of this account and sets it again at the next sign-in." : undefined)}
+        fields={profileFields({
+          email: user.hasSso ? "This does not change who signs in. To hand the account to somebody else, delete it and add the person again." : undefined,
+          role: roleFromSso ? "The identity provider decides the role of this account and sets it again at the next sign-in." : undefined,
+        })}
         endpoint="/api/users"
         recordId={user.id}
         initial={user}

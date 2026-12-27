@@ -11,6 +11,8 @@ export interface Draft {
   /** Name of the record to create. */
   name: string;
   businessDomain: string;
+  /** What the item showed when the draft was begun. Without it, what the item shows now counts. */
+  previous?: ItemDecision["previous"];
 }
 export type Drafts = Record<string, Draft>;
 /** Messages by field, "_" for the whole item. */
@@ -21,14 +23,27 @@ export interface Named {
 }
 export type Records = Record<ReturnType<typeof collectionOf>, Named[]>;
 
+/** Only those of the given items: what was kept from an earlier visit may be about items that are gone. */
+export const draftsOf = (items: ItemView[], drafts: Drafts): Drafts => {
+  const ids = new Set(items.map((item) => item.id));
+  return Object.fromEntries(Object.entries(drafts).filter(([id]) => ids.has(id)));
+};
+
 /** A copy without one of the items. */
 export const without = <T>(byItem: Record<string, T>, id: string): Record<string, T> => Object.fromEntries(Object.entries(byItem).filter(([key]) => key !== id));
+
+/** For drafts whose items have changed and whose author knows it: they are based on what the page shows next. */
+export const rebased = (drafts: Drafts, ids: string[]): Drafts =>
+  Object.fromEntries(Object.entries(drafts).map(([id, draft]) => [id, ids.includes(id) ? { ...draft, previous: undefined } : draft]));
+
+const shown = (item: ItemView) => ({ decision: item.decision, recordId: item.record?.id });
 
 export const newDraft = (item: ItemView, choice: Draft["choice"], businessDomain = ""): Draft => ({
   choice,
   record: item.record?.name ?? item.suggestion?.name ?? "",
   name: item.kind === "repository" ? item.name : namesOf(item).at(-1)!,
   businessDomain,
+  previous: shown(item),
 });
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -49,8 +64,9 @@ export function toDecisions(items: ItemView[], drafts: Drafts, records: Records)
   const changed = items.filter((item) => isChange(item, drafts[item.id])).map((item) => ({ item, draft: drafts[item.id], collection: collectionOf(item.kind) as keyof Records }));
   const issues: Record<string, DraftIssues> = {};
   const decisions = changed.map(({ item, draft, collection }): ItemDecision => {
-    if (draft.choice === "ignore") return { itemId: item.id, decision: "ignored" };
-    const linked = { itemId: item.id, decision: "linked" as const };
+    const previous = draft.previous ?? shown(item);
+    if (draft.choice === "ignore") return { itemId: item.id, decision: "ignored", previous };
+    const linked = { itemId: item.id, decision: "linked" as const, previous };
     const create = ({ name, businessDomain }: Draft) => ({ name: name.trim(), ...(collection === "application" && { businessDomain: businessDomain.trim() }) });
     if (draft.choice === "create") {
       const missing = Object.entries(create(draft)).filter(([, value]) => !value);
