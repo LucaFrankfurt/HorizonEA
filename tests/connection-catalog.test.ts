@@ -97,6 +97,12 @@ describe("products and releases of components", () => {
     assert.ok(performance.now() - start < 1000);
   });
 
+  it("does not take a name in another script for everything unknown", () => {
+    const odd = buildCatalog([product("harmonyos", "HarmonyOS", "os", [], [release("4")], ["鸿蒙"])]);
+    assert.deepEqual(odd.resolve([...parseFile("package.json", '{"dependencies":{"left-pad":"4.0.0"}}'), ...parseFile("Dockerfile", "FROM acme/base:4")]).technologies, []);
+    assert.deepEqual(odd.resolve(parseFile("Dockerfile", "FROM harmonyos:4")).technologies.map((t) => t.product), ["harmonyos"]);
+  });
+
   it("finds images the index lacks", () => {
     for (const [reference, expected] of [
       ["grafana/grafana:11.2.0", "grafana 11.2"], // like the repository on GitHub

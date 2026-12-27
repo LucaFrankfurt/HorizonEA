@@ -63,11 +63,10 @@ function pyprojectToml(text: string, source: string): Component[] {
 }
 
 function goMod(text: string, source: string): Component[] {
-  const toolchain = text.match(/^toolchain\s+go(\S+)/m)?.[1];
   const modules = [...text.matchAll(/^[ \t]*(?:require\s+)?([\w-]+\.[\w.-]+\/\S+)\s+(v\d\S*)\s*(?:\/\/(?! indirect).*)?$/gm)];
   return [
-    // The "go" line names the oldest version that works, not the one in use.
-    ...(toolchain || /^go\s/m.test(text) ? [runtime("go", leadingNumber(toolchain ?? ""), source)] : []),
+    // The lines "go" and "toolchain" name the oldest version that works. A newer one that is installed is used instead.
+    ...(/^go\s/m.test(text) ? [runtime("go", null, source)] : []),
     ...modules.map(([, name, version]) => ({ purl: `pkg:golang/${name}`, name, version: leadingNumber(version), source })),
   ];
 }
@@ -174,11 +173,13 @@ export function readFolders(files: { path: string; text: string }[]): Map<string
   for (const { path, text } of files) {
     if (!formatOf(path)) continue;
     const folder = folderOf(path);
-    const above = locks.filter((lock) => !lock.folder || `${folder}/`.startsWith(`${lock.folder}/`));
+    const above = locks
+      .filter((lock) => !lock.folder || `${folder}/`.startsWith(`${lock.folder}/`))
+      .map(({ folder: around, version }) => ({ version, within: around ? folder.slice(around.length + 1) : folder }));
     const installed: InstalledVersion = (name, range) => {
-      for (const lock of above) {
-        const version = lock.version(lock.folder ? folder.slice(lock.folder.length + 1) : folder, name, range);
-        if (version) return version;
+      for (const { version, within } of above) {
+        const found = version(within, name, range);
+        if (found) return found;
       }
       return null;
     };

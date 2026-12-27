@@ -6,12 +6,20 @@ type Lock = (folder: string, name: string, range: string) => string | undefined;
 /** Lock file version 2 and 3. It lists every workspace. Their packages are usually hoisted: they are in a folder further up. */
 function packageLock(text: string): Lock {
   const { packages = {} } = JSON.parse(text) as { packages?: Record<string, { version?: string } | undefined> };
+  /** Per package the folders that have it. Looking into each folder further up would take minutes in a very deep one. */
+  const places = new Map<string, { folder: string; version: string }[]>();
+  for (const path in packages) {
+    const version = packages[path]?.version;
+    const end = path.lastIndexOf("node_modules/");
+    if (!version || end < 0) continue;
+    const name = path.slice(end + "node_modules/".length);
+    if (!places.has(name)) places.set(name, []);
+    places.get(name)!.push({ folder: path.slice(0, end), version });
+  }
   return (folder, name) => {
     if (folder && !packages[folder]) return undefined; // a project of its own
-    for (let at = folder.split("/").filter(Boolean); ; at = at.slice(0, -1)) {
-      const version = packages[[...at, "node_modules", name].join("/")]?.version;
-      if (version || !at.length) return version;
-    }
+    const above = places.get(name)?.filter((place) => `${folder}/`.startsWith(place.folder)) ?? [];
+    return above.sort((a, b) => b.folder.length - a.folder.length)[0]?.version; // the nearest one
   };
 }
 

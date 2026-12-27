@@ -96,7 +96,8 @@ export function buildCatalog(index: Product[]): Catalog {
   /** For the same comparison as in `guessProduct`, but at once: a long file names thousands of things. */
   const byName = new Map<string, Known>();
   for (const product of products) {
-    for (const name of [product.name, product.label, ...product.aliases].map(squash)) if (!byName.has(name)) byName.set(name, product);
+    // Nothing is left of a name in another script. It would stand for everything that has no name here.
+    for (const name of [product.name, product.label, ...product.aliases].map(squash)) if (name && !byName.has(name)) byName.set(name, product);
   }
 
   /** Usually one. Varnish is listed twice, before and after it was renamed. */

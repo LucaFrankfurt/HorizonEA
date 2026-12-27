@@ -575,7 +575,7 @@ With **Read every day and apply the changes** the server repeats the first and t
 | Updates the operating system of a server when its version changes, e.g. Ubuntu 22.04 → 24.04 | Any other difference in the operating system. It is only pointed out |
 | Removes links it has added itself when the source no longer confirms them | Records. A connection never deletes one, also not when you delete the connection |
 
-A link that you delete although the source still confirms it comes back with the next apply; ignore the item instead. An image without a fixed version, such as `redis:latest`, is listed but not linked.
+A link that you delete although the source still confirms it comes back with the next apply; ignore the item instead. What names no fixed version is listed but not linked, such as the image `redis:latest`, or `Django>=5.0,<6.0`, which can be one of several releases.
 
 ### Security
 

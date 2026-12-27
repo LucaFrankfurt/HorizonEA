@@ -115,12 +115,12 @@ describe("files of a repository", () => {
     );
     assert.deepEqual(
       parse("go.mod", "module example.com/shop\n\ngo 1.24\n\ntoolchain go1.26.4\n\nrequire (\n\tgithub.com/gorilla/mux v1.8.1\n\tgolang.org/x/text v0.3.0 // indirect\n)\n"),
-      { "generic/go": "1.26.4", "golang/github.com/gorilla/mux": "1.8.1" },
+      { "generic/go": null, "golang/github.com/gorilla/mux": "1.8.1" },
     );
   });
 
   it("go.mod names the oldest version of Go that works, not the one in use", () => {
-    for (const text of ["module x\n\ngo 1.21\n", "module x\n\ngo 1.21\n\ntoolchain default\n"]) assert.deepEqual(parse("go.mod", text), { "generic/go": null }, text);
+    for (const text of ["module x\n\ngo 1.21\n", "module x\n\ngo 1.22.0\n\ntoolchain go1.22.5\n"]) assert.deepEqual(parse("go.mod", text), { "generic/go": null }, text);
     assert.deepEqual(parse("go.mod", "module x\n"), {});
   });
 
@@ -230,6 +230,16 @@ describe("lock files", () => {
       const folders = readFolders([web, ...files, { path: "package-lock.json", text: lock }]);
       assert.deepEqual([short(folders.get("legacy")!), short(folders.get("apps/web")!)["npm/next"]], [{ "npm/next": "12" }, "16.4.6"]);
     }
+  });
+
+  it("package-lock.json: a very deep folder does not keep the server busy", () => {
+    const folder = Array(1000).fill("a").join("/");
+    const text = manifest(Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`p${i}`, "^1.0.0"])));
+    const lock = JSON.stringify({ packages: { [folder]: {}, "node_modules/p0": { version: "1.2.3" }, "a/a/node_modules/p0": { version: "1.4.5" }, "b/node_modules/p0": { version: "1.9.9" } } });
+    const start = performance.now();
+    const found = readFolders([{ path: `${folder}/package.json`, text }, { path: "package-lock.json", text: lock }]).get(folder)!;
+    assert.ok(performance.now() - start < 1000);
+    assert.deepEqual([found.length, found[0].version], [2000, "1.4.5"]);
   });
 
   it("the nearest lock file counts, and only for what is below it", () => {
