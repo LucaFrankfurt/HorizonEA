@@ -566,13 +566,13 @@ Admins add connections under **Settings → Connections**. The server needs `ENC
 2. **Decide** what each item is: link it to an application or a server you already have, create a new one, or ignore it. Several items can belong to one application, for example its frontend, its database and its repository. Similar names are suggested. New applications and servers are created when you save.
 3. **What will change** shows the consequences. **Apply** carries them out in one step, and the change history keeps them.
 
-With **Read every day and apply the changes** the server repeats the first and the third step once a day. New items wait for your decision in any case, and what could not be read appears with the connection. Editors do all this, admins also manage the connections. The same steps are available through the [REST API](#rest-api) (`/api/connections`) and [MCP](#what-clients-can-do), where tokens cannot be entered.
+With **Read every day and apply the changes** the server reads the source once a day and applies the changes by itself. It also looks every hour whether there is something left to apply, so your decisions take effect within the hour, without **Apply**. New items wait for your decision in any case, and what could not be read appears with the connection. Editors do all this, admins also manage the connections. The same steps are available through the [REST API](#rest-api) (`/api/connections`) and [MCP](#what-clients-can-do), where tokens cannot be entered.
 
 | Changes by itself | Stays with you |
 | --- | --- |
 | Adds technologies that are missing in the catalog, with their dates | Which item is which application or server |
 | Links applications to the technologies they use and the servers they run on | Dates, names and links that somebody has entered. Only empty fields of a technology are filled in |
-| Updates the operating system of a server when its version changes, e.g. Ubuntu 22.04 → 24.04 | Any other difference in the operating system. It is only pointed out |
+| Updates the operating system of a server when the source reports a newer version of it, e.g. Ubuntu 22.04 → 24.04 | Any other difference in the operating system. It is only pointed out |
 | Removes links it has added itself when the source no longer confirms them | Records. A connection never deletes one, also not when you delete the connection |
 
 A link that you delete although the source still confirms it comes back with the next apply; ignore the item instead. An image without a fixed version, such as `redis:latest`, is listed but not linked.

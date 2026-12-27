@@ -103,16 +103,34 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const applicationNames = new Map((await tx.select({ id: applications.id, name: applications.name }).from(applications)).map((a) => [a.id, a.name]));
   const assetById = new Map((await tx.select().from(assets)).map((a) => [a.id, a]));
   const catalog: Entry[] = await tx.select().from(technologies).orderBy(asc(technologies.name), asc(technologies.version), asc(technologies.id));
-  const seen = new Map<string, Entry | undefined>();
+  const existing = [
+    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId })),
+    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId })),
+  ];
+  const linked = new Set(existing.map(({ collection, applicationId, targetId }) => pairKey(collection, applicationId, targetId)));
+
   const releaseKey = ({ product, cycle }: FoundTechnology) => `${product} ${cycle}`;
-  /** The entry that fits best. Many items use the same releases, so each one is looked up once. */
-  const find = (found: FoundTechnology) => {
+  const versionKey = ({ found, item }: Found, version: string) => `${item.recordId} ${releaseKey(found)} ${fold(version)}`;
+  /** The exact versions each application runs, from all its items. */
+  const versions = new Set(active.flatMap((item) => item.snapshot.technologies.flatMap((found) => (found.version ? versionKey({ found, item }, found.version) : []))));
+  const seen = new Map<string, Entry[]>();
+  /**
+   * The entry that fits best. The catalog can have several for one release, e.g.
+   * "17.2" and "17.4". The one the application is linked to comes first, so that
+   * a further entry neither adds a link nor moves one. Next is the exact version,
+   * of this item or else of another one of the application: an item that knows
+   * only the release must not add a second entry for it.
+   */
+  const find = ({ found, item }: Found): Entry | undefined => {
     const key = releaseKey(found);
-    if (!seen.has(key)) {
-      const fitting = catalog.map((tech) => ({ tech, score: fit(tech, found) })).filter(({ score }) => score > 0);
-      seen.set(key, fitting.sort((a, b) => b.score - a.score)[0]?.tech);
-    }
-    return seen.get(key);
+    // Many items use the same releases, so the catalog is searched once for each.
+    if (!seen.has(key)) seen.set(key, catalog.filter((tech) => fit(tech, found)));
+    const rank = (tech: Entry) => {
+      const isLinked = linked.has(pairKey("applicationTechnology", item.recordId!, tech.id));
+      const isExact = !!found.version && fold(tech.version) === fold(found.version);
+      return (isLinked ? 100 : 0) + (isExact ? 20 : versions.has(versionKey({ found, item }, tech.version)) ? 10 : 0) + fit(tech, found);
+    };
+    return seen.get(key)!.filter((tech) => fit(tech, found)).sort((a, b) => rank(b) - rank(a))[0];
   };
 
   const creates: SyncStep[] = [];
@@ -133,7 +151,7 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     updates.push({ action: "update", key: "technology", recordId: tech.id, set: data, itemId: item.id, text });
   };
   const findOrPlan = ({ found, item }: Found): Entry => {
-    const known = find(found);
+    const known = find({ found, item });
     if (known) {
       complete(known, { found, item });
       return known;
@@ -141,7 +159,7 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     const data = { name: found.name, version: found.cycle, vendor: null, releaseDate: null, eolDate: null, extendedSupportEndDate: null, eolProduct: null, eolCycle: null, ...missingData({}, found) };
     const planned: Entry = { id: randomUUID(), ...data };
     catalog.push(planned);
-    seen.set(releaseKey(found), planned);
+    seen.set(releaseKey(found), [planned]);
     creates.push({ action: "create", key: "technology", recordId: null, plannedId: planned.id, set: { ...data, category: found.category }, itemId: item.id, text: `${techLabel(planned)} is added to the technologies` });
     return planned;
   };
@@ -159,7 +177,7 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   for (const item of active) {
     if (item.kind === "server") continue;
     for (const found of item.snapshot.technologies) {
-      const tech = isOwn(item) ? findOrPlan({ found, item }) : find(found);
+      const tech = isOwn(item) ? findOrPlan({ found, item }) : find({ found, item });
       if (tech) want("applicationTechnology", item, tech.id, found.sources);
     }
     for (const server of item.snapshot.runsOn) {
@@ -183,8 +201,9 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
       continue;
     }
     const [{ item, found }] = systems;
-    // Another version of the same product is an upgrade; anything else was entered by somebody who may know better.
-    if (current && fold(current.eolProduct) !== found.product) {
+    // A newer version of the same product is an upgrade; anything else was entered by somebody who may know better.
+    const older = current && found.cycle.localeCompare(current.eolCycle || current.version, "en", { numeric: true }) < 0;
+    if (current && (older || fold(current.eolProduct) !== found.product)) {
       notes.push({ itemId: item.id, text: `${asset.name} is recorded with ${techLabel(current)}, but the source reports ${techLabel({ name: found.name, version: found.cycle })}` });
       continue;
     }
@@ -198,10 +217,6 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     const verb = collection === "applicationAsset" ? (holds ? "runs on" : "no longer runs on") : holds ? "uses" : "no longer uses";
     return `${applicationNames.get(applicationId)} ${verb} ${targetName(targetId)}`;
   };
-  const existing = [
-    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId })),
-    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId })),
-  ];
   const owners = new Map<string, string[]>();
   for (const { recordId, itemId } of await tx.select().from(connectionLinks)) owners.set(recordId, [...(owners.get(recordId) ?? []), itemId]);
   // A connection never edits a link, so one that was edited has become somebody's own.

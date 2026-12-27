@@ -182,8 +182,8 @@ export async function updateConnection(db: Database, id: string, input: Record<s
     const sameSource = !token && data.url === stored.url && data.repositories.join() === stored.repositories.join();
     await tx
       .update(connections)
-      // What is being read with the old settings right now no longer counts, and does not block the next read.
-      .set({ ...data, ...(token ? { token: seal(token, stored.id) } : {}), ...(sameSource ? {} : { lastStartedAt: null }) })
+      // What is being read with the old settings right now no longer counts, and does not block the next read. Their problems say nothing about the new ones.
+      .set({ ...data, ...(token ? { token: seal(token, stored.id) } : {}), ...(sameSource ? {} : { lastStartedAt: null, problems: [] }) })
       .where(byId(id));
   });
   return getConnection(db, id);
