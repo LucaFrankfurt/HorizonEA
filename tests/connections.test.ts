@@ -126,7 +126,7 @@ describe("connections", () => {
 
     it("checks what is entered", async () => {
       await assert.rejects(createConnection(db, { kind: "coolify" }), (error: ApiError) => {
-        assert.deepEqual(Object.keys(error.issues!).sort(), ["name", "url"]);
+        assert.deepEqual(Object.keys(error.issues!).sort(), ["name", "token", "url"]);
         return true;
       });
       await assert.rejects(add({ token: undefined }), refused(422, /Required/, "token"));

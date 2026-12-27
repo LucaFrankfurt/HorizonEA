@@ -14,8 +14,8 @@ const exact = (name: string) => words(name).join("");
 /** The name without environment words, or as it is when there is nothing else in it. */
 const essence = (name: string) => words(name).filter((word) => !ENVIRONMENT.has(word)).join("") || exact(name);
 
-/** Coolify calls things "owner/shop:main-<uuid>" or "umami-<uuid>" until somebody gives them a name. */
-function namesOf({ name, externalId }: LoadedItem): string[] {
+/** Coolify calls things "owner/shop:main-<uuid>" or "umami-<uuid>" until somebody gives them a name. The last one is the shortest. */
+export function namesOf({ name, externalId }: Pick<LoadedItem, "name" | "externalId">): string[] {
   const plain = name.replace(new RegExp(`[-_ ]?(${externalId.replace(/\W/g, "\\$&")}|(?=[a-z]*\\d)[a-z0-9]{24})$`), "") || name;
   const repository = /^[\w-]+\/([\w.-]+)(?::.*)?$/.exec(plain)?.[1];
   return repository ? [plain, repository] : [plain];

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { HistoryList } from "@/components/history/history-list";
-import { EmptyState, PageHeader, SubNav } from "@/components/layout/page-header";
-import { SETTINGS_TABS } from "@/components/settings/tabs";
+import { EmptyState, PageHeader } from "@/components/layout/page-header";
+import { SettingsNav } from "@/components/settings/settings-nav";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input, Label, NativeSelect } from "@/components/ui/input";
@@ -69,9 +69,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <PageHeader title="Settings" description="Who changed what and when. Deleted records can be restored from here.">
-        <div className="overflow-x-auto whitespace-nowrap scrollbar-thin">
-          <SubNav items={SETTINGS_TABS.filter((tab) => hasRole(viewer, tab.role))} active={PATH} />
-        </div>
+        <SettingsNav principal={viewer} active={PATH} />
       </PageHeader>
 
       {/* The key gives the fields their new default values after "Reset". */}

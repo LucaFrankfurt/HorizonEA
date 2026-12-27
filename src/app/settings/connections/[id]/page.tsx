@@ -1,0 +1,80 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { ManageConnection, ReadButton } from "@/components/connections/connection-actions";
+import { ConnectionReview } from "@/components/connections/connection-review";
+import { KIND_LABELS } from "@/components/connections/labels";
+import { Problems } from "@/components/connections/notice";
+import { EmptyState, PageHeader } from "@/components/layout/page-header";
+import { ApiError } from "@/lib/api/errors";
+import { pagePrincipal } from "@/lib/auth/page";
+import { hasRole } from "@/lib/auth/principal";
+import { connectionDetails } from "@/lib/connections/sync";
+import { loadModel } from "@/lib/data/model";
+import { formatTimestamp } from "@/lib/dates";
+import { getDb } from "@/lib/db/client";
+
+export const metadata: Metadata = { title: "Connection" };
+
+const BREADCRUMB = { href: "/settings/connections", label: "Connections" };
+
+async function load(id: string) {
+  try {
+    return await connectionDetails(await getDb(), id);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) notFound();
+    throw error;
+  }
+}
+
+export default async function ConnectionPage({ params }: { params: Promise<{ id: string }> }) {
+  const viewer = await pagePrincipal();
+  if (!hasRole(viewer, "editor")) {
+    return (
+      <>
+        <PageHeader title="Connection" breadcrumb={BREADCRUMB} />
+        <EmptyState title="Only editors can open this page" description={`You are signed in as ${viewer.name} with the role "${viewer.role}".`} />
+      </>
+    );
+  }
+  const details = await load((await params).id);
+  const { connection, items } = details;
+  const { applications, assets, today } = await loadModel();
+  const facts = [
+    KIND_LABELS[connection.kind],
+    connection.kind === "github" ? connection.repositories.join(", ") : connection.url,
+    connection.lastReadAt && `last read ${formatTimestamp(connection.lastReadAt)}`,
+    connection.automatic && "reads and applies changes every day",
+  ];
+
+  return (
+    <>
+      <PageHeader
+        breadcrumb={BREADCRUMB}
+        title={connection.name}
+        description={<span className="[overflow-wrap:anywhere]">{facts.filter(Boolean).join(" · ")}</span>}
+        actions={
+          <>
+            <ReadButton id={connection.id} />
+            {hasRole(viewer, "admin") && <ManageConnection connection={connection} />}
+          </>
+        }
+      />
+      <div className="flex flex-col gap-4">
+        <Problems connection={connection} />
+        {items.length > 0 ? (
+          <ConnectionReview
+            details={details}
+            records={{ application: applications.map(({ id, name }) => ({ id, name })), asset: assets.map(({ id, name }) => ({ id, name })) }}
+            domains={[...new Set(applications.map((application) => application.businessDomain))]}
+            today={today}
+          />
+        ) : (
+          <EmptyState
+            title={connection.lastReadAt ? "The source lists nothing" : "Nothing has been read yet"}
+            description={connection.lastReadAt ? "Check whether the token may see what you expect here." : "“Read now” asks the source what it has. It changes nothing: you decide afterwards what belongs to which application."}
+          />
+        )}
+      </div>
+    </>
+  );
+}

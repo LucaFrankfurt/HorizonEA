@@ -1,6 +1,6 @@
-import { EmptyState, PageHeader, SubNav } from "@/components/layout/page-header";
+import { EmptyState, PageHeader } from "@/components/layout/page-header";
 import { hasRole, type Principal } from "@/lib/auth/principal";
-import { SETTINGS_TABS } from "./tabs";
+import { SettingsNav } from "./settings-nav";
 
 /** Frame of the settings pages for admins. Everybody else reads why the page is empty instead of an error. */
 export function AdminPage({
@@ -21,7 +21,7 @@ export function AdminPage({
   return (
     <>
       <PageHeader title="Settings" description={allowed ? description : undefined} actions={allowed && actions}>
-        <SubNav items={SETTINGS_TABS.filter((item) => hasRole(principal, item.role))} active={tab} />
+        <SettingsNav principal={principal} active={tab} />
       </PageHeader>
       {allowed ? children : <EmptyState title="Only admins can open this page" description={`You are signed in as ${principal.name} with the role "${principal.role}".`} />}
     </>

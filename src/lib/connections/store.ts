@@ -68,11 +68,9 @@ function validate(input: Record<string, unknown>, stored?: Connection) {
   const parsed = connectionSchema.safeParse(stored ? { ...stored, token: "", ...input } : input);
   const issues: Issues = parsed.success ? {} : zodIssues(parsed.error);
   if (stored && input.kind !== undefined && input.kind !== stored.kind) issues.kind = "Cannot be changed. Add a new connection instead";
-  if (parsed.success && !parsed.data.token) {
-    if (!stored) issues.token = "Required";
-    // Otherwise the stored token could be sent to any address by somebody who does not know it.
-    else if (parsed.data.url !== stored.url) issues.token = "Enter the token again, because the address has changed";
-  }
+  if (!stored && !String(input.token ?? "").trim()) issues.token = "Required";
+  // Otherwise the stored token could be sent to any address by somebody who does not know it.
+  if (stored && parsed.success && !parsed.data.token && parsed.data.url !== stored.url) issues.token = "Enter the token again, because the address has changed";
   if (!parsed.success || Object.keys(issues).length) throw new ApiError(422, "Validation failed", issues);
   return parsed.data;
 }
