@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { ApiError } from "../api/errors";
 import type { Database } from "../db/client";
 import { users, type User } from "../db/schema";
@@ -64,6 +64,10 @@ export interface Identity {
   subject: string;
   email?: string;
   emailVerified: boolean;
+  /** Another form of the address that reaches the same mailbox. */
+  otherEmail?: string;
+  /** Whether the person gets an account without an admin having prepared one. */
+  mayJoin: boolean;
   name?: string;
   /** Role according to the provider; undefined when it says nothing about it. */
   role?: Role;
@@ -75,26 +79,31 @@ export const findByIdentity = async (db: Database, identity: Identity): Promise<
 
 /**
  * The account of somebody who signed in at the identity provider, created on the
- * first visit. The provider's id decides who it is. An address links to an account
- * that an admin prepared, but only if the provider has verified it: anyone could
- * otherwise claim the address of somebody else.
+ * first visit if the person may join. The provider's id decides who it is. An
+ * address links to an account that an admin prepared, but only if the provider has
+ * verified it: anyone could otherwise claim the address of somebody else.
  */
 export async function signInWithIdentity(db: Database, identity: Identity, oidc: OidcSettings): Promise<User> {
   await ensureFirstAdmin(db);
   let user = await findByIdentity(db, identity);
   if (!user) {
-    const { issuer: oidcIssuer, subject: oidcSubject, email } = identity;
+    const { issuer: oidcIssuer, subject: oidcSubject, email, otherEmail } = identity;
     if (!email) throw new SignInError("email_missing");
-    if (identity.emailVerified) {
-      [user] = await db.update(users).set({ oidcIssuer, oidcSubject }).where(and(hasEmail(email), isNull(users.oidcSubject))).returning();
+    const addresses = otherEmail ? [email, otherEmail] : [email];
+    for (const address of identity.emailVerified ? addresses : []) {
+      [user] = await db.update(users).set({ oidcIssuer, oidcSubject }).where(and(hasEmail(address), isNull(users.oidcSubject))).returning();
+      if (user) break;
     }
-    if (!user) {
+    if (!user && identity.mayJoin) {
       await db
         .insert(users)
         .values({ email, name: identity.name ?? email, role: identity.role ?? oidc.defaultRole, oidcIssuer, oidcSubject })
         .onConflictDoNothing();
-      user = await findByIdentity(db, identity); // also finds the account a parallel request has just created
-      if (!user) throw new SignInError("email_taken");
+    }
+    user ??= await findByIdentity(db, identity); // also finds the account a parallel request has just linked or created
+    if (!user) {
+      const taken = await db.select({ id: users.id }).from(users).where(or(...addresses.map(hasEmail))).limit(1);
+      throw new SignInError(taken.length ? "email_taken" : "not_invited");
     }
   }
   if (!user.active) throw new SignInError("inactive");

@@ -5,10 +5,11 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 process.env.PGLITE_DATA_DIR = "memory://";
 delete process.env.DATABASE_URL;
 delete process.env.SEED_DEMO_DATA;
-for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED"]) delete process.env[name];
+for (const name of ["BASIC_AUTH_USER", "BASIC_AUTH_PASSWORD", "MCP_TOKEN", "MCP_READ_TOKEN", "MCP_ALLOWED_ORIGINS", "MCP_ENABLED", "ADMIN_EMAIL", "ADMIN_PASSWORD", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_ALLOWED_DOMAINS", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"]) delete process.env[name];
 
 const { getDb } = await import("../src/lib/db/client");
 const { handleMcpRequest, recheck } = await import("../src/lib/mcp/http");
+const { handleMetadataRequest } = await import("../src/lib/mcp/oauth");
 const { createToken, revokeToken } = await import("../src/lib/auth/tokens");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
@@ -458,6 +459,36 @@ describe("MCP server", () => {
       for (const name of ["authorization", "mcp-protocol-version", "mcp-method", "mcp-name"]) assert.ok(res.headers.get("access-control-allow-headers")!.includes(name));
       assert.equal((await post({ origin: "https://tools.example.com" })).status, 401);
       assert.equal((await post(bearer("rw"))).headers.get("access-control-allow-origin"), "*");
+    });
+
+    it("works with Google as without single sign-on", async (t) => {
+      t.mock.method(globalThis, "fetch", () => assert.fail("Google is not asked"));
+      const { token } = await createToken(await getDb(), { name: "Google", role: "viewer" }, SYSTEM);
+      const jwt = `${Buffer.from('{"alg":"RS256","kid":"k1"}').toString("base64url")}.${Buffer.from(JSON.stringify({ iss: "https://accounts.google.com", sub: "ada", aud: URL_, exp: 9e9 })).toString("base64url")}.c2ln`;
+      const answers = async (login: Record<string, string>) => {
+        const variables = { ...login, ADMIN_EMAIL: "root@example.com", ADMIN_PASSWORD: "correct horse", MCP_TOKEN: "rw", BASIC_AUTH_PASSWORD: "pw", MCP_OAUTH_SCOPES: "openid" };
+        Object.assign(process.env, variables);
+        try {
+          const refused = [];
+          for (const headers of [{}, bearer("ya29.opaque"), bearer(jwt), bearer("hea_unknown")]) {
+            const res = await post(headers);
+            refused.push([res.status, res.headers.get("www-authenticate"), await res.text()]);
+          }
+          const document = await handleMetadataRequest(new Request("http://localhost:3000/.well-known/oauth-protected-resource/api/mcp"));
+          const accepted = [];
+          for (const headers of [bearer("rw"), bearer(token), basic("admin", "pw")]) accepted.push((await toolNames(await post(headers))).length);
+          return { refused, document: [document.status, await document.text()], accepted };
+        } finally {
+          for (const name of Object.keys(variables)) delete process.env[name];
+        }
+      };
+      const without = await answers({});
+      assert.deepEqual(without.refused.map(([status]) => status), [401, 401, 401, 401]);
+      assert.deepEqual([without.refused[0][1], without.refused[1][1]], ['Bearer realm="HorizonEA MCP"', 'Bearer realm="HorizonEA MCP", error="invalid_token"']);
+      assert.equal(without.document[0], 404);
+      assert.ok(without.accepted.every((tools) => tools > 0));
+      assert.deepEqual(await answers({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", GOOGLE_ALLOWED_DOMAINS: "example.com" }), without);
+      assert.deepEqual(await answers({ OIDC_ISSUER: "https://accounts.google.com", OIDC_CLIENT_ID: "x", OIDC_CLIENT_SECRET: "y" }), without);
     });
 
     it("can be switched off", async () => {

@@ -18,6 +18,7 @@ test("nothing is visible without a login", async ({ page, request }) => {
   await page.goto("/landscape?color=risk");
   await expect(page.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Sign in with Google" })).toHaveAttribute("href", "/api/auth/oidc?next=%2Flandscape%3Fcolor%3Drisk");
   await expectAccessible(page);
 
   await signIn(page, { ...ADMIN, password: "wrong password" });

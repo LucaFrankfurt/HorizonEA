@@ -6,7 +6,7 @@ import type { Principal } from "../auth/principal";
 import { tokenPrincipal } from "../auth/tokens";
 import { safeEqual, sharedLogin } from "../credentials";
 import { getDb } from "../db/client";
-import { accountFromAccessToken, mcpScopes, metadataUrl } from "./oauth";
+import { accountFromAccessToken, mcpProvider, mcpScopes, metadataUrl } from "./oauth";
 
 const refuse = (status: number, message: string, headers: Record<string, string> = {}) =>
   Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status, headers: { "Cache-Control": "no-store", ...headers } });
@@ -27,7 +27,7 @@ function allowedOrigins() {
  * - `Authorization: Bearer <MCP_READ_TOKEN>` → read-only
  * - `Authorization: Bearer <MCP_TOKEN>`      → read and write
  * - `Authorization: Bearer hea_…`            → role of the API token
- * - `Authorization: Bearer <access token>`   → role of the account, when single sign-on is set up
+ * - `Authorization: Bearer <access token>`   → role of the account, with single sign-on (not with Google)
  * - `Authorization: Basic …` (shared login)  → read and write, like the REST API
  * - no credential configured at all          → open, like the rest of the app
  *
@@ -40,7 +40,7 @@ export async function authorizeMcp(request: Request): Promise<Principal | Respon
   const principal = (name: string, role: Principal["role"]): Principal => ({ id: null, name, role, source: "mcp" });
   const { MCP_TOKEN: writeToken, MCP_READ_TOKEN: readToken } = process.env;
   const settings = authSettings();
-  const oidc = settings.mode === "accounts" ? settings.oidc : undefined;
+  const oidc = mcpProvider();
 
   /** Where to sign in, for clients that can do it themselves (RFC 9728). */
   const challenge = (error?: string) => ({

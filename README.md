@@ -46,7 +46,7 @@
 | **Landscape map** | React Flow dependency graph with auto-layout (data-flow or domain lanes), filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers, neighbourhood or [impact](#impact-analysis) highlighting and a details panel. |
 | **Transformations** | Drag-and-drop **Kanban board** (Backlog / In Progress / Blocked / Completed), **roadmap timeline** with phases and milestones, and initiative pages with As-Is → To-Be mappings (applications *and* technologies), strategy (Rehost, Replatform, Refactor, Replace, Retire, Retain), budget, effort, risk notes, and run costs before and after with the payback time. [Completing an initiative](#completing-an-initiative) carries its result over into the current landscape. |
 | **Capabilities** | [Business capability map](#capabilities) with any number of levels: which applications support what the business does, where support is missing, duplicated or at risk. |
-| **Users and roles** | [Single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
+| **Users and roles** | [Sign in with Google](#sign-in-with-google), [single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
 | **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 42 tools, resources, prompts, sign-in through your identity provider, access by role. |
@@ -157,7 +157,7 @@ docker run -d -p 3000:3000 -v horizon-data:/app/data -e ADMIN_EMAIL=you@example.
 2. Coolify reads the compose file and fills in the **Environment Variables** tab:
    - `SERVICE_PASSWORD_POSTGRES` – generated database password (the database is only reachable from the app container).
    - `SERVICE_PASSWORD_LOGIN` – generated password for one shared login with all rights. The user name is `admin` (change it with `BASIC_AUTH_USER`).
-   - For user accounts instead, add `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or `APP_URL` and the `OIDC_…` variables for [single sign-on](#users-and-sign-in). The shared login then keeps working for scripts only.
+   - For user accounts instead, add `ADMIN_EMAIL` and `ADMIN_PASSWORD`, or `APP_URL` and the variables for [Google](#sign-in-with-google) or another [single sign-on](#users-and-sign-in). The shared login then keeps working for scripts only.
    - `SERVICE_PASSWORD_MCP` – generated read-write token for the [MCP endpoint](#mcp-server). Add `MCP_READ_TOKEN` yourself if you want a read-only one.
    - `SEED_DEMO_DATA` (default `true`), `ALLOW_DEMO_RESET` and `ALLOW_REPLACE_IMPORT` (default `false`; an instance deployed earlier may still have `ALLOW_DEMO_RESET=true` stored), `NEXT_PUBLIC_CURRENCY` (default `EUR`).
 3. Domain: `SERVICE_URL_APP_3000` tells Coolify to route the resource's domain to port 3000 of the `app` service. With a wildcard domain configured, Coolify generates one; otherwise enter your own for the `app` service including the internal port, e.g. `https://ea.example.com:3000`. Visitors still use normal HTTPS.
@@ -171,7 +171,8 @@ What protects an instance follows from its settings:
 
 | Settings | Result |
 | --- | --- |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | **Single sign-on** with any OpenID Connect provider (Entra ID, Keycloak, Google, …) and an account for each person |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | **[Sign in with Google](#sign-in-with-google)** and an account for each person you let in |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | **Single sign-on** with any other OpenID Connect provider (Entra ID, Keycloak, …) and an account for each person |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | **Local accounts**: the first admin is created once and adds the others. Can be combined with single sign-on |
 | `BASIC_AUTH_PASSWORD` alone | One **shared login** with all rights. Next to accounts it keeps working for scripts |
 | none of them | Development: open. Production: a page that explains what to set, and `503` from the API, unless `AUTH_DISABLED=true` |
@@ -184,6 +185,8 @@ What protects an instance follows from its settings:
 
 **Single sign-on**: register HorizonEA at your provider with the redirect URI `https://ea.example.com/api/auth/oidc/callback` and set `APP_URL=https://ea.example.com`. New people start as `OIDC_DEFAULT_ROLE` (viewer). To take roles from the provider, name the claim, e.g. `OIDC_ROLE_CLAIM=groups`, `OIDC_ADMIN_VALUES=ea-admins`, `OIDC_EDITOR_VALUES=ea-editors`. For the first admin without such a claim, set `ADMIN_EMAIL` to that person's address. An existing account is linked by e-mail only if the provider confirms the address (`email_verified`). Some, such as Entra ID, do not send that: if your organisation alone decides which addresses exist there (a single Entra tenant, not a multi-tenant or public provider), set `OIDC_TRUST_EMAIL=true`. Anybody who can choose their own address could take over an account otherwise. If the first admin cannot get in, add `ADMIN_PASSWORD` and sign in with it.
 
+An account stays linked to the provider it was first used with. Before you change the provider, give an admin a password: that admin then deletes the other accounts and adds them again.
+
 **Users** (Settings → Users): add people, change roles, set passwords, deactivate. Changes count from the next request. The last active admin cannot be removed. A session ends after 7 days without a visit and after 30 days in any case.
 
 **API tokens** (Settings → API tokens) are for scripts and AI assistants, with a role and an optional end date. A token is shown once:
@@ -191,6 +194,30 @@ What protects an instance follows from its settings:
 ```bash
 curl -H "Authorization: Bearer hea_…" https://ea.example.com/api/applications
 ```
+
+### Sign in with Google
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/auth/overview), create or choose a project and set up the **OAuth consent screen** (“Google Auth Platform”): a name, a contact address, and the audience. *Internal* admits only your own Google Workspace. With *External*, publish the app afterwards: while it is in testing, only listed test users can sign in. HorizonEA asks for name and e-mail address only, so Google does not have to verify it.
+2. Under **Clients**, create a client of the type **Web application** with the authorised redirect URI `https://<your address>/api/auth/oidc/callback`.
+3. Set these variables and restart:
+
+```bash
+APP_URL=https://ea.example.com
+GOOGLE_CLIENT_ID=….apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=…
+# Your Gmail or Google Workspace address: the first admin, while there is no account yet
+ADMIN_EMAIL=you@example.com
+# Optional: everybody from these Google Workspace domains may sign in
+GOOGLE_ALLOWED_DOMAINS=example.com
+```
+
+Everybody can have a Google account, so signing in with one is not enough to get in:
+
+- **People you add** under Settings → Users, without a password, get in with the role you gave them. So does everybody who already has a local account with their Google address.
+- **Everybody from a Google Workspace** in `GOOGLE_ALLOWED_DOMAINS` gets an account at the first sign-in, with the role `OIDC_DEFAULT_ROLE` (viewer). What counts is the domain that Google names for the account, not the text of the e-mail address. Subdomains are domains of their own, and `gmail.com` has no effect.
+- **Nobody else** gets an account. Whoever has one keeps it when the domains change, until you deactivate it.
+
+Google confirms only addresses of Gmail and Google Workspace (`@gmail.com` and `@googlemail.com` are the same). A Google account with any other address is not linked to the account you added, because the address may belong to somebody else by now. Add such people with their Gmail address or give them a password. Google sends no roles, so leave `OIDC_ROLE_CLAIM` unset.
 
 ### Sign-in from an MCP client
 
@@ -200,6 +227,8 @@ With single sign-on, MCP clients such as claude.ai need only the URL `https://ea
 - The provider issues access tokens as JWT with the audience `https://ea.example.com/api/mcp`. If it uses another audience, set `MCP_OAUTH_AUDIENCE`, and `MCP_OAUTH_SCOPES` if the client has to request a certain scope.
 - The provider lets clients register automatically. Otherwise register one and enter its client ID in the connector.
 - If the access token contains no e-mail address, the person signs in to HorizonEA in the browser once before the first connection.
+
+Google does not meet them: its access tokens are meant for Google alone, and clients cannot register there. With Google, connect MCP clients with an API token.
 
 API tokens, `MCP_TOKEN`, `MCP_READ_TOKEN` and the shared login still work.
 
@@ -219,10 +248,12 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `MIGRATIONS_DIR` | `./drizzle` | Location of the SQL migrations. |
 | `APP_URL` | the forwarded host | Public address, e.g. `https://ea.example.com`. Needed for single sign-on and for MCP clients that sign in. |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | – | First admin (password: at least 8 characters), created once while there is no account; switches on user accounts. With single sign-on the password may be left out: the person then signs in with this verified address. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | – | OAuth client for [signing in with Google](#sign-in-with-google). Together they switch on user accounts. They replace the three `OIDC_…` variables below. |
+| `GOOGLE_ALLOWED_DOMAINS` | – | Comma-separated Google Workspace domains whose people get an account at the first sign-in. Unset: only people an admin has added. |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OpenID Connect provider and client. Together they switch on single sign-on and user accounts. |
-| `OIDC_SCOPES` | `openid profile email` | Scopes requested at sign-in. |
-| `OIDC_DEFAULT_ROLE` | `viewer` | Role of new accounts, and of everyone the role claim gives no role. |
-| `OIDC_TRUST_EMAIL` | `false` | `true` links people to prepared accounts by e-mail address although the provider does not confirm addresses. |
+| `OIDC_SCOPES` | `openid profile email` | Scopes requested at sign-in, also with Google. |
+| `OIDC_DEFAULT_ROLE` | `viewer` | Role of new accounts, also with Google, and of everyone the role claim gives no role. |
+| `OIDC_TRUST_EMAIL` | `false` | `true` links people to prepared accounts by e-mail address although the provider does not confirm addresses. No effect with Google. |
 | `OIDC_ROLE_CLAIM` | – | Claim that decides the role at every sign-in, by name or path, e.g. `groups` or `realm_access.roles`. Unset: admins assign roles in HorizonEA. |
 | `OIDC_ADMIN_VALUES` / `OIDC_EDITOR_VALUES` / `OIDC_VIEWER_VALUES` | `admin` / `editor` / `viewer` | Comma-separated claim values for each role. |
 | `BASIC_AUTH_PASSWORD` / `BASIC_AUTH_USER` | – / `admin` | One shared login (HTTP Basic Auth) with all rights. Next to user accounts it works for scripts only. |
@@ -613,7 +644,7 @@ Against a protected instance:
 claude mcp add --transport http horizon https://ea.example.com/api/mcp --header "Authorization: Bearer <token>"
 ```
 
-**claude.ai / Claude Desktop**: add a custom connector with the URL `https://ea.example.com/api/mcp`. The instance has to be reachable from the internet. With [single sign-on](#sign-in-from-an-mcp-client) each person signs in and works with their own role and name. Without it, add a request header `Authorization` with the value `Bearer <token>`; everyone who uses the connector then shares the token.
+**claude.ai / Claude Desktop**: add a custom connector with the URL `https://ea.example.com/api/mcp`. The instance has to be reachable from the internet. With [single sign-on](#sign-in-from-an-mcp-client) other than Google each person signs in and works with their own role and name. Without it, add a request header `Authorization` with the value `Bearer <token>`; everyone who uses the connector then shares the token.
 
 **Other clients** (most accept this form):
 
