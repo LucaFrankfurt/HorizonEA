@@ -144,7 +144,7 @@ export function CommandPalette({ pages }: { pages: { href: string; label: string
               }}
               onKeyDown={onKeyDown}
               maxLength={200}
-              placeholder="Search applications, technologies, assets…"
+              placeholder="Search applications, interfaces, data objects…"
               className="h-12 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground"
               role="combobox"
               aria-label="Search and commands"

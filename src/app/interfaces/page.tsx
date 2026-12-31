@@ -1,0 +1,29 @@
+import type { Metadata } from "next";
+import { InterfacesTable, type InterfaceTableRow } from "@/components/data-flows/interfaces-table";
+import { FLOW_TABS } from "@/components/data-flows/tabs";
+import { PageHeader, SubNav } from "@/components/layout/page-header";
+import { carriedObjects } from "@/lib/data-flows";
+import { loadComparison } from "@/lib/data/flows";
+import { loadModel } from "@/lib/data/model";
+import { applicationOptions } from "@/lib/data/options";
+
+export const metadata: Metadata = { title: "Interfaces" };
+
+export default async function InterfacesPage() {
+  const model = await loadModel();
+  const { interfaces: evidence } = await loadComparison(model);
+  const nameOf = new Map(model.applications.map((a) => [a.id, a.name]));
+  const carried = carriedObjects(model);
+  const rows: InterfaceTableRow[] = model.interfaces.map((i) => {
+    const { status, calls } = evidence.get(i.id)!;
+    return { ...i, sourceName: nameOf.get(i.sourceApplicationId)!, targetName: nameOf.get(i.targetApplicationId)!, objects: carried.get(i.id) ?? [], status, calls };
+  });
+  return (
+    <>
+      <PageHeader title="Data flows" description="Which application exchanges what with which other one, and whether the calls really happen.">
+        <SubNav items={FLOW_TABS} active="/interfaces" />
+      </PageHeader>
+      <InterfacesTable rows={rows} applications={applicationOptions(model.applications)} dataObjects={model.dataObjects.map((o) => o.name)} />
+    </>
+  );
+}

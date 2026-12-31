@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IMPORT_ORDER, RESOURCES } from "../api/resources";
 import { DELTA_META } from "../delta";
-import { STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
+import { CLASSIFICATION_DESCRIPTIONS, STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
 import { CRITICALITY_FACTOR, EOL_STATUS_META, SEVERITY_WEIGHT } from "../risk";
 import { createSchema } from "./schemas";
 
@@ -49,6 +49,14 @@ export function dataModelGuide(): string {
     "## Impact",
     "",
     "analyze_impact follows who depends on whom over any number of steps. The caller of a Synchronous API depends on the called application. For every other integration pattern the receiver depends on the sender; with a Database Integration the owner of the database may depend on the reader as well. A bidirectional interface makes both sides depend on each other. Applications depend on their technologies and on the assets they run on, assets on their platform. The As-Is and the To-Be landscape are analysed separately, and retired applications are left out.",
+    "",
+    "## Data flows",
+    "",
+    "An interface is one record with three views, all returned by get_interface. What flows: the data objects linked to it, each with a direction of its own, because source and target of a Synchronous API are caller and called, not the way of the data. How it runs: worked out from connections and links to IT assets, never entered. What was seen: calls and addresses the connections have found; a missing call is a hint and no proof.",
+    "",
+    "A data object is business information such as Customer or Invoice, not a table or a file. Reuse an existing one instead of adding a variant of its name. The applications with the hosting model SaaS count as outside: list_data_objects names them as externalRecipients.",
+    "",
+    ...list(CLASSIFICATION_DESCRIPTIONS),
     "",
     "## Delta",
     "",

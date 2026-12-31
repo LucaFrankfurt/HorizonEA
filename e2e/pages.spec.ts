@@ -3,6 +3,8 @@ import { expect, expectAccessible, test } from "./fixtures";
 const PAGES: [path: string, heading: string][] = [
   ["/", "Executive Dashboard"],
   ["/applications", "Applications"],
+  ["/interfaces", "Data flows"],
+  ["/data-objects", "Data flows"],
   ["/technologies", "Technologies & EOL"],
   ["/technologies/timeline", "Technologies & EOL"],
   ["/assets", "IT Assets"],

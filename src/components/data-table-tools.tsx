@@ -1,10 +1,12 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Search } from "lucide-react";
 import { useMemo } from "react";
+import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { TH } from "@/components/ui/table";
 import { useUrlState } from "@/components/url-state";
+import { todayISO } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 export type SortDir = "asc" | "desc";
@@ -55,6 +57,25 @@ export function SortableTH({
         <Icon className={cn("size-3", !active && "opacity-40")} />
       </button>
     </TH>
+  );
+}
+
+/** Downloads what the table shows, in its order. */
+export function CsvButton({ name, rows }: { name: string; rows: Record<string, unknown>[] }) {
+  async function download() {
+    const { toCsv } = await import("@/lib/csv"); // only now: its parser is large
+    // The mark at the beginning tells spreadsheets the encoding.
+    const url = URL.createObjectURL(new Blob([`\uFEFF${toCsv(Object.keys(rows[0]), rows)}`], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${name}-${todayISO()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+  return (
+    <Button variant="outline" onClick={download} disabled={!rows.length} title="Download the rows shown here as a spreadsheet">
+      <Download /> CSV
+    </Button>
   );
 }
 

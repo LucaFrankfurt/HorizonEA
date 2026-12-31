@@ -51,7 +51,7 @@
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 50 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 52 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -632,7 +632,7 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Application ↔ capability | `GET/POST /api/application-capabilities` · `…/:id` |
 | Run costs | `GET/POST /api/application-costs` · `…/:id` |
 | Data objects | `GET/POST /api/data-objects` · `…/:id` |
-| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` |
+| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) |
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
@@ -725,8 +725,8 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Tools | |
 | --- | --- |
 | Overview and analysis | `get_portfolio_summary`, `search`, `get_eol_report`, `get_risk_report`, `compare_states`, `analyze_impact` |
-| Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_capabilities`, `list_initiatives` |
-| Details | `get_application`, `get_technology`, `get_asset`, `get_initiative` |
+| Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_data_objects`, `list_capabilities`, `list_initiatives` |
+| Details | `get_application`, `get_technology`, `get_asset`, `get_interface`, `get_initiative` |
 | Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
 | Connections to Coolify and GitHub (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`). Access tokens can only be entered in the app |

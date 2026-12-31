@@ -85,3 +85,10 @@ export const STANDARDIZATION_DESCRIPTIONS: Record<StandardizationStatus, string>
   Sunset: "Being phased out; migration plan required",
   Prohibited: "Must not be used; remediation required",
 };
+
+export const CLASSIFICATION_DESCRIPTIONS: Record<DataClassification, string> = {
+  Public: "Anybody may know it",
+  Internal: "For everybody in the organisation",
+  Confidential: "Only for those who need it for their work",
+  Restricted: "Only for named people; does serious harm if it gets out",
+};

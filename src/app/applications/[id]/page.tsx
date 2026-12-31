@@ -28,6 +28,7 @@ import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { carriedObjects } from "@/lib/data-flows";
 import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
@@ -70,12 +71,13 @@ export default async function ApplicationDetailPage({ params }: Props) {
   const assetLinks = model.applicationAssets
     .filter((l) => l.applicationId === app.id)
     .map((l) => ({ link: l, asset: assetById.get(l.assetId)! }));
+  const carried = carriedObjects(model);
   const interfaces: InterfaceRow[] = model.interfaces
     .filter((i) => i.sourceApplicationId === app.id || i.targetApplicationId === app.id)
     .map((i) => {
       const outbound = i.sourceApplicationId === app.id;
       const partnerId = outbound ? i.targetApplicationId : i.sourceApplicationId;
-      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown" };
+      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown", objects: carried.get(i.id) ?? [] };
     });
   const initiativeById = new Map(model.initiatives.map((i) => [i.id, i]));
   const transformations = model.initiativeItems

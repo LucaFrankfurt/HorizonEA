@@ -20,7 +20,7 @@ import {
 import { api } from "@/lib/client-api";
 
 /** Architecture records stay in the change history; accounts, tokens and webhooks do not. */
-const isRecord = (url: string) => /^\/api\/(applications|technologies|assets|interfaces|initiatives|capabilities|(application|initiative)-[a-z]+)\//.test(url);
+const isRecord = (url: string) => /^\/api\/(applications|technologies|assets|interfaces|initiatives|capabilities|data-objects|(application|initiative|interface)-[a-z-]+)\//.test(url);
 
 /** Confirmed DELETE against `url`; redirects to `redirectTo` or refreshes the current page. Hidden from people who may only read. */
 export function DeleteButton({
