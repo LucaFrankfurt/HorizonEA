@@ -1,6 +1,6 @@
 import { ENVIRONMENTS, type ArchitectureState, type Environment } from "./domain";
 import type { PortfolioModel } from "./risk";
-import { keepsData, pathsOf, type Deployment } from "./runtime";
+import { calledAt, keepsData, pathsOf, type Deployment } from "./runtime";
 
 /**
  * Where things run, with names instead of ids: for the page of an application
@@ -30,8 +30,8 @@ export interface OtherEnd {
   state: ArchitectureState;
   partner: Named & { hostingModel: string };
   via: Named | null;
-  /** Empty when nothing is known, or when it runs elsewhere. */
-  places: Place[];
+  /** Empty when nothing is known, or when it runs elsewhere. `calledAt` are the addresses this interface uses there; whoever only calls has none. */
+  places: (Place & { calledAt: string[] })[];
   /** The other end answers: of several places it is only one of them. */
   answers: boolean;
   /** Environments in which it does run, when this one is not among them. */
@@ -102,7 +102,7 @@ export function runtimeOf(model: Model, deployments: Deployment[], applicationId
           state: joined(taken.map((path) => path.state)),
           partner,
           via: application(iface.viaApplicationId),
-          places: [...places].map(([there, states]) => ({ ...place(there), state: joined(states) })).sort(byImportance),
+          places: [...places].map(([there, states]) => ({ ...place(there), state: joined(states), calledAt: calledAt(iface, { from: outbound ? null : there, to: outbound ? there : null }) })).sort(byImportance),
           answers: outbound !== (iface.integrationPattern === "Database Integration"),
           elsewhere: places.size ? [] : ENVIRONMENTS.filter((e) => deployments.some((d) => d.applicationId === partner.id && d.environment === e)),
         },

@@ -6,7 +6,7 @@ import { landscapeData, type LandscapeData, type MapApp, type MapInterface } fro
 import { curve, labelSize, placeLabels, ports, svgPath, type Box, type Point, type Size } from "../src/components/landscape/layout";
 import { labelOf, logicalGraph, type LogicalFilters } from "../src/components/landscape/logical";
 import { logicalLayout } from "../src/components/landscape/logical-layout";
-import { edgeLabel, environmentsOf, INTERNET, isPublic, physicalGraph, titleOf, type PhysicalGraph } from "../src/components/landscape/physical";
+import { edgeLabel, environmentsOf, INTERNET, physicalGraph, titleOf, type PhysicalGraph } from "../src/components/landscape/physical";
 import { physicalLayout } from "../src/components/landscape/physical-layout";
 import type { LoadedModel } from "../src/lib/data/portfolio";
 import type { ViewMode } from "../src/lib/delta";
@@ -351,9 +351,16 @@ describe("the physical view", () => {
     assert.deepEqual(placed(show(source)), { "web-1": "shop", "Server not known": "erp" });
   });
 
-  it("knows public addresses", () => {
-    for (const address of ["shop.example.com", "https://shop.example.com:8443/path", "app.10.1.2.3.sslip.io", "8.8.8.8", "8.8.8.8:80"]) assert.ok(isPublic(address), address);
-    for (const address of ["db.internal:5432", "postgres", "localhost:3000", "10.0.0.5", "http://192.168.1.10:8080", "172.20.0.3", "printer.local", "100.64.0.1", ""]) assert.ok(!isPublic(address), address);
+  it("names the address that is called, whatever way the data goes", () => {
+    const reached = (more: Partial<MapInterface>) => {
+      const deployments = [runs("shop", "web-1", { addresses: ["shop.example.com", "shop.internal:5432"] }), runs("erp", "web-2", { addresses: ["https://erp.example.com"] }), runs("broker", "db-1", { addresses: ["broker.internal:9092"] })];
+      const { edges } = show(data({ apps: [app("shop"), app("erp"), app("broker")], assets: servers, interfaces: [iface("i", "shop", "erp", more)], deployments }));
+      return edges.flatMap((e) => e.reasons.flatMap((r) => (r.kind === "interface" ? [`${e.id.replace(/@[^>]*/g, "")} ${r.addresses.join()} ${r.protocol}`] : []))).sort();
+    };
+    assert.deepEqual(reached({ protocol: null }), ["shop>erp https://erp.example.com https"]);
+    assert.deepEqual(reached({ protocol: null, integrationPattern: "Database Integration" }), ["shop>erp shop.internal:5432 null"], "the reader calls the database, not the website");
+    assert.deepEqual(reached({ protocol: null, integrationPattern: "Event Streaming", viaApplicationId: "broker" }), ["broker>erp  null", "shop>broker broker.internal:9092 null"], "the target fetches from the broker");
+    assert.deepEqual(reached({ protocol: null, integrationPattern: "Event Streaming", viaApplicationId: "gone" }), ["shop>erp https://erp.example.com https"]);
   });
 });
 

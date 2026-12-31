@@ -55,6 +55,8 @@ test("a data object is created on the page of an interface, in the direction of 
   await expectAccessible(page);
 
   await page.getByRole("button", { name: "Remove E2E Invoice from this interface" }).click();
+  await page.mouse.move(0, 0); // off the button, which is checked in its normal colours
+  await expectAccessible(page);
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("No data objects yet")).toBeVisible();
 });
@@ -69,12 +71,12 @@ test("the page of an interface shows how it runs in the chosen architecture stat
   await page.reload();
   const prod = page.getByRole("region", { name: "Prod" });
   await page.getByRole("radio", { name: /As-Is/ }).click();
-  await expect(prod.getByRole("listitem")).toHaveText([/E2E Shop.*not known to run in Prod/, /E2E Mailing.*stands in front of E2E Billing/, /billing\.e2e\.example/, /E2E Billing.*on e2e-old, Berlin/]);
+  await expect(prod.getByRole("listitem")).toHaveText([/E2E Shop.*Not recorded where it runs/, /E2E Mailing.*Stands in front of E2E Billing/, /^billing\.e2e\.example/, /E2E Billing.*On e2e-old, Berlin/]);
   await page.getByRole("radio", { name: /To-Be/ }).click();
-  await expect(prod.getByRole("listitem")).toHaveText([/E2E Shop/, /E2E Billing.*on e2e-new, Paris/]);
+  await expect(prod.getByRole("listitem")).toHaveText([/E2E Shop/, /E2E Billing.*On e2e-new, Paris/]);
   // The move from one server to the other is no doubt about where it runs.
   await page.getByRole("radio", { name: /Delta/ }).click();
-  await expect(prod.getByText(/on e2e-(old, BerlinAs-Is|new, ParisTo-Be)/)).toHaveCount(2);
+  await expect(prod.getByText(/On e2e-(old, BerlinLeaves \(As-Is\)|new, ParisPlanned \(To-Be\))/)).toHaveCount(2);
   await expect(page.getByText("Possible")).toHaveCount(0);
   await page.getByRole("radio", { name: /To-Be/ }).click();
 

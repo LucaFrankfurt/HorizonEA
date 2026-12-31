@@ -28,7 +28,7 @@ function Explanation({ iface, evidence: { status }, caller: { name: caller, host
   if (status === "configured") return <>An address for this interface is set, but no call was recorded. It may be called rarely, or {caller} sends no traces.</>;
   if (status === "not seen") return <>{caller} sends traces, but none of them shows this call. That is a hint and no proof: the call may be rare, or its library leaves no trace. Ask the owner before you remove it.</>;
   if (iface.architectureState === "To-Be") return <>This interface is planned (To-Be), so there is nothing to see yet.</>;
-  if (hostingModel === "SaaS") return <>{caller} is a service outside (SaaS), so its calls do not show up in the traces of your own applications.</>;
+  if (hostingModel === "SaaS") return <>{caller} is an external service (SaaS), so its calls do not show up in the traces of your own applications.</>;
   return (
     <>
       Nothing that could have seen it is connected. To compare it with real calls, connect Grafana or Coolify under {CONNECTIONS} and say there which item is {caller}.

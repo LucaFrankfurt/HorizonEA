@@ -4,7 +4,8 @@ import type { ItemKind } from "../src/lib/connections/types";
 import type { ApplicationAsset } from "../src/lib/db/schema";
 import type { ArchitectureState, Environment, HostingModel, IntegrationPattern } from "../src/lib/domain";
 import type { PortfolioModel } from "../src/lib/risk";
-import { deploymentsOf, environmentOf, pathsOf, type Deployment, type RuntimeItem } from "../src/lib/runtime";
+import { addressText, bareAddress, isPublic, shortAddress } from "../src/lib/place-addresses";
+import { calledAt, deploymentsOf, environmentOf, pathsOf, type Deployment, type RuntimeItem } from "../src/lib/runtime";
 import { placesOn, runtimeOf } from "../src/lib/runtime-view";
 
 type Row<K extends keyof PortfolioModel> = PortfolioModel[K][number];
@@ -32,6 +33,32 @@ const iface = (id: string, sourceApplicationId: string, targetApplicationId: str
   row<Row<"interfaces">>({ id, name: id, sourceApplicationId, targetApplicationId, viaApplicationId: null, integrationPattern: "Synchronous API", direction: "Unidirectional", architectureState: "Both", ...more });
 const paths = (interfaces: Row<"interfaces">[], places: Deployment[]) =>
   pathsOf({ interfaces }, places).map((p) => `${p.environment}: ${text(p.from)} → ${text(p.to)}${p.state === "Both" ? "" : ` [${p.state}]`}${p.certain ? "" : "?"}`);
+
+describe("addresses", () => {
+  it("are shortened the same way everywhere, and only what is not encrypted keeps its scheme", () => {
+    assert.deepEqual(["https://shop.example.com/", "http://shop.example.com", "shop.example.com/admin", "db.internal:5432", "ftp://files.example.com"].map(shortAddress), ["shop.example.com", "http://shop.example.com", "shop.example.com/admin", "db.internal:5432", "ftp://files.example.com"]);
+    assert.equal(bareAddress("HTTPS://Shop.example.com/"), bareAddress("shop.example.com"));
+    assert.deepEqual([addressText([]), addressText(["https://a.example", "b.example"]), addressText(["a", "b", "c", "d", "e"]), addressText(["a", "b"], 1)], ["", "a.example, b.example", "a, b, c and 2 more", "a and 1 more"]);
+  });
+
+  it("knows public ones", () => {
+    for (const address of ["shop.example.com", "https://shop.example.com:8443/path", "app.10.1.2.3.sslip.io", "8.8.8.8", "8.8.8.8:80"]) assert.ok(isPublic(address), address);
+    for (const address of ["db.internal:5432", "postgres", "localhost:3000", "10.0.0.5", "http://192.168.1.10:8080", "172.20.0.3", "printer.local", "100.64.0.1", ""]) assert.ok(!isPublic(address), address);
+  });
+
+  it("belong to an interface only where its calls arrive", () => {
+    const at = (integrationPattern: IntegrationPattern, viaApplicationId: string | null, from: string[], to: string[], role: string | null = null) => calledAt({ integrationPattern, viaApplicationId }, { from: { addresses: from, role }, to: { addresses: to } }).join();
+    assert.equal(at("Synchronous API", null, ["shop.example.com"], ["erp.example.com"]), "erp.example.com");
+    assert.equal(at("Synchronous API", "gateway", [], ["erp.example.com"]), "erp.example.com", "a gateway calls the target");
+    assert.equal(at("Event Streaming", "broker", [], ["erp.example.com"]), "", "the target fetches it from the broker");
+    assert.equal(at("Event Streaming", null, [], ["erp.example.com"]), "erp.example.com");
+    // The reader calls the owner of the database, and not under its website.
+    const found = ["shop.example.com", "https://shop.example.com", "shop.example.com:5432", "postgres://db.example.com"];
+    assert.equal(at("Database Integration", null, found, ["erp.example.com"]), "shop.example.com:5432,postgres://db.example.com");
+    assert.equal(at("Database Integration", null, ["db.example.com", "https://db.example.com"], [], "Database"), "db.example.com", "of a database itself it is no website");
+    assert.deepEqual(calledAt({ integrationPattern: "Database Integration", viaApplicationId: null }, { from: null, to: null }), []);
+  });
+});
 
 describe("the environment of what a connection finds", () => {
   const of = (name: string, project?: string) => environmentOf({ name, snapshot: { facts: project ? { Project: project } : {}, technologies: [], unresolved: [], runsOn: [] } });
@@ -231,6 +258,11 @@ describe("how an application runs", () => {
   it("knows whether one of several places answers, or all of them call", () => {
     const answers = (source: string, target: string, integrationPattern: IntegrationPattern) => runtimeOf(model([iface("a", source, target, { integrationPattern })]), deployments([link("shop", "web")]), "shop")[0].otherEnds[0].answers;
     assert.deepEqual([answers("shop", "erp", "Synchronous API"), answers("erp", "shop", "Synchronous API"), answers("shop", "erp", "Database Integration"), answers("erp", "shop", "Database Integration")], [true, false, false, true]);
+  });
+
+  it("names the address the interface uses at the other end, not where a caller is reached itself", () => {
+    const addresses = (iface_: Row<"interfaces">) => runtimeOf(model([iface_]), deployments([link("shop", "web"), link("erp", "data", { address: "https://erp.example.com" })]), "shop")[0].otherEnds[0].places[0].calledAt;
+    assert.deepEqual([addresses(iface("a", "shop", "erp")), addresses(iface("b", "erp", "shop"))], [["https://erp.example.com"], []]);
   });
 
   it("is shown on the asset as well", () => {

@@ -1,6 +1,7 @@
 import type { LoadedItem } from "./connections/store";
 import type { ConnectionItem, Interface } from "./db/schema";
 import type { ArchitectureState, Environment } from "./domain";
+import { bareAddress, isWebsite, schemeOf } from "./place-addresses";
 import type { PortfolioModel } from "./risk";
 
 /**
@@ -67,9 +68,8 @@ export function environmentOf({ name, snapshot }: Pick<ConnectionItem, "name" | 
 const RUNS: ReadonlySet<string> = new Set(["application", "service", "database"]);
 const listed = (text: string | undefined) => text?.split(", ").filter(Boolean) ?? [];
 const unique = <T>(values: T[]) => [...new Set(values)];
-const bare = (address: string) => address.toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/$/, "");
 /** "https://shop.example.com/" and "shop.example.com" are the same address; the first one is kept. */
-const uniqueAddresses = (addresses: string[]) => addresses.filter((address, i) => addresses.findIndex((other) => bare(other) === bare(address)) === i);
+const uniqueAddresses = (addresses: string[]) => addresses.filter((address, i) => addresses.findIndex((other) => bareAddress(other) === bareAddress(address)) === i);
 
 /** Role of the links a connection adds. It says nothing about a place that the place itself does not. */
 export const FOUND_ROLE = "Runs here";
@@ -146,6 +146,19 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
     }
   }
   return [...places.values()].flat();
+}
+
+type Way = Pick<Interface, "integrationPattern" | "viaApplicationId">;
+
+/** Whether others open the connection to the target. A broker keeps the data until the target fetches it, and a database is asked by its reader. */
+export const callsTarget = ({ integrationPattern, viaApplicationId }: Way) =>
+  integrationPattern !== "Database Integration" && !(viaApplicationId && (integrationPattern === "Asynchronous Messaging" || integrationPattern === "Event Streaming"));
+
+/** The addresses at which the calls of an interface arrive on this way. The website of an application is not where its database answers. */
+export function calledAt(iface: Way, { from, to }: { from: Pick<Deployment, "addresses" | "role"> | null; to: Pick<Deployment, "addresses"> | null }): string[] {
+  if (iface.integrationPattern !== "Database Integration") return callsTarget(iface) ? (to?.addresses ?? []) : [];
+  // Somebody who enters the place of a database means its own address, even if it looks like a website.
+  return from?.addresses.filter((address) => !isWebsite(address) || (keepsData(from) && !schemeOf(address))) ?? [];
 }
 
 /**

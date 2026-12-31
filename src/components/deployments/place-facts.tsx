@@ -1,12 +1,20 @@
 import Link from "next/link";
 import { Fragment } from "react";
 import { Badge } from "@/components/ui/badge";
+import type { Environment } from "@/lib/domain";
+import { addressText } from "@/lib/place-addresses";
 import type { Place } from "@/lib/runtime-view";
+import { listNames } from "@/lib/utils";
 
-/** More domains than this say nothing new about how an application is reached. */
-const MAX_ADDRESSES = 3;
+/** The words for places, the same on the pages of applications, IT assets and interfaces and on the map. */
+export const UNLINKED_SERVER = "a server that is not linked to an IT asset yet";
+export const EXTERNAL = "External service, run by its vendor (SaaS)";
+export const placeSource = ({ found }: Pick<Place, "found">) => (found ? "Found by a connection" : "Entered by hand");
 
-/** "Reached at shop.example.com through Edge CDN and Traefik 3.8.3", or nothing when nobody knows. */
+/** Of an application without a place in this environment. */
+export const elsewhereText = (environments: Environment[]) => (environments.length ? `Only known in ${listNames(environments)}` : "Not recorded where it runs");
+
+/** "Reached at shop.example.com through Edge CDN, then Traefik 3.8.3", or nothing when nobody knows. */
 export function PlaceRoute({ place: { addresses, entry, proxy } }: { place: Place }) {
   if (!addresses.length && !entry) return null;
   const through = [
@@ -24,8 +32,9 @@ export function PlaceRoute({ place: { addresses, entry, proxy } }: { place: Plac
       {addresses.length > 0 && (
         <>
           {" at "}
-          <span className="font-medium text-foreground">{addresses.slice(0, MAX_ADDRESSES).join(", ")}</span>
-          {addresses.length > MAX_ADDRESSES && <span title={addresses.slice(MAX_ADDRESSES).join(", ")}> and {addresses.length - MAX_ADDRESSES} more</span>}
+          <span className="font-medium text-foreground" title={addresses.join("\n")}>
+            {addressText(addresses)}
+          </span>
         </>
       )}
       {through.map((step, i) => (
@@ -51,5 +60,3 @@ export function PlaceState({ state }: Pick<Place, "state">) {
     </Badge>
   );
 }
-
-export const placeSource = ({ found }: Place) => (found ? "Found by a connection" : "Entered by hand");
