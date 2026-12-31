@@ -21,11 +21,11 @@ export { expect };
 
 /** WCAG 2.1 AA in both themes. */
 export async function expectAccessible(page: Page) {
-  await expect(page, "the title returns after a refresh").toHaveTitle(/HorizonEA/);
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     // A colour that is still changing, e.g. of a button the mouse has just left, would be measured halfway.
     await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
+    await expect(page, "the title returns after a refresh").toHaveTitle(/HorizonEA/);
     const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     expect(
       violations.map((v) => `${v.id}: ${v.help} (${v.nodes.length}×, e.g. ${v.nodes[0].target})`),

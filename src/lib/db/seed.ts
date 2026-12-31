@@ -193,13 +193,14 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       );
     }
 
+    // Under the names of the collections, as the history shows them.
     return {
       applications: appRows.length,
       technologies: techRows.length,
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
-      dataObjects: objectRows.length,
-      applicationCosts: costs.length,
+      "data-objects": objectRows.length,
+      "application-costs": costs.length,
       capabilities: capabilityCount,
       initiatives: seedInitiatives.length,
     };
