@@ -33,7 +33,7 @@ test.beforeEach(() => {
 });
 
 test.afterEach(async ({ request }) => {
-  for (const [path, name] of [["connections", "E2E Coolify"], ["applications", "E2E Shop"], ["applications", "E2E Shop 2"], ["assets", "e2e-server"]]) {
+  for (const [path, name] of [["connections", "E2E Coolify"], ["connections", "E2E Grafana"], ["applications", "E2E Shop"], ["applications", "E2E Shop 2"], ["applications", "E2E Pay"], ["assets", "e2e-server"], ["assets", "E2E Ledger"]]) {
     const records = (await (await request.get(`/api/${path}`)).json()) as { id: string; name: string }[];
     for (const record of records.filter((r) => r.name === name)) await request.delete(`/api/${path}/${record.id}`);
   }
@@ -47,7 +47,7 @@ test("a Coolify instance is connected, sorted out and applied", async ({ page })
   await page.getByRole("button", { name: "Connect Coolify" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name").fill("E2E Coolify");
-  await dialog.getByLabel("Address").fill(address());
+  await dialog.getByRole("textbox", { name: "Address" }).fill(address());
   await expect(dialog.getByLabel("Access token")).toHaveAttribute("type", "password");
   await expectAccessible(page);
   await dialog.getByRole("button", { name: "Connect" }).click();
@@ -232,3 +232,79 @@ for (const storage of ["with", "without"]) {
     await expect(unsaved).toHaveCount(0);
   });
 }
+
+/** The traces of one service: address → calls. */
+const CALLS = { "www.example.com": 1204, "api.e2e-pay.example": 20, "ledger.example.org": 7 };
+const traces = http.createServer((req, res) => {
+  const url = new URL(req.url!, "http://localhost");
+  const query = url.searchParams.get("q") ?? "";
+  const rows = query.startsWith("{ }") ? [["e2e-shop-web"]] : query.includes("server.address") ? [] : Object.keys(CALLS).map((host) => ["e2e-shop-web", host]);
+  const series = rows.map(([service, host]) => ({
+    labels: [{ key: "resource.service.name", value: { stringValue: service } }, ...(host ? [{ key: "span.net.peer.name", value: { stringValue: host } }] : [])],
+    samples: [{ timestampMs: "1798714800000", value: host ? CALLS[host as keyof typeof CALLS] : 1 }, { timestampMs: "1798718400000" }],
+  }));
+  const body = url.pathname === "/api/datasources" ? [{ uid: "t", type: "tempo", name: "Tempo" }] : { series };
+  res.writeHead(req.headers.authorization === `Bearer ${TOKEN}` ? 200 : 401, { "content-type": "application/json" }).end(JSON.stringify(body));
+});
+test.beforeAll(() => new Promise<void>((resolve) => void traces.listen(0, "127.0.0.1", resolve)));
+test.afterAll(() => new Promise((resolve) => traces.close(resolve)));
+
+test("calls in the traces of Grafana become interfaces when somebody says so", async ({ page, request }) => {
+  expect((await request.post("/api/applications", { data: { name: "E2E Shop", businessDomain: "Sales & CRM" } })).status()).toBe(201);
+  expect((await request.post("/api/assets", { data: { name: "E2E Ledger", assetType: "Cloud Account" } })).status()).toBe(201);
+  await page.goto("/settings/connections");
+  await page.getByRole("button", { name: "Connect Grafana" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Name").fill("E2E Grafana");
+  await dialog.getByLabel("Address").fill(`http://127.0.0.1:${(traces.address() as AddressInfo).port}/explore`);
+  await dialog.getByLabel("Access token").fill(TOKEN);
+  await dialog.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "E2E Grafana" })).toBeVisible();
+  await page.getByRole("button", { name: "Read now" }).click();
+  await expect(page.getByText("Nothing yet. Say below which application")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What will change" }), "traces change no technologies").toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await expectAccessible(page);
+
+  await page.getByRole("button", { name: "Accept the suggestion" }).click();
+  await expect(itemOf(page, "e2e-shop-web").getByLabel("Application", { exact: true })).toHaveValue("E2E Shop");
+  await itemOf(page, "www.example.com").getByText("Link", { exact: true }).click();
+  await itemOf(page, "www.example.com").getByLabel("Application or IT asset").fill("Corporate Website");
+  await itemOf(page, "ledger.example.org").getByText("Link", { exact: true }).click();
+  await itemOf(page, "ledger.example.org").getByLabel("Application or IT asset").fill("E2E Ledger");
+  await itemOf(page, "api.e2e-pay.example").getByText("Create new").click();
+  await itemOf(page, "api.e2e-pay.example").getByLabel("Name of the application").fill("E2E Pay");
+  await itemOf(page, "api.e2e-pay.example").getByLabel("Business domain").fill("Finance");
+  await page.getByRole("button", { name: "Save decisions" }).click();
+  await expect(page.getByText("4 decisions saved")).toBeVisible();
+
+  await expect(page.getByText("1,204 calls in 24 hours")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Ignore the call from E2E Shop to E2E Pay" }).click();
+  await page.getByText("1 ignored").click();
+  await page.getByRole("button", { name: "Bring back the call from E2E Shop to E2E Pay" }).click();
+  await page.getByRole("button", { name: "Add interface from E2E Shop to Corporate Website" }).click();
+  await expect(dialog.getByLabel("Integration pattern")).toHaveValue("Synchronous API");
+  await expectAccessible(page);
+  await dialog.getByLabel("Interface name").fill("");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog.getByText("Required", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Interface name").fill("E2E catalogue");
+  await dialog.getByLabel("Protocol").fill("REST");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("“E2E catalogue” added")).toBeVisible();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("button", { name: "Add all 2" }).click();
+  await expect(dialog.getByText("E2E Shop to E2E Pay (Synchronous API)")).toBeVisible();
+  await expect(dialog.getByText("E2E Shop uses E2E Ledger")).toBeVisible();
+  await dialog.getByRole("button", { name: "Add all" }).click();
+  await expect(page.getByText("Every call that was found has an interface")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+  const [shop] = await (await request.get("/api/applications?name=E2E+Shop")).json();
+  const interfaces = (await (await request.get(`/api/interfaces?sourceApplicationId=${shop.id}`)).json()) as { name: string; protocol: string | null }[];
+  expect(interfaces.map(({ name, protocol }) => [name, protocol]).sort()).toEqual([["E2E Shop to E2E Pay", null], ["E2E catalogue", "REST"]]);
+});

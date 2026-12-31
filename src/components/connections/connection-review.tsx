@@ -7,25 +7,32 @@ import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
-import { draftsOf, isChange, newDraft, rebased, toDecisions, without, type Draft, type DraftIssues, type Records } from "@/lib/connections/drafts";
+import { draftsOf, isChange, linkable, newDraft, rebased, toDecisions, without, type Draft, type DraftIssues, type Records } from "@/lib/connections/drafts";
 import type { PlannedChange } from "@/lib/connections/plan";
 import type { ConnectionDetails, ItemView } from "@/lib/connections/store";
 import { collectionOf, type ItemKind } from "@/lib/connections/types";
-import { pluralize } from "@/lib/utils";
+import { cn, pluralize } from "@/lib/utils";
 import { DecisionField, LISTS } from "./decision-field";
 import { ItemRow } from "./item-row";
 import { PlanCard } from "./plan-card";
 import { useStoredDrafts } from "./stored-drafts";
 
-const GROUPS: { title: string; kinds: ItemKind[] }[] = [
+const GROUPS: { title: string; kinds: ItemKind[]; help?: string }[] = [
   { title: "Servers", kinds: ["server"] },
   { title: "Applications and services", kinds: ["application", "service", "database"] },
   { title: "Repositories", kinds: ["repository"] },
+  { title: "Services that send traces", kinds: ["telemetry"], help: "Say which application each of them is part of. Several can belong to one." },
+  { title: "Called addresses", kinds: ["host"], help: "Say what answers there: one of your applications, an IT asset such as a database, or a service of another company. For that, “Create new” adds a SaaS application." },
 ];
 
-/** Undecided first. What belongs to one project stays together, because it often is one application. */
+/** "1,414 within 24 hours" → 1414 */
+const callsOf = ({ facts }: ItemView) => parseInt((facts.Calls ?? "").replaceAll(",", ""), 10) || 0;
+
+/** Undecided first, and the most called address. What belongs to one project stays together, because it often is one application. */
 const inOrder = (items: ItemView[]) =>
-  [...items].sort((a, b) => Number(a.decision !== "new") - Number(b.decision !== "new") || (a.facts.Project ?? "").localeCompare(b.facts.Project ?? "") || a.name.localeCompare(b.name));
+  [...items].sort(
+    (a, b) => Number(a.decision !== "new") - Number(b.decision !== "new") || callsOf(b) - callsOf(a) || (a.facts.Project ?? "").localeCompare(b.facts.Project ?? "") || a.name.localeCompare(b.name),
+  );
 
 const NameList = ({ id, names }: { id: string; names: string[] }) => (
   <datalist id={id}>
@@ -35,8 +42,8 @@ const NameList = ({ id, names }: { id: string; names: string[] }) => (
   </datalist>
 );
 
-/** Everything the last read found, the decisions about it, and what follows from them. */
-export function ConnectionReview({ details, records, domains, today }: { details: ConnectionDetails; records: Records; domains: string[]; today: string }) {
+/** Everything the last read found, the decisions about it, and what follows from them. `children` come before the items. */
+export function ConnectionReview({ details, records, domains, today, children }: { details: ConnectionDetails; records: Records; domains: string[]; today: string; children?: React.ReactNode }) {
   const refresh = useRefresh();
   const [stored, setDrafts] = useStoredDrafts(details.connection.id);
   const [issues, setIssues] = useState<Record<string, DraftIssues>>({});
@@ -122,12 +129,15 @@ export function ConnectionReview({ details, records, domains, today }: { details
     </ItemRow>
   );
 
+  // Traces say nothing about technologies and servers, so there is nothing to apply.
+  const hasPlan = connection.kind !== "grafana";
   return (
-    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className={cn("grid grid-cols-1 items-start gap-4", hasPlan && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
       <NameList id={LISTS.application} names={namesOf("application")} />
       <NameList id={LISTS.asset} names={namesOf("asset")} />
+      {items.some((item) => item.kind === "host") && <NameList id={LISTS.host} names={[...linkable("host", records).map((record) => record.name), ...namesOf("application")]} />}
       <NameList id={LISTS.domain} names={[...domains, ...created.map((draft) => draft.businessDomain.trim())]} />
-      <PlanCard ref={planRef} plan={plan} hasLinks={items.some((item) => item.decision === "linked")} unsaved={changed.length > 0} busy={busy === "apply"} onApply={apply} />
+      {hasPlan && <PlanCard ref={planRef} plan={plan} hasLinks={items.some((item) => item.decision === "linked")} unsaved={changed.length > 0} busy={busy === "apply"} onApply={apply} />}
       {/* What gets the focus must not end up behind the header or the bar with the unsaved decisions. */}
       <div ref={itemsRef} className="flex min-w-0 flex-col gap-4 [&_:is(a,button,input,summary)]:scroll-my-24">
         {suggested.length > 0 && (
@@ -138,20 +148,31 @@ export function ConnectionReview({ details, records, domains, today }: { details
             </Button>
           </div>
         )}
-        {GROUPS.map(({ title, kinds }) => {
+        {children}
+        {GROUPS.map(({ title, kinds, help }) => {
           const group = inOrder(items.filter((item) => kinds.includes(item.kind)));
           if (!group.length) return null;
           const aside = group.filter((item) => item.decision === "ignored" || isGone(item));
           const main = group.filter((item) => !aside.includes(item));
           const undecided = main.filter((item) => item.decision === "new").length;
           const gone = aside.filter(isGone).length;
+          // Webhooks can go to hundreds of addresses that nobody wants in the landscape.
+          const rest = kinds.includes("host") ? main.filter((item) => item.decision === "new" && !item.suggestion && !drafts[item.id]) : [];
           return (
             <Card key={title}>
-              <CardHeader>
-                <CardTitle>{title}</CardTitle>
-                <CardDescription>
-                  {[undecided && `${undecided} to decide`, main.length > undecided && `${main.length - undecided} linked`].filter(Boolean).join(", ") || "All ignored"}
-                </CardDescription>
+              <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-1 basis-72 flex-col gap-1">
+                  <CardTitle>{title}</CardTitle>
+                  <CardDescription>
+                    {[undecided && `${undecided} to decide`, main.length > undecided && `${main.length - undecided} linked`].filter(Boolean).join(", ") || "All ignored"}
+                  </CardDescription>
+                  {help && undecided > 0 && <CardDescription>{help}</CardDescription>}
+                </div>
+                {rest.length > 5 && (
+                  <Button variant="outline" size="sm" onClick={() => setDrafts((all) => ({ ...all, ...Object.fromEntries(rest.map((item) => [item.id, newDraft(item, "ignore")])) }))}>
+                    Ignore the other {rest.length}
+                  </Button>
+                )}
               </CardHeader>
               <ul className="divide-y border-t">{main.map(row)}</ul>
               {aside.length > 0 && (

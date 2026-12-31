@@ -1,7 +1,8 @@
+import { nameOfHost } from "./hosts";
 import type { ItemView } from "./store";
 import { namesOf } from "./suggest";
 import type { ItemDecision } from "./sync";
-import { collectionOf } from "./types";
+import { collectionOf, type ItemKind } from "./types";
 
 /** What somebody has chosen for an item but not saved yet. What was typed stays while the choice changes. */
 export interface Draft {
@@ -23,6 +24,13 @@ export interface Named {
 }
 export type Records = Record<ReturnType<typeof collectionOf>, Named[]>;
 
+/** What an item can be linked to. An address may also belong to an IT asset; where an application has the same name, the asset says what it is. */
+export function linkable(kind: ItemKind, records: Records): Named[] {
+  if (kind !== "host") return records[collectionOf(kind)];
+  const taken = new Set(records.application.map((application) => application.name.toLowerCase()));
+  return [...records.application, ...records.asset.map((asset) => (taken.has(asset.name.toLowerCase()) ? { ...asset, name: `${asset.name} (IT asset)` } : asset))];
+}
+
 /** Only those of the given items: what was kept from an earlier visit may be about items that are gone. */
 export const draftsOf = (items: ItemView[], drafts: Drafts): Drafts => {
   const ids = new Set(items.map((item) => item.id));
@@ -41,7 +49,7 @@ const shown = (item: ItemView) => ({ decision: item.decision, recordId: item.rec
 export const newDraft = (item: ItemView, choice: Draft["choice"], businessDomain = ""): Draft => ({
   choice,
   record: item.record?.name ?? item.suggestion?.name ?? "",
-  name: item.kind === "repository" ? item.name : namesOf(item).at(-1)!,
+  name: item.kind === "repository" ? item.name : item.kind === "host" ? nameOfHost(item.name) : namesOf(item).at(-1)!,
   businessDomain,
   previous: shown(item),
 });
@@ -74,7 +82,8 @@ export function toDecisions(items: ItemView[], drafts: Drafts, records: Records)
       return { ...linked, create: create(draft) };
     }
     const wanted = draft.record.trim();
-    const known = byName(records[collection], wanted);
+    // A suggestion is meant as it is, also when something else has the same name.
+    const known = item.suggestion?.name === wanted ? item.suggestion : byName(linkable(item.kind, records), wanted);
     if (known) return { ...linked, recordId: known.id };
     // Several items often make up one new application, so the others may name it before it exists.
     const planned = wanted && changed.find((other) => other.draft.choice === "create" && other.collection === collection && same(other.draft.name, wanted));

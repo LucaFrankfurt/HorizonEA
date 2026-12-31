@@ -1,4 +1,4 @@
-import { collectionOf, type Evidence } from "./connections/types";
+import { recordCollectionOf, type Evidence } from "./connections/types";
 import type { ApplicationAsset, ConnectionFlow, ConnectionItem, Interface } from "./db/schema";
 
 /**
@@ -40,16 +40,19 @@ export interface ObservedFlow {
 
 export interface InterfaceEvidence {
   status: InterfaceStatus;
-  /** Calls within 24 hours, as of the last read. */
+  /** Calls within 24 hours, as of the last read that saw any. */
   calls: number | null;
+  /** Last read that saw a call. An address that is only configured has none. */
   lastSeenAt: Date | null;
   flows: ObservedFlow[];
 }
 
 export interface FlowComparison {
   interfaces: Map<string, InterfaceEvidence>;
-  /** Both ends are known, but nobody has documented the call. Without the ignored ones. */
+  /** Both ends are known, but nobody has documented the call. Without the ignored ones, and without traces older than 30 days. */
   undocumented: ObservedFlow[];
+  /** Undocumented as well, but somebody has decided that this needs no interface. */
+  ignored: ObservedFlow[];
   /** Calls of a known application to a host nobody has decided about. */
   unknown: ObservedFlow[];
 }
@@ -58,15 +61,21 @@ type FlowItem = Pick<ConnectionItem, "id" | "connectionId" | "kind" | "name" | "
 
 const RECENT = 30 * 24 * 60 * 60 * 1000;
 
+type Pair = [caller: string, called: string];
+
 /** Who opens the connection. Files and batches can be sent or fetched, so either side may. */
-function callersOf({ integrationPattern, sourceApplicationId: source, targetApplicationId: target }: Pick<Interface, "integrationPattern" | "sourceApplicationId" | "targetApplicationId">): [string, string][] {
-  if (integrationPattern === "Database Integration") return [[target, source]];
-  return integrationPattern === "File Transfer" || integrationPattern === "ETL / Batch" ? [[source, target], [target, source]] : [[source, target]];
+function callersOf({ integrationPattern, direction, sourceApplicationId: source, targetApplicationId: target }: Pick<Interface, "integrationPattern" | "direction" | "sourceApplicationId" | "targetApplicationId">): Pair[] {
+  if (direction === "Bidirectional" || integrationPattern === "File Transfer" || integrationPattern === "ETL / Batch") return [[source, target], [target, source]];
+  return integrationPattern === "Database Integration" ? [[target, source]] : [[source, target]];
 }
+
+const keyOf = ([caller, called]: readonly [string | undefined, string | undefined]) => `${caller} ${called}`;
+export const latest = (flows: Pick<ObservedFlow, "lastSeenAt">[]) => flows.reduce<Date | null>((last, { lastSeenAt }) => (!last || lastSeenAt > last ? lastSeenAt : last), null);
+const callsOf = (flows: ObservedFlow[]) => flows.reduce((sum, flow) => sum + (flow.calls ?? 0), 0);
 
 export function compareFlows(
   model: {
-    interfaces: Pick<Interface, "id" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "architectureState">[];
+    interfaces: Pick<Interface, "id" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "direction" | "architectureState">[];
     applicationAssets: Pick<ApplicationAsset, "applicationId" | "assetId">[];
   },
   items: FlowItem[],
@@ -76,48 +85,56 @@ export function compareFlows(
   const byId = new Map(items.map((item) => [item.id, item]));
   const end = (itemId: string): ObservedEnd | undefined => {
     const item = byId.get(itemId);
-    return item && { itemId, name: item.name, record: item.decision === "linked" && item.recordId ? { collection: item.recordCollection ?? collectionOf(item.kind), id: item.recordId } : null };
+    return item && { itemId, name: item.name, record: item.decision === "linked" && item.recordId ? { collection: recordCollectionOf(item), id: item.recordId } : null };
   };
   const observed = flows.flatMap(({ id, connectionId, fromItemId, toItemId, evidence, protocol, detail, calls, lastSeenAt, ignored }): ObservedFlow[] => {
     const [from, to] = [end(fromItemId), end(toItemId)];
     return from && to ? [{ id, connectionId, from, to, evidence, protocol, detail, calls, lastSeenAt, ignored }] : [];
   });
 
+  const pairOf = ({ from, to }: ObservedFlow) => keyOf([from.record?.id, to.record?.id]);
   const between = new Map<string, ObservedFlow[]>();
-  for (const flow of observed) {
-    const key = `${flow.from.record?.id} ${flow.to.record?.id}`;
-    between.set(key, [...(between.get(key) ?? []), flow]);
-  }
+  for (const flow of observed) between.set(pairOf(flow), [...(between.get(pairOf(flow)) ?? []), flow]);
+  const isRecent = (flow: ObservedFlow) => now.getTime() - flow.lastSeenAt.getTime() <= RECENT;
   /** Applications whose calls would show up, had there been any. */
   const watched = new Set(items.filter((item) => item.kind === "telemetry" && item.decision === "linked" && !item.missingSince).map((item) => item.recordId));
 
-  const documented = new Set(model.applicationAssets.map((link) => `${link.applicationId} ${link.assetId}`));
+  const documented = new Set(model.applicationAssets.map((link) => keyOf([link.applicationId, link.assetId])));
   const interfaces = new Map(
     model.interfaces.map((iface) => {
-      // Through a broker or a gateway, each side only calls that.
-      const pairs = callersOf(iface).flatMap(([caller, called]) => (iface.viaApplicationId ? [[caller, iface.viaApplicationId], [iface.viaApplicationId, called], [called, iface.viaApplicationId]] : [[caller, called]]));
-      for (const [a, b] of pairs) documented.add(`${a} ${b}`);
-      const evidence = pairs.flatMap(([a, b]) => between.get(`${a} ${b}`) ?? []);
-      const recent = evidence.filter((flow) => flow.evidence === "traces" && now.getTime() - flow.lastSeenAt.getTime() <= RECENT);
-      const could = iface.architectureState !== "To-Be" && callersOf(iface).some(([caller]) => watched.has(caller));
-      const status: InterfaceStatus = recent.length ? "seen" : evidence.some((flow) => flow.evidence === "configuration") ? "configured" : could ? "not seen" : "not checked";
+      const callers = callersOf(iface);
+      const { viaApplicationId: via } = iface;
+      // A gateway calls the other side. A broker delivers as well, or the receiver fetches from it.
+      const fetched = iface.integrationPattern === "Asynchronous Messaging" || iface.integrationPattern === "Event Streaming";
+      const legs = via ? callers.flatMap(([caller, called]): Pair[] => [[caller, via], [via, called], ...(fetched ? [[called, via] satisfies Pair] : [])]) : callers;
+      const keys = [...new Set(legs.map(keyOf))];
+      for (const key of keys) documented.add(key);
+      const evidence = keys.map((key) => between.get(key) ?? []);
+      const recent = evidence.map((flows) => flows.filter((flow) => flow.evidence === "traces" && isRecent(flow))).filter((flows) => flows.length);
+      const all = evidence.flat();
+      const could = iface.architectureState !== "To-Be" && callers.some(([caller]) => watched.has(caller));
+      const status: InterfaceStatus = recent.length ? "seen" : all.some((flow) => flow.evidence === "configuration") ? "configured" : could ? "not seen" : "not checked";
       return [
         iface.id,
         {
           status,
-          calls: recent.length ? recent.reduce((sum, flow) => sum + (flow.calls ?? 0), 0) : null,
-          lastSeenAt: evidence.reduce<Date | null>((last, flow) => (!last || flow.lastSeenAt > last ? flow.lastSeenAt : last), null),
-          flows: evidence,
+          // On its way through a broker one call is seen twice, so there the busier side counts.
+          calls: !recent.length ? null : via ? Math.max(...recent.map(callsOf)) : callsOf(recent.flat()),
+          lastSeenAt: latest(all.filter((flow) => flow.evidence === "traces")),
+          flows: all,
         },
       ];
     }),
   );
 
-  const open = observed.filter((flow) => !flow.ignored && flow.from.record && flow.from.record.id !== flow.to.record?.id);
-  const undecided = (flow: ObservedFlow) => byId.get(flow.to.itemId)!.decision === "new";
+  const open = observed.filter((flow) => flow.from.record && flow.from.record.id !== flow.to.record?.id && (flow.evidence === "configuration" || isRecent(flow)));
+  const undocumented = open.filter((flow) => flow.to.record && !documented.has(pairOf(flow)));
+  // The decision is about the two records. It also counts for what is found between them later, or by another connection.
+  const ignored = new Set(observed.filter((flow) => flow.ignored).map(pairOf));
   return {
     interfaces,
-    undocumented: open.filter((flow) => flow.to.record && !documented.has(`${flow.from.record!.id} ${flow.to.record.id}`)),
-    unknown: open.filter((flow) => !flow.to.record && undecided(flow)),
+    undocumented: undocumented.filter((flow) => !ignored.has(pairOf(flow))),
+    ignored: undocumented.filter((flow) => ignored.has(pairOf(flow))),
+    unknown: open.filter((flow) => !flow.to.record && byId.get(flow.to.itemId)!.decision === "new"),
   };
 }

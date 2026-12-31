@@ -16,7 +16,7 @@ const CHOICES: { value: Draft["choice"]; label: string }[] = [
   { value: "ignore", label: "Ignore" },
 ];
 /** Ids of the lists of names, which all items share. */
-export const LISTS = { application: "connection-applications", asset: "connection-assets", domain: "connection-domains" };
+export const LISTS = { application: "connection-applications", asset: "connection-assets", host: "connection-hosts", domain: "connection-domains" };
 
 function TextField({ label, placeholder, value, list, error, onChange }: { label: string; placeholder?: string; value: string; list?: string; error?: string; onChange: (value: string) => void }) {
   const id = useId();
@@ -72,7 +72,7 @@ export function DecisionField({
           {item.record ? (
             <>
               <span className="text-muted-foreground">Linked to </span>
-              <Link href={`/${collection}s/${item.record.id}`} className="font-medium text-primary underline-offset-4 hover:underline">
+              <Link href={`/${item.record.collection}s/${item.record.id}`} className="font-medium text-primary underline-offset-4 hover:underline">
                 {item.record.name}
               </Link>
             </>
@@ -130,10 +130,11 @@ export function DecisionField({
       {!draft && item.suggestion && (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
           Suggested: <span className="font-medium text-foreground">{item.suggestion.name}</span>
+          {item.kind === "host" && item.suggestion.collection === "asset" && " (IT asset)"}
         </p>
       )}
       {draft?.choice === "link" && (
-        <TextField label={collection === "asset" ? "IT asset" : "Application"} placeholder="Search…" list={LISTS[collection]} value={draft.record} error={issues.record} onChange={(record) => set({ record })} />
+        <TextField label={item.kind === "host" ? "Application or IT asset" : collection === "asset" ? "IT asset" : "Application"} placeholder="Search…" list={LISTS[item.kind === "host" ? "host" : collection]} value={draft.record} error={issues.record} onChange={(record) => set({ record })} />
       )}
       {draft?.choice === "create" && (
         <>

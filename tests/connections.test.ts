@@ -134,7 +134,7 @@ describe("connections", () => {
       });
       await assert.rejects(add({ token: undefined }), refused(422, /Required/, "token"));
       await assert.rejects(add({ token: "two words" }), refused(422, /no spaces/, "token"));
-      await assert.rejects(add({ kind: "gitlab" }), refused(422, /coolify or github/, "kind"));
+      await assert.rejects(add({ kind: "gitlab" }), refused(422, /coolify, github, grafana/, "kind"));
       for (const url of ["coolify.example.com", "ftp://example.com", "https://me:secret@example.com"]) await assert.rejects(add({ url }), refused(422, /address/, "url"));
       const id = await add();
       await assert.rejects(updateConnection(db, id, { kind: "github" }), refused(422, /Cannot be changed/));

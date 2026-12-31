@@ -1,8 +1,9 @@
 import { z } from "zod";
 import packageJson from "../../../package.json";
 import { SESSION_COOKIE } from "../auth/cookies";
-import { CONNECTION_KINDS, DECISIONS, SOURCE_KINDS } from "../connections/types";
-import { ROLES, type Role } from "../domain";
+import { CALL_DECISIONS } from "../connections/calls";
+import { CONNECTION_KINDS, DECISIONS, EVIDENCE, SOURCE_KINDS } from "../connections/types";
+import { INTEGRATION_PATTERNS, ROLES, type Role } from "../domain";
 import { nounOf } from "../mcp/lookup";
 import { FIELD_DESCRIPTIONS } from "../mcp/schemas";
 import { COMPARISONS, fieldsOf, isComparable, type Field } from "./query";
@@ -88,10 +89,17 @@ const WEBHOOK: JsonSchema = {
 const uuid = { type: "string", format: "uuid" };
 const CONNECTION: Record<string, JsonSchema> = {
   name: text("Name"),
-  url: text("Address of the Coolify instance, or of the GitHub API (https://api.github.com by default)"),
+  url: text("Address of the Coolify or Grafana instance, or of the GitHub API (https://api.github.com by default)"),
   token: text("Access token. Stored encrypted and never returned. Leave it out to keep the stored one; a new address needs it again", { writeOnly: true }),
   repositories: { ...listOf({ type: "string" }), description: 'GitHub only: "owner/name", at most 50' },
+  readAddresses: { type: "boolean", default: false, description: "Coolify only: also read which addresses are set in environment variables. Keeps scheme, host and port, never a value. The token needs the permission read:sensitive" },
   automatic: { type: "boolean", default: false, description: "Read the source once a day, and apply what follows for linked items within the hour" },
+};
+
+const CALLS: Record<string, JsonSchema> = {
+  undocumented: listOf(ref("Call")),
+  ignored: { ...listOf(ref("Call")), description: "Somebody has decided that they need no interface" },
+  unknown: { ...listOf(ref("UnknownCall")), description: "Items that known applications call, and nobody has said what they are" },
 };
 
 /** Every route besides the collections, keyed by its path. */
@@ -313,7 +321,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     post: { tag: "Webhooks", summary: "Send a test event now", role: "admin", returns: asJson({ type: "object" }), errors: [404] },
   },
   "/api/connections": {
-    get: { tag: "Connections", summary: "Connections to Coolify and GitHub, without their access tokens", role: "editor", returns: asJson(listOf(ref("Connection"))) },
+    get: { tag: "Connections", summary: "Connections to Coolify, GitHub and Grafana, without their access tokens", role: "editor", returns: asJson(listOf(ref("Connection"))) },
     post: {
       tag: "Connections",
       summary: "Add a connection",
@@ -355,7 +363,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     put: {
       tag: "Connections",
       summary: "Link items to records or ignore them",
-      description: "All or nothing. `linked` needs either `recordId` or `create`, which adds an application or, for a server, an IT asset. Links follow with `/apply`. 409 when an item is no longer in the state that `previous` names.",
+      description: "All or nothing. `linked` needs either `recordId` or `create`, which adds an application or, for a server, an IT asset. A host can be linked to either of them. Links follow with `/apply`. 409 when an item is no longer in the state that `previous` names.",
       role: "editor",
       path: { id: uuid },
       body: asJson(
@@ -365,7 +373,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
             properties: {
               itemId: uuid,
               decision: { type: "string", enum: [...DECISIONS] },
-              recordId: { ...uuid, description: "Existing application, or IT asset for a server" },
+              recordId: { ...uuid, description: "Existing application, or IT asset for a server or a host" },
               create: { type: "object", properties: { name: text("Name of the new record"), businessDomain: text("Needed for an application") }, required: ["name"] },
               previous: {
                 type: "object",
@@ -391,6 +399,42 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       path: { id: uuid },
       returns: asJson(object({ applied: listOf(ref("PlannedChange")), connection: ref("Connection") })),
       errors: [404, 409],
+    },
+  },
+  "/api/connections/{id}/flows": {
+    get: {
+      tag: "Connections",
+      summary: "Calls the connection has found and nobody has documented",
+      description: "One entry for each pair of records, the most called first. What other connections know about the same pair is part of it. Traces older than 30 days are left out.",
+      role: "editor",
+      path: { id: uuid },
+      returns: asJson(object(CALLS)),
+      errors: [404],
+    },
+    post: {
+      tag: "Connections",
+      summary: "Add an interface for a call, ignore it or bring it back",
+      description: "All or nothing. `add` creates an interface between two applications, or a link from an application to an IT asset. A decision counts for everything found between the two records. 409 when a call is documented by now.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson(
+        object({
+          decisions: listOf({
+            type: "object",
+            properties: {
+              flowId: { ...uuid, description: "`id` of the call" },
+              decision: { type: "string", enum: [...CALL_DECISIONS] },
+              name: text('Of the interface; "<caller> to <called>" by default'),
+              integrationPattern: { type: "string", enum: [...INTEGRATION_PATTERNS], description: "Synchronous API by default. With Database Integration, the called application becomes the source" },
+              protocol: text("Of the interface; what was found by default"),
+              role: text('Of a link to an IT asset, e.g. "Database"'),
+            },
+            required: ["flowId", "decision"],
+          }),
+        }),
+      ),
+      returns: asJson(object({ added: listOf(object({ collection: { type: "string", enum: ["interface", "applicationAsset"] }, id: uuid, name: { type: "string" } })), ...CALLS })),
+      errors: [404, 409, 415, 422],
     },
   },
   "/api/users": {
@@ -665,7 +709,34 @@ const found = object({
   sources: { ...listOf({ type: "string" }), description: "Where it was found, e.g. package.json" },
 });
 
+const callNumber: JsonSchema = { type: ["integer", "null"], description: "Calls within the 24 hours before the last read that saw any; null without traces" };
+const readAt: JsonSchema = { type: "string", format: "date-time", description: "Last read that found it" };
+
 const CONNECTION_SCHEMAS: Record<string, JsonSchema> = {
+  Call: object({
+    id: { ...uuid, description: "`flowId` in a decision" },
+    from: object({ collection: named(["application", "asset"]), id: uuid, name: { type: "string" } }),
+    to: object({ collection: named(["application", "asset"]), id: uuid, name: { type: "string" } }),
+    protocol: { type: ["string", "null"], description: "Scheme of the address, e.g. https" },
+    calls: callNumber,
+    lastSeenAt: readAt,
+    found: {
+      ...listOf(
+        object({
+          id: uuid,
+          from: text("Name of the caller at the source"),
+          to: text("Name or address of what it calls"),
+          evidence: { ...named(EVIDENCE), description: "traces = calls that really happened, configuration = an address that is set" },
+          protocol: { type: ["string", "null"] },
+          detail: { type: ["string", "null"], description: "Names of the environment variables. Never a value" },
+          calls: callNumber,
+          lastSeenAt: readAt,
+        }),
+      ),
+      description: "What the entry is based on",
+    },
+  }),
+  UnknownCall: object({ itemId: uuid, name: text("Address, or name of the resource"), callers: { ...listOf({ type: "string" }), description: "Applications that call it" }, calls: callNumber, lastSeenAt: readAt }),
   Connection: object({
     id: uuid,
     kind: named(CONNECTION_KINDS),
@@ -673,6 +744,7 @@ const CONNECTION_SCHEMAS: Record<string, JsonSchema> = {
     url: { type: "string" },
     hasToken: { type: "boolean" },
     repositories: listOf({ type: "string" }),
+    readAddresses: { type: "boolean" },
     automatic: { type: "boolean" },
     problems: { ...listOf({ type: "string" }), description: "Why the last read failed or was incomplete" },
     lastReadAt: moment("Last read that worked"),
@@ -697,7 +769,7 @@ const CONNECTION_SCHEMAS: Record<string, JsonSchema> = {
         unresolved: { ...listOf(object({ name: { type: "string" }, version: { type: ["string", "null"] }, source: { type: "string" }, reason: { type: "string" } })), description: "Components of which the lifecycle is not known" },
         decision: named(DECISIONS),
         record: orNull(object({ collection: named(["application", "asset"]), id: uuid, name: { type: "string" } })),
-        suggestion: orNull(object({ id: uuid, name: { type: "string" } }, "The record an undecided item probably is")),
+        suggestion: orNull(object({ collection: named(["application", "asset"]), id: uuid, name: { type: "string" } }, "The record an undecided item probably is")),
         missingSince: moment("Since when the source no longer lists it"),
       }),
     ),

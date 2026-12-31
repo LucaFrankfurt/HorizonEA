@@ -75,7 +75,7 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 50);
+        assert.equal((await c.listTools()).tools.length, 52);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
         assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
@@ -376,6 +376,44 @@ describe("MCP server", () => {
       assert.deepEqual([(await call(client, "apply_connection", { connection: "Main Coolify", dryRun: false })).applied], [false]);
     });
 
+    it("compares calls with interfaces, and lets people decide", async () => {
+      const db = await getDb();
+      const { id: traces } = await createConnection(db, { kind: "grafana", name: "Traces", url: "http://127.0.0.1:9", token: TOKEN });
+      const base = { facts: {}, technologies: [], unresolved: [], runsOn: [] };
+      const hosts = ["crm.example.com", "db.example.org", "new.example.org"];
+      await readConnection(db, traces, async () => ({
+        items: [{ ...base, kind: "telemetry", externalId: "service:price-engine", name: "price-engine" }, ...hosts.map((name) => ({ ...base, kind: "host" as const, externalId: `host:${name}`, name }))],
+        flows: hosts.map((name, i) => ({ from: "service:price-engine", to: `host:${name}`, evidence: "traces" as const, calls: 10 * (i + 1) })),
+        problems: [],
+      }));
+      await createRecord(db, "application", { name: "Price Archive", businessDomain: "Finance" }, SYSTEM);
+      await createRecord(db, "asset", { name: "Price Archive", assetType: "Cloud Account" }, SYSTEM);
+      await createRecord(db, "asset", { name: "Archive database", assetType: "Cloud Account" }, SYSTEM);
+      const decide = (decisions: Json[]) => call(client, "decide_connection_items", { connection: "Traces", decisions });
+      await assert.rejects(decide([{ item: "crm.example.com", decision: "linked", record: "price archive" }]), /name of an application and of an IT asset\. Use the id/);
+      await assert.rejects(decide([{ item: "crm.example.com", decision: "linked", record: "Nobody" }]), /No application found/);
+      await decide([{ item: "price-engine", decision: "linked", record: "Price Engine" }, { item: "db.example.org", decision: "linked", record: "archive database" }, { item: "crm.example.com", decision: "linked", create: { name: "Price CRM", businessDomain: "Finance" } }]);
+
+      const found = await call(client, "compare_data_flows", { limit: 1 });
+      assert.deepEqual([found.undocumented.total, found.undocumented.returned, found.undocumented.nextOffset], [2, 1, 1]);
+      const { undocumented, unknown, interfaces } = await call(client, "compare_data_flows");
+      assert.deepEqual(undocumented.items.map((c: Json) => [c.from, c.to, c.toIs, c.callsWithin24Hours, c.evidence]), [
+        ["Price Engine", "Archive database", "IT asset", 20, ["traces: price-engine calls db.example.org"]],
+        ["Price Engine", "Price CRM", "application", 10, ["traces: price-engine calls crm.example.com"]],
+      ]);
+      assert.deepEqual(unknown.items.map((u: Json) => [u.address, u.calledBy]), [["new.example.org", ["Price Engine"]]]);
+      assert.equal(interfaces.seen, 0);
+      const [toDatabase, toCrm] = undocumented.items.map((c: Json) => c.flowId);
+      await assert.rejects(call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: crypto.randomUUID(), decision: "add" }] }), /There is no such call/);
+      const decided = await call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: toCrm, decision: "add", protocol: "REST" }] });
+      assert.deepEqual([decided.decided, decided.added.map((a: Json) => a.name), decided.undocumented, decided.ignored], [2, ["Price Engine to Price CRM"], 0, 1]);
+      const now = await call(client, "compare_data_flows");
+      assert.deepEqual([now.interfaces.seen, now.ignored.items[0].flowId], [1, toDatabase]);
+      await call(client, "create_interface", { name: "Prices", sourceApplication: "Price Engine", targetApplication: "Price Archive" });
+      assert.deepEqual((await call(client, "compare_data_flows")).notSeen.items.map((i: Json) => [i.name, i.source, i.target]), [["Prices", "Price Engine", "Price Archive"]]);
+      await deleteConnection(db, traces);
+    });
+
     it("explains what cannot be found, and offers no way to a token", async () => {
       await assert.rejects(call(client, "read_connection", { connection: "Coolify" }), /No connection found for "Coolify"\. Did you mean: Main Coolify/);
       const decide = (decision: Json) => call(client, "decide_connection_items", { connection: id, decisions: [decision] });
@@ -504,8 +542,8 @@ describe("MCP server", () => {
       const read = await toolNames(await post(bearer("ro")));
       assert.equal(read.length, 16);
       assert.ok(read.every((name) => /^(get|list|search|compare|analyze)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 50);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 50);
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 52);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 52);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);
