@@ -262,6 +262,15 @@ describe("change history", () => {
     assert.equal((await history({ record: orders }))[0].partOf?.name, "WMS");
   });
 
+  it("tells the places of an application on one asset apart", async () => {
+    const [wms, edge, asset] = [await app("WMS"), await app("Edge"), await create("asset", { name: "srv", assetType: "Server" })];
+    await create("applicationAsset", { applicationId: wms, assetId: asset, entryApplicationId: edge });
+    await create("applicationAsset", { applicationId: wms, assetId: asset, environment: "Staging" });
+    await deleteRecord(db, "asset", asset, ana);
+    const names = (await history({ collection: "application-assets", action: "delete" })).map((entry) => entry.name);
+    assert.deepEqual(names.sort(), ["WMS · srv", "WMS · srv · Staging"], "what stands in front does not name the place");
+  });
+
   it("leaves out links on deeper levels as well, and brings them back with what they belong to", async () => {
     const { wms, erp, crm, article, orders, stock, links } = await flows();
     const broker = await app("Broker");

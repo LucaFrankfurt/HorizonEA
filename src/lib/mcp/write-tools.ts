@@ -160,5 +160,6 @@ function describeRecord(m: LoadedModel, key: ResourceKey, row: Row) {
   const v = recordView(m, key, row);
   const from = v.application ?? v.interface ?? v.sourceApplication ?? v.sourceTechnology;
   const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.dataObject ?? v.targetApplication ?? v.targetTechnology;
-  return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}`;
+  // An application can run on the same asset in several environments.
+  return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}${v.environment ? ` (${v.environment})` : ""}`;
 }

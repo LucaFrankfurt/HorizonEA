@@ -194,7 +194,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
     guarded(async (page) => {
       const db = await ctx.getDb();
       const model = await loadContextModel(ctx);
-      const [comparison, calls] = [await loadComparison(model, db), await undocumentedCalls(db)];
+      const [comparison, calls] = [await loadComparison(model, ctx.principal, db), await undocumentedCalls(db)];
       const nameOf = (id: string) => model.applications.find((app) => app.id === id)?.name ?? null;
       const interfaces: Record<InterfaceStatus, number> = { seen: 0, configured: 0, "not seen": 0, "not checked": 0 };
       for (const { status } of comparison.interfaces.values()) interfaces[status]++;

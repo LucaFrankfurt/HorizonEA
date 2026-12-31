@@ -7,6 +7,7 @@ process.env.SEED_DEMO_DATA = "false";
 delete process.env.DATABASE_URL;
 for (const name of ["BASIC_AUTH_PASSWORD", "MCP_TOKEN", "ADMIN_EMAIL", "ADMIN_PASSWORD"]) delete process.env[name];
 process.env.MCP_READ_TOKEN = "read-only-token";
+process.env.MCP_TOKEN = "editor-token";
 
 const { getDb } = await import("../src/lib/db/client");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
@@ -21,6 +22,11 @@ import type { ItemKind } from "../src/lib/connections/types";
 describe("data flows for MCP clients", () => {
   const id: Record<string, string> = {};
   let client: Client;
+  const connect = async (token: string) => {
+    const connected = new Client({ name: "test", version: "1.0.0" });
+    await connected.connect(new StreamableHTTPClientTransport(new URL("http://localhost/api/mcp"), { fetch: (url, init) => handleMcpRequest(new Request(url, init)), requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+    return connected;
+  };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const call = async (name: string, args: Record<string, unknown>): Promise<any> => (await client.callTool({ name, arguments: args })).structuredContent;
 
@@ -48,9 +54,8 @@ describe("data flows for MCP clients", () => {
       (await db.insert(connectionItems).values({ connectionId, kind, name, externalId: `${kind}:${name}`, decision: "linked", recordId: id[record], snapshot: { facts: {}, technologies: [], unresolved: [], runsOn: [] } }).returning())[0].id;
     await db.insert(connectionFlows).values({ connectionId, fromItemId: await item("telemetry", "shop-web", "Shop"), toItemId: await item("host", "billing.example.com", "Billing"), evidence: "traces", protocol: "https", detail: "BILLING_URL", calls: 42 });
 
-    client = new Client({ name: "test", version: "1.0.0" });
-    // A read-only token is enough: everything here only reads.
-    await client.connect(new StreamableHTTPClientTransport(new URL("http://localhost/api/mcp"), { fetch: (url, init) => handleMcpRequest(new Request(url, init)), requestInit: { headers: { authorization: "Bearer read-only-token" } } }));
+    // A read-only token is enough: nearly everything here only reads.
+    client = await connect("read-only-token");
   });
   after(async () => {
     await client.close();
@@ -74,6 +79,12 @@ describe("data flows for MCP clients", () => {
     const [evidence] = found.observed.evidence;
     assert.deepEqual([evidence.connection, evidence.from, evidence.to, evidence.evidence, evidence.callsPerDay], ["Traces", "shop-web", "billing.example.com", "traces", 42]);
     assert.ok(!JSON.stringify(found).includes("sealed-token"));
+    assert.ok(!JSON.stringify(found).includes("BILLING_URL"), "names of environment variables are for editors");
+    const editor = await connect("editor-token");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { structuredContent } = (await editor.callTool({ name: "get_interface", arguments: { interface: "invoice lookup" } })) as any;
+    assert.equal(structuredContent.observed.evidence[0].foundIn, "BILLING_URL");
+    await editor.close();
   });
 
   it("get_interface names a SaaS and what is not known", async () => {

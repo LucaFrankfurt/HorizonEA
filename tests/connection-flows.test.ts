@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { eq, sql } from "drizzle-orm";
+import { NextRequest } from "next/server";
 import { z } from "zod";
 
 process.env.PGLITE_DATA_DIR = "memory://";
@@ -291,7 +293,7 @@ describe("calls between items", () => {
       assert.deepEqual((await listRecords(db, "applicationAsset")).map((l) => [l.applicationId, l.assetId, l.role]), [[shop, ledger, "Reporting database"]]);
       const { entries } = await listHistory(db, parseHistoryQuery([]));
       assert.deepEqual([(await historyLength()) - before, entries[0].by, entries[0].action], [3, "Ana", "create"]);
-      const comparison = await loadComparison(await loadModelFrom(db), db);
+      const comparison = await loadComparison(await loadModelFrom(db), ana, db);
       assert.deepEqual([...comparison.interfaces.values()].map((i) => [i.status, i.calls]).sort(), [["seen", 20], ["seen", 300]]);
     });
 
@@ -404,6 +406,38 @@ describe("calls between items", () => {
         const parsed = z.fromJSONSchema(closed(described) as never).safeParse(body);
         assert.ok(parsed.success, `${method}: ${parsed.error && z.prettifyError(parsed.error)}`);
       }
+    });
+
+    it("name environment variables to editors only", async () => {
+      const id = await coolify();
+      const [name, found] = ["SECRET_BILLING_URL", { "Found in": "SECRET_BILLING_URL" }];
+      await read(id, [item("application", "shop"), host("api.pay.example", found)], [configured("shop", "host:api.pay.example", { detail: name })]);
+      await link(id, { shop: await app("Shop") });
+      await decide(db, id, [{ itemId: (await itemOf(id, "api.pay.example")).id, decision: "linked", create: { name: "Pay", businessDomain: "Finance" } }], ana);
+      const [{ id: flowId }] = (await undocumentedCalls(db, id)).undocumented;
+      const { added } = await decideCalls(db, [{ flowId, decision: "add" }], ana, id);
+
+      const namesIn = async (viewer: Principal) => (await loadComparison(await loadModelFrom(db), viewer, db)).interfaces.get(added[0].id)!.flows.map(({ detail }) => detail);
+      assert.deepEqual([await namesIn(ana), await namesIn({ ...ana, role: "viewer" })], [[name], [null]]);
+
+      /** Every address under /api that can be read and names the variable in its answer. */
+      const naming = async (role: "viewer" | "editor") => {
+        const { token } = await createToken(db, { name: role, role }, ana);
+        const routes = (readdirSync("src/app/api", { recursive: true }) as string[]).filter((file) => file.endsWith("route.ts") && !/^(auth|mcp)/.test(file)).map((file) => file.replace(/\/route\.ts$/, ""));
+        const telling: string[] = [];
+        for (const route of routes) {
+          const { GET } = (await import(`../src/app/api/${route}/route.ts`)) as { GET?: (req: Request, ctx: unknown) => Promise<Response> };
+          if (!GET) continue;
+          for (const resource of route.includes("[resource]") ? ["interfaces", "applications", "application-assets"] : [""]) {
+            const params = Promise.resolve({ id: route.startsWith("connections") ? id : added[0].id, resource });
+            const res = await GET(new NextRequest(`http://localhost/api/${route}?q=pay`, { headers: { authorization: `Bearer ${token}` } }), { params });
+            if ((await res.text()).includes(name)) telling.push(route);
+          }
+        }
+        return telling.sort();
+      };
+      assert.deepEqual(await naming("viewer"), []);
+      assert.deepEqual(await naming("editor"), ["connections/[id]/items"]);
     });
 
     it("go with the connection, while the interfaces stay", async () => {

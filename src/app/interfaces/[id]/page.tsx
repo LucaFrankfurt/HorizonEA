@@ -9,6 +9,7 @@ import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { pagePrincipal } from "@/lib/auth/page";
 import { carriedObjects, type CarriedObject } from "@/lib/data-flows";
 import { loadComparison, loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
@@ -33,7 +34,7 @@ export default async function InterfaceDetailPage({ params }: Props) {
   const ends = { source: nameOf(iface.sourceApplicationId), target: nameOf(iface.targetApplicationId) };
   const carried = carriedObjects(model).get(iface.id) ?? [];
   const links = new Map(model.interfaceDataObjects.map((link) => [link.id, link]));
-  const evidence = (await loadComparison(model)).interfaces.get(iface.id)!;
+  const evidence = (await loadComparison(model, await pagePrincipal())).interfaces.get(iface.id)!;
   const deployments = (await loadDeployments(model)).filter((d) => d.applicationId === iface.sourceApplicationId || d.applicationId === iface.targetApplicationId);
   const involved = [iface.sourceApplicationId, iface.targetApplicationId, iface.viaApplicationId, ...deployments.map((d) => d.entryApplicationId)].flatMap((applicationId) => (applicationId ? [applications.get(applicationId)!] : []));
   // The reader of a database opens the connection, not its owner.

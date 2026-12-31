@@ -96,7 +96,7 @@ export function PlaceActions({ place, link, applications }: { place: Place; link
       />
       <DeleteButton
         url={`${ENDPOINT}/${link.id}`}
-        name={`deployment of ${name}`}
+        name={`deployment of ${name} (${environment})`}
         consequence={place.found ? "A connection finds this place, so it stays in the list. Only what was entered about it is removed." : undefined}
         compact
       />

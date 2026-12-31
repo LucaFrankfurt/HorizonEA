@@ -609,7 +609,7 @@ Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the
 
 ### Security
 
-- Connections only read. They use no passwords or compose files that Coolify may show to a token with more rights. Environment variables are read only when you switch that on: scheme, host and port of the addresses in them are kept together with the names of the variables, everything else is dropped at once. An address of which the host is not certain, because its password is not encoded, is left out.
+- Connections only read. They use no passwords or compose files that Coolify may show to a token with more rights. Environment variables are read only when you switch that on: scheme, host and port of the addresses in them are kept together with the names of the variables, everything else is dropped at once. Only editors get to see those names. An address of which the host is not certain, because its password is not encoded, is left out.
 - Access tokens are stored encrypted (AES-256-GCM) and never shown again, neither in the app nor in the API, history or logs. Whoever changes the address has to enter the token again.
 - When `ENCRYPTION_KEY` changes or is lost, enter the tokens again. Everything else stays.
 - Redirects are not followed, and sources on private or loopback addresses are refused unless `CONNECTION_ALLOW_PRIVATE=true`. Connections do not use an outgoing proxy.

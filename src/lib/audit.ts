@@ -168,10 +168,11 @@ async function lookUp(db: Database, records: { key: ResourceKey; row: Row }[]): 
   return known;
 }
 
-/** Links have no name of their own; the records they connect describe them. */
+/** Links have no name of their own; the records they connect describe them, and what tells two links between the same records apart. */
 function titleOf(key: ResourceKey, row: Row, known: Map<string, KnownRecord>): string | null {
-  const parts = (REFERENCES[key] ?? []).map(({ field }) => known.get(String(row[field]))?.name);
+  const parts = (REFERENCES[key] ?? []).filter(({ onDelete }) => onDelete === "cascade").map(({ field }) => known.get(String(row[field]))?.name);
   if (key === "applicationCost") parts.push(String(row.category));
+  if (key === "applicationAsset" && row.environment) parts.push(String(row.environment));
   return recordName(key, row) ?? (parts.filter(Boolean).join(" · ") || null);
 }
 
