@@ -3,7 +3,7 @@
 import { directionField } from "@/components/data-flows/interface-actions";
 import { EntityFormDialog, type FieldDef, type Option, type Values } from "@/components/forms/entity-form";
 import type { FlowStep } from "@/lib/db/schema";
-import { completeStep, type FlowLandscape, type StepValues } from "@/lib/flow-view";
+import { absenceOf, completeStep, type FlowLandscape, type StepValues } from "@/lib/flow-view";
 
 /** What can be chosen. Made once for all forms of a page. */
 export interface StepChoices {
@@ -19,6 +19,8 @@ function stepFields({ model, interfaces, applications }: StepChoices, values: Va
   const object = model.dataObjects.find((o) => o.id === values.dataObjectId);
   const link = links.get(values.dataObjectId);
   const nameOf = (id: string | undefined) => model.applications.find((a) => a.id === id)?.name ?? "";
+  const planned = absenceOf({ interfaceId: carrier?.id ?? null, applicationId: over(values) ? null : values.applicationId }, model, "as-is");
+  const replacing = planned && `${planned.name} is only planned. Does this step replace one of today? Then let it start “at the same time” as that one, with the same data object or the same name. The old one goes when the initiative is completed`;
   // What the interface carries comes first.
   const objects = [...model.dataObjects].sort((a, b) => Number(links.has(b.id)) - Number(links.has(a.id)) || a.name.localeCompare(b.name));
   return [
@@ -41,10 +43,10 @@ function stepFields({ model, interfaces, applications }: StepChoices, values: Va
       allowEmpty: true,
       emptyLabel: "Choose an interface…",
       full: true,
-      help: `${interfaces.length ? "Is it missing here? Add it" : "There is none yet. Add one"} under Data flows → Interfaces first`,
+      help: replacing ?? `${interfaces.length ? "Is it missing here? Add it" : "There is none yet. Add one"} under Data flows → Interfaces first`,
       visible: over,
     },
-    { name: "applicationId", label: "Application", type: "select", options: applications, required: true, allowEmpty: true, emptyLabel: "Choose an application…", full: true, visible: (v) => !over(v) },
+    { name: "applicationId", label: "Application", type: "select", options: applications, required: true, allowEmpty: true, emptyLabel: "Choose an application…", full: true, help: replacing ?? undefined, visible: (v) => !over(v) },
     {
       name: "dataObjectId",
       label: "Data object",
@@ -68,14 +70,12 @@ function stepFields({ model, interfaces, applications }: StepChoices, values: Va
 }
 
 /** Adds a step to a flow, or changes one. */
-export function StepDialog({ trigger, choices, step, flowId, position, startAt, onSaved }: {
+export function StepDialog({ trigger, choices, step, flowId, startAt, onSaved }: {
   trigger: React.ReactNode;
   choices: StepChoices;
-  /** The one to change; a new one without it. */
+  /** The one to change; a new one, at the end of the flow, without it. */
   step?: FlowStep;
   flowId: string;
-  /** Where a new one goes. */
-  position?: number;
   /** Where the step before ends: the first guess for a step inside an application. */
   startAt?: string;
   onSaved?: (record: { id: string }) => void;
@@ -96,7 +96,7 @@ export function StepDialog({ trigger, choices, step, flowId, position, startAt, 
       endpoint="/api/flow-steps"
       recordId={step?.id}
       initial={step}
-      extra={step ? undefined : { flowId, position }}
+      extra={step ? undefined : { flowId }}
       submitLabel={step ? undefined : "Add step"}
       onSaved={onSaved}
     />

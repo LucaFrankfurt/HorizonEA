@@ -181,24 +181,29 @@ function resolveReference(entry: Entry, { field, label, target }: Reference, rec
   return null;
 }
 
+const labelOf = (key: ResourceKey, field: string) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field;
 /** Names of natural key fields for people, e.g. "application and asset". */
-const listOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB").format(fields.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field));
+const listOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB").format(fields.map((field) => labelOf(key, field)));
+/** What tells records apart, e.g. "the environment or the id". */
+const anyOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB", { type: "disjunction" }).format([...fields, "id"].map((field) => `the ${labelOf(key, field)}`));
 
 /**
- * Finds the only record that rows without the column of the `optionalKey` can
- * mean, and fills it in. Not when another row of the file already stands for it.
+ * Finds the only record that rows with none of the `optionalKeys` can mean, and
+ * fills them in. Not when another row of the file already stands for it.
  */
 function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: Map<string, Entry>, meantBy: (row: Row) => string): Map<Entry, Row> {
-  const { naturalKey: fields, optionalKey } = RESOURCES[key];
-  const incomplete = optionalKey ? entries.filter((entry) => !entry.stored && !(optionalKey in entry.input)) : [];
+  const { naturalKey: fields, optionalKeys } = RESOURCES[key];
   const completed = new Map<Entry, Row>();
-  if (!optionalKey || !incomplete.length) return completed;
-  const rest = fields.filter((field) => field !== optionalKey);
+  if (!optionalKeys) return completed;
+  const isComplete = ({ input }: Entry) => optionalKeys.some((field) => field in input);
+  const incomplete = entries.filter((entry) => !entry.stored && !isComplete(entry));
+  if (!incomplete.length) return completed;
+  const rest = fields.filter((field) => !optionalKeys.includes(field));
   const restOf = (row: Row) => fold(rest.map((field) => row[field] ?? "").join("\0"));
   const keyOf = inputKeyReader(key);
   const named = new Set<string>();
-  for (const { input } of entries) {
-    const row = optionalKey in input && keyOf(input);
+  for (const entry of entries) {
+    const row = isComplete(entry) && keyOf(entry.input);
     if (row) named.add(meantBy(row));
   }
   const similar = groupBy(stored.filter((row) => !taken.has(String(row.id)) && !named.has(meantBy(row))), restOf);
@@ -206,11 +211,11 @@ function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: 
     const { input, issues } = entry;
     const candidates = similar.get(restOf(input)) ?? [];
     if (candidates.length === 1) {
-      input[optionalKey] = candidates[0][optionalKey];
+      for (const field of optionalKeys) input[field] = candidates[0][field];
       completed.set(entry, candidates[0]);
     }
     // One that has nothing there either is what the row says.
-    else if (candidates.length && candidates.every((row) => row[optionalKey])) issues._ = `${candidates.length} existing records have the same ${listOf(key, rest)}; add the ${optionalKey} or the id of the one to change`;
+    else if (candidates.length && candidates.every((row) => optionalKeys.some((field) => row[field]))) issues._ = `${candidates.length} existing records have the same ${listOf(key, rest)}; add ${anyOf(key, optionalKeys)} of the one to change`;
   }
   return completed;
 }

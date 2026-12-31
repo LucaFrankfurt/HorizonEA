@@ -66,7 +66,7 @@ export function dataModelGuide(): string {
     "",
     ...list(CLASSIFICATION_DESCRIPTIONS),
     "",
-    "A flow puts steps in order that belong together from beginning to end, e.g. Customer books an appointment. A step goes over one interface, or happens inside one application; it never repeats what the interface says about protocol or servers. Its direction is the way of the data in this step, so a call and its answer are two steps over the same interface. Number the positions 1, 2, 3: steps with the same position happen at the same time. A flow exists once for both landscapes: get_flow returns the steps of the chosen one and names the missingSteps. For a planned change, add the step over the To-Be interface at the position of the one it replaces. Completing an initiative moves the steps of a removed interface to the one that takes its place.",
+    "A flow puts steps in order that belong together from beginning to end, e.g. Customer books an appointment. A step goes over one interface, or happens inside one application; it never repeats what the interface says about protocol or servers. Its direction is the way of the data in this step, so a call and its answer are two steps over the same interface. Number the positions 1, 2, 3: steps with the same position happen at the same time. A flow exists once for both landscapes: get_flow returns the steps of the chosen one and names the missingSteps. For a planned change, add the step over the To-Be interface at the position of the one it replaces, with the same dataObject or the same name. Completing an initiative removes the old step then, and moves the other steps of a removed interface to the one that takes its place.",
     "",
     "## Delta",
     "",

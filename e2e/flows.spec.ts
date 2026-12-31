@@ -144,6 +144,32 @@ test("a flow says what the chosen architecture state does not have", async ({ pa
   await expectAccessible(page);
 });
 
+test("a new step goes to the end, also when the page does not know the latest ones, and says when it replaces another one", async ({ page, request }) => {
+  const flowId = await flowWith(request, "E2E Two people", [{ name: "E2E A", applicationId: id["E2E Shop"] }, { name: "E2E B", applicationId: id["E2E Shop"] }]);
+  await page.goto(`/flows/${flowId}`);
+  expect(await listed(page)).toEqual(["1 E2E A", "2 E2E B"]);
+  // Somebody else is faster.
+  for (const name of ["E2E C", "E2E D"]) await create(request, "flow-steps", { flowId, name, applicationId: id["E2E Shop"] });
+  const dialog = page.getByRole("dialog");
+  const add = async (button: string, name: string, over: string) => {
+    await page.getByRole("button", { name: button }).click();
+    await dialog.getByLabel(/^Interface/).selectOption(id[over]);
+    await dialog.getByLabel(/^What happens/).fill(name);
+  };
+  await add("Add step at the end", "E2E last", "E2E prices");
+  await expect(dialog.getByText("is only planned")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Add step" }).click();
+  await expect.poll(() => listed(page)).toEqual(["1 E2E A", "2 E2E B", "3 E2E C", "4 E2E D", "5 E2E last"]);
+
+  await add("Add step at the end", "E2E planned", "E2E sync");
+  await expect(dialog.getByText(/^E2E Portal is only planned\. Does this step replace one of today\?/)).toBeVisible();
+  await expectAccessible(page);
+  await dialog.getByLabel("Where does it happen?").selectOption({ label: "Inside an application" });
+  await expect(dialog.getByText("is only planned")).toHaveCount(0);
+  await dialog.getByLabel(/^Application/).selectOption(id["E2E Portal"]);
+  await expect(dialog.getByText(/^E2E Portal is only planned/)).toBeVisible();
+});
+
 test("the list finds flows by their steps, keeps filters in the address and can be saved as a view", async ({ page, request }) => {
   await flowWith(request, "E2E News", [{ name: "E2E send it out", interfaceId: id["E2E news"], dataObjectId: id["E2E Customer"] }]);
   await flowWith(request, "E2E Stocktaking", [{ name: "E2E count", applicationId: id["E2E Shop"] }]);

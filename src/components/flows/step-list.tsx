@@ -56,8 +56,6 @@ export function StepList({ flowId, stages, numbers, choices, observed, mode, onO
   const { model } = choices;
   const applications = new Map(model.applications.map((a) => [a.id, a]));
   const order = orderOf(stages);
-  // After a stage for a new step, whatever numbers the steps have.
-  const end = Math.max(0, ...stages.flat().map(({ step }) => step.position)) + 1;
 
   function move({ step }: FlowStepView, by: -1 | 1) {
     const next = moveStep(order, step.id, by);
@@ -73,9 +71,8 @@ export function StepList({ flowId, stages, numbers, choices, observed, mode, onO
       }
       choices={choices}
       flowId={flowId}
-      position={end}
       startAt={after?.to}
-      // At the end is where a new one is put anyway.
+      // The server puts a new one at the end, also after steps that this page does not know yet.
       onSaved={after && after !== stages.at(-1)?.at(-1) ? ({ id }) => onOrder(insertStep(order, after.step.id, id)) : undefined}
     />
   );

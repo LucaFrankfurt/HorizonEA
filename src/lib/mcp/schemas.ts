@@ -154,7 +154,7 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
   flowStep: {
     flow: "Flow the step belongs to",
     name: "What happens, e.g. Send the confirmation",
-    position: "Order of the step, ascending. Steps with the same position happen at the same time",
+    position: "Order of the step, ascending. Steps with the same position happen at the same time. A new step without one comes after all others",
     interface: "Interface the step goes over. Either this or application",
     application: "Application the step happens in when nothing goes over an interface. Either this or interface",
     dataObject: "What travels or is worked on in this step",
@@ -179,7 +179,7 @@ const isNullable = (schema: JsonSchema) => !!schema.anyOf?.some((option) => opti
 /** JSON Schema properties of a collection, with id references replaced by "name or id" fields. */
 function recordProperties(key: ResourceKey) {
   const { schema } = RESOURCES[key];
-  const source = z.toJSONSchema(schema, { io: "output" }).properties as Record<string, JsonSchema>;
+  const { properties: source, required: filled } = z.toJSONSchema(schema, { io: "output" }) as { properties: Record<string, JsonSchema>; required: string[] };
   const references = REFERENCES[key] ?? [];
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
@@ -194,7 +194,7 @@ function recordProperties(key: ResourceKey) {
       description += ` (${REFERENCE_HINT[reference.target]})`;
     }
     properties[name] = { ...property, description };
-    if (!isNullable(original) && original.default === undefined) required.push(name);
+    if (!isNullable(original) && original.default === undefined && filled.includes(field)) required.push(name);
   }
   return { properties, required };
 }

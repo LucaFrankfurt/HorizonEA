@@ -52,7 +52,8 @@ const optionalInt = z.preprocess(
 /** In small letters, as PostgreSQL returns them, so that ids can be compared as text. */
 const id = z.guid("Must be a valid id").toLowerCase();
 const optionalId = z.preprocess(blankToNull, id.nullable());
-const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), z.number().int().min(-MAX_INT).max(MAX_INT)).default(0);
+const wholeNumber = z.number().int().min(-MAX_INT).max(MAX_INT);
+const sortOrder = z.preprocess((v) => (blankToNull(v) === null ? 0 : Number(v)), wholeNumber).default(0);
 
 /**
  * Enum that accepts case / punctuation variations, e.g. "tier1", "on premises", "AS-IS".
@@ -179,7 +180,8 @@ export const flowSchema = z.object({
 export const flowStepSchema = z.object({
   flowId: id,
   name: requiredText(),
-  position: sortOrder,
+  /** Left out, a new step goes to the end of its flow. Only `createIn` knows where that is. */
+  position: z.preprocess((v) => (blankToNull(v) === null ? undefined : Number(v)), wholeNumber.optional()),
   interfaceId: optionalId,
   applicationId: optionalId,
   dataObjectId: optionalId,
@@ -313,9 +315,9 @@ export function parsePartial(schema: z.ZodObject, input: Record<string, unknown>
   const isBlank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
   const data = Object.fromEntries(
     Object.entries(result.data as Record<string, unknown>).filter(
-      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) is treated as "not supplied",
-      // while one that stays blank clears the field
-      ([key, value]) => key in input && !(isBlank(input[key]) && !isBlank(value)),
+      // keep supplied keys; a blank value that resolved to a default (e.g. an empty enum cell) or to nothing at all is treated
+      // as "not supplied", while one that stays blank clears the field
+      ([key, value]) => key in input && value !== undefined && !(isBlank(input[key]) && !isBlank(value)),
     ),
   );
   return { success: true as const, data };

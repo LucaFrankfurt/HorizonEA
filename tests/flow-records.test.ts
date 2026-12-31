@@ -12,6 +12,7 @@ const schema = await import("../src/lib/db/schema");
 const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { RESOURCES } = await import("../src/lib/api/resources");
 const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
+const { orderSteps } = await import("../src/lib/flow-steps");
 const { exportRows, exportSnapshot, importData, readCollections, readCsv, toCsv } = await import("../src/lib/import-export");
 import type { ResourceKey } from "../src/lib/api/resources";
 import type { ImportFile } from "../src/lib/import-plan";
@@ -92,6 +93,50 @@ describe("flows as records", () => {
     assert.deepEqual([report.restored, report.leftOut.map((r) => `${r.name}: ${r.reason}`)], [{ flows: 1, "flow-steps": 2 }, ['Confirm: the interface "Mails" no longer exists']]);
   });
 
+  describe("restored after the flow was put in order", () => {
+    const steps = async () => (await db.select().from(schema.flowSteps).where(eq(schema.flowSteps.flowId, id.Long)).orderBy(schema.flowSteps.position, schema.flowSteps.name)).map((s) => `${s.position} ${s.name}`);
+    const order = async (...names: string[][]) => orderSteps(db, id.Long, { steps: names.map((stage) => stage.map((name) => id[name])) }, ana);
+    const restore = async (name: string) => restoreRecord(db, (await deletion(id[name])).id, ana);
+    const append = (name: string, row: Row = { applicationId: id.Billing }) => add("flowStep", name, { flowId: id.Long, ...row });
+    beforeEach(async () => {
+      await add("flow", "Long");
+      for (const name of ["A", "B", "C", "D", "E"]) await append(name, "BD".includes(name) ? { interfaceId: id.Mails } : undefined);
+    });
+
+    it("they have their place back, and what is there by now moves on", async () => {
+      assert.deepEqual(await steps(), ["1 A", "2 B", "3 C", "4 D", "5 E"]);
+      await deleteRecord(db, "interface", id.Mails, ana);
+      await order(["A"], ["C"], ["E"]);
+      const report = await restore("Mails");
+      assert.deepEqual([report.restored, report.leftOut], [{ interfaces: 1, "flow-steps": 3 }, []], "with the one of the other flow");
+      assert.deepEqual(await steps(), ["1 A", "2 B", "3 C", "4 D", "5 E"]);
+      const [entry] = (await history({ record: id.Mails, action: "restore" })).filter((e) => !e.cascaded);
+      assert.equal(entry.linked, 3 + 3, "C moved on once, E twice");
+
+      await deleteRecord(db, "flowStep", id.B, ana);
+      await order(["A"], ["D"], ["C", "E"]);
+      await restore("B");
+      assert.deepEqual(await steps(), ["1 A", "2 B", "3 D", "4 C", "4 E"]);
+      const [moved] = await history({ record: id.C });
+      assert.deepEqual([moved.cascaded, moved.partOf?.name], [true, "B"], "the history says why");
+    });
+
+    it("also when a new step was added in the place of the last one", async () => {
+      await deleteRecord(db, "flowStep", id.E, ana);
+      await append("New end");
+      await restore("E");
+      assert.deepEqual((await steps()).slice(3), ["4 D", "5 E", "6 New end"]);
+    });
+
+    it("but steps that were at the same time still are", async () => {
+      await order(["A"], ["B", "C", "D"], ["E"]);
+      await deleteRecord(db, "interface", id.Mails, ana);
+      await order(["A"], ["C", "E"]);
+      await restore("Mails");
+      assert.deepEqual(await steps(), ["1 A", "2 B", "2 C", "2 D", "2 E"]);
+    });
+  });
+
   it("shows changes of the steps in the history of the flow and of the interface", async () => {
     await updateRecord(db, "flowStep", id.Send, { position: 3, interfaceId: id.Mails }, ana);
     for (const [name, about] of [["Order to cash", "flow"], ["Orders", "the interface before"], ["Mails", "the interface now"]]) {
@@ -119,8 +164,21 @@ describe("flows as records", () => {
 
     const [first] = await db.select().from(schema.flowSteps).where(eq(schema.flowSteps.id, id.Send));
     const sameName = await importData(db, readCollections({ "flow-steps": [{ flow: "Order to cash", name: "Send", position: 9 }] }), { mode: "merge" }, ana);
-    assert.match(JSON.stringify(sameName.errors), /2 existing records have the same flow and name; add the id/);
+    assert.match(JSON.stringify(sameName.errors), /2 existing records have the same flow and name; add the interface, the application or the id of the one to change/);
     assert.deepEqual((await db.select().from(schema.flowSteps).where(eq(schema.flowSteps.id, id.Send)))[0], first);
+  });
+
+  it("are other steps when they go over another interface, also under the same name", async () => {
+    const steps = async () => (await db.select().from(schema.flowSteps).where(eq(schema.flowSteps.flowId, id["Order to cash"])).orderBy(schema.flowSteps.position, schema.flowSteps.createdAt)).map((s) => [s.position, s.name, s.interfaceId === id.Orders ? "Orders" : s.interfaceId === id.Mails ? "Mails" : "Shop", s.notes].join(" "));
+    const load = async (...rows: Row[]) => (await importData(db, readCollections({ "flow-steps": rows.map((row) => ({ flow: "Order to cash", ...row })) }), { mode: "merge" }, ana)).summary.flowStep;
+    // The planned step has the name and the place of the one it replaces.
+    const planned = { name: "Send", position: 2, interface: "Mails" };
+    assert.deepEqual(await load(planned), { created: 1, updated: 0, unchanged: 0 });
+    assert.deepEqual(await load(planned, { name: "send", position: 2, interface: "orders" }), { created: 0, updated: 1, unchanged: 1 });
+    assert.deepEqual(await steps(), ["1 Check Shop ", "2 send Orders every hour", "2 Confirm Mails ", "2 Send Mails "]);
+    // A row that does not say where it happens means the only step of that name.
+    assert.deepEqual(await load({ name: "Confirm", notes: "by mail" }, { name: "check", position: 4 }), { created: 0, updated: 2, unchanged: 0 });
+    assert.deepEqual(await steps(), ["2 send Orders every hour", "2 Confirm Mails by mail", "2 Send Mails ", "4 check Shop "]);
   });
 
   it("are not lost without a word when a file does not know them", async () => {

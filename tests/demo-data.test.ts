@@ -11,6 +11,9 @@ const { loadDeployments } = await import("../src/lib/data/flows");
 const { loadModelFrom } = await import("../src/lib/data/portfolio");
 const { DATA_CLASSIFICATIONS } = await import("../src/lib/domain");
 const { factsOf, modelIn, stagesOf } = await import("../src/lib/flows");
+const { exportRows, exportSnapshot, importData, readCollections, readCsv, toCsv } = await import("../src/lib/import-export");
+const { flowSteps } = await import("../src/lib/db/schema");
+const { SYSTEM } = await import("../src/lib/auth/principal");
 const { pathsOf } = await import("../src/lib/runtime");
 type Model = Awaited<ReturnType<typeof loadModelFrom>>;
 
@@ -72,6 +75,22 @@ describe("data flows of the demo landscape", () => {
         assert.ok(["Both ways", step.direction].includes(said.get(`${step.interfaceId} ${step.dataObjectId}`)!), `${step.name}: ${said.get(`${step.interfaceId} ${step.dataObjectId}`)}`);
       }
       assert.ok(model.flowSteps.some((step) => step.applicationId) && model.flowSteps.some((step) => step.direction === "Target to source"));
+    });
+
+    it("can be merged into another instance, and written as CSV without ids", async () => {
+      const db = await getDb();
+      const total = model.flowSteps.length;
+      // The other instance has the same records under ids of its own.
+      const elsewhere = JSON.parse(JSON.stringify(await exportSnapshot(db)).replace(/"(\w{8})(-\w{4}-\w{4}-\w{4}-\w{12})"/g, (_, first, rest) => `"${[...first].reverse().join("")}${rest}"`));
+      assert.ok(!model.flowSteps.some(({ id }) => JSON.stringify(elsewhere).includes(id)));
+      const merged = await importData(db, readCollections(elsewhere), { mode: "merge", dryRun: true }, SYSTEM);
+      assert.deepEqual([merged.errors, merged.summary.flowStep], [[], { created: 0, updated: 0, unchanged: total }]);
+
+      const { rows } = await exportRows(db, "flowStep");
+      const file = readCsv("flowStep", toCsv(["flow", "name", "position", "interface", "application", "dataObject", "direction"], rows));
+      await db.delete(flowSteps);
+      const runs = [await importData(db, file, { mode: "merge" }, SYSTEM), await importData(db, file, { mode: "merge" }, SYSTEM)];
+      assert.deepEqual(runs.map(({ errors, summary }) => [errors, summary.flowStep]), [[[], { created: total, updated: 0, unchanged: 0 }], [[], { created: 0, updated: 0, unchanged: total }]]);
     });
   });
 });

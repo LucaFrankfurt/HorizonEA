@@ -3,6 +3,7 @@ import type { CompletionStep, StepChange } from "./completion";
 import type { LoadedModel } from "./data/portfolio";
 import type { FlowStep, Interface } from "./db/schema";
 import type { DataDirection } from "./domain";
+import { modelIn } from "./flows";
 import { isOperational } from "./risk";
 import { keepsData } from "./runtime";
 import { listNames } from "./utils";
@@ -63,14 +64,42 @@ export function proposePlaces(scope: CompletionScope) {
   }
 }
 
-/** Whether a flow has a step at its new place already: under the same name, or at the same position with the same data. */
-const isThereAlready = (model: LoadedModel, step: FlowStep, place: Partial<Pick<FlowStep, "interfaceId" | "applicationId">>) =>
-  model.flowSteps.some(
-    (other) =>
-      other.flowId === step.flowId &&
-      (place.interfaceId ? other.interfaceId === place.interfaceId : other.applicationId === place.applicationId) &&
-      (other.name === step.name || (other.position === step.position && other.dataObjectId === step.dataObjectId)),
-  );
+/** Where a step can go when the interface or application it needs is removed. */
+type Place = Partial<Pick<FlowStep, "interfaceId" | "applicationId" | "direction">>;
+
+/**
+ * Old step → the one its flow has at a new place already. The old one is then
+ * removed instead of moved. A step stands in for one at the same position with
+ * the same name. A planned one also does when only the data object is the same,
+ * or when it has the same name at another position. The name is the same as well
+ * when it says the new application instead of the old one, as the form suggests
+ * it. Each stands in for one step only, the closest. Whatever else is alike
+ * moves: a step too many is easy to see and to delete, one that is gone is not.
+ */
+function standInsOf({ model, replacements, nameOf }: CompletionScope, placesOf: (step: FlowStep) => Place[]): Map<FlowStep, FlowStep> {
+  const today = modelIn(model, "as-is");
+  const current = new Set([...today.interfaces, ...today.applications].map(({ id }) => id));
+  const pairs = model.flowSteps.flatMap((step) => {
+    const places = placesOf(step);
+    if (!places.length) return [];
+    const names = [step.name, ...[...replacements].flatMap(([from, to]) => to.map((id) => step.name.replaceAll(nameOf(from), () => nameOf(id))))];
+    const there = model.flowSteps.filter((other) => other.flowId === step.flowId && places.some((place) => Object.entries(place).every(([field, value]) => other[field as keyof Place] === value)));
+    return there.flatMap((other) => {
+      const distance = Math.abs(other.position - step.position);
+      const [sameName, sameData] = [names.includes(other.name), !!step.dataObjectId && other.dataObjectId === step.dataObjectId];
+      const isPlanned = !current.has((other.interfaceId ?? other.applicationId)!);
+      return (sameName && (!distance || isPlanned)) || (sameData && !distance && isPlanned) ? [{ step, other, distance, sameName }] : [];
+    });
+  });
+  const standIns = new Map<FlowStep, FlowStep>();
+  const used = new Set<FlowStep>();
+  for (const { step, other } of pairs.sort((a, b) => a.distance - b.distance || Number(b.sameName) - Number(a.sameName))) {
+    if (standIns.has(step) || used.has(other)) continue;
+    standIns.set(step, other);
+    used.add(other);
+  }
+  return standIns;
+}
 
 /** `"A" and "B"`, each once. */
 const inQuotes = (names: string[]) => listNames([...new Set(names)].sort((a, b) => a.localeCompare(b)).map((name) => `"${name}"`));
@@ -79,8 +108,9 @@ const inQuotes = (names: string[]) => listNames([...new Set(names)].sort((a, b) 
  * Interfaces of retired applications are removed and planned ones become
  * current. What only the removed ones said about the data is handed over to
  * their successors, or the step says that nobody carries it on. The same goes
- * for the steps of flows. They move together with the removal: on their own they
- * would be deleted with the interface, or leave one that stays.
+ * for the steps of flows, unless the flow has the new step already. They move
+ * together with the removal: on their own they would be deleted with the
+ * interface, or leave one that stays.
  */
 export function proposeInterfaces(scope: CompletionScope) {
   const { model, retired, kept, replacements, nameOf, doubts, propose } = scope;
@@ -112,14 +142,37 @@ export function proposeInterfaces(scope: CompletionScope) {
     return successorsOf(iface).filter((other) => other.architectureState === "To-Be" && (other.name === iface.name || replacements.get(via)?.includes(other.viaApplicationId ?? "")));
   };
   const takingOver = new Set(model.interfaces.flatMap(plannedInstead));
+  /** The interfaces that are removed, each with those that take its place. */
+  const removed = new Map<Interface, Interface[]>();
+  for (const iface of model.interfaces) {
+    const planned = plannedInstead(iface);
+    if (planned.length || endsOf(iface).some((id) => retired.has(id))) removed.set(iface, planned.length ? planned : successorsOf(iface));
+  }
+  /** Where the data of an old interface goes over a new one, as seen from the new one. */
+  const over = (next: Interface, iface: Interface, direction: DataDirection) => {
+    const [from, to] = endsOf(iface).map(heirsOf);
+    return joins(next, from, to) === "same" ? direction : TURNED[direction];
+  };
+  const standIns = standInsOf(scope, (step) => {
+    if (step.applicationId) return (replacements.get(step.applicationId) ?? []).map((applicationId) => ({ applicationId }));
+    const iface = model.interfaces.find(({ id }) => id === step.interfaceId)!;
+    return (removed.get(iface) ?? []).map((next) => ({ interfaceId: next.id, direction: over(next, iface, step.direction) }));
+  });
 
   /** What becomes of the steps over an interface that goes. `lost` names the flow of every step that nothing takes over; those are deleted with the interface. */
-  function proposeSteps(iface: Interface, successors: Interface[], heir: Interface | undefined, isTurned: (next: Interface) => boolean) {
+  function proposeSteps(iface: Interface, successors: Interface[], heir: Interface | undefined) {
     const taken = new Map<Interface, string[]>();
+    const replaced: string[] = [];
     const lost: string[] = [];
     const changes: StepChange[] = [];
     for (const step of model.flowSteps.filter(({ interfaceId }) => interfaceId === iface.id)) {
       const flow = flows.get(step.flowId)!;
+      const standIn = standIns.get(step);
+      if (standIn) {
+        replaced.push(`. "${flow}" has "${standIn.name}" over ${titleOf(successors.find(({ id }) => id === standIn.interfaceId)!)} already, so the old step "${step.name}" is removed`);
+        changes.push({ key: "flowStep", recordId: step.id, set: null });
+        continue;
+      }
       const carrying = successors.filter((next) => model.interfaceDataObjects.some((link) => link.interfaceId === next.id && link.dataObjectId === step.dataObjectId));
       const next = carrying.length === 1 ? carrying[0] : heir;
       if (!next) {
@@ -127,21 +180,19 @@ export function proposeInterfaces(scope: CompletionScope) {
         continue;
       }
       taken.set(next, [...(taken.get(next) ?? []), flow]);
-      const set = { interfaceId: next.id, direction: isTurned(next) ? TURNED[step.direction] : step.direction };
-      changes.push({ key: "flowStep", recordId: step.id, set: isThereAlready(model, step, { interfaceId: next.id }) ? null : set });
+      changes.push({ key: "flowStep", recordId: step.id, set: { interfaceId: next.id, direction: over(next, iface, step.direction) } });
     }
     const text = [...taken].map(([next, names]) => `. ${inQuotes(names)} ${new Set(names).size > 1 ? "go" : "goes"} over ${titleOf(next)} instead`);
+    text.push(...replaced.sort());
     if (lost.length) text.push(`. ${inQuotes(lost)} ${new Set(lost).size > 1 ? "lose" : "loses"} ${lost.length > 1 ? `${lost.length} steps` : "a step"}`);
     return { text: text.join(""), changes, lost };
   }
 
   /** Successor → what it takes over from the removed interfaces. */
   const handedOver = new Map<Interface, { from: Set<string>; links: Map<string, Row & { direction: DataDirection }>; cautions: string[] }>();
-  function remove(iface: Interface) {
+  function remove(iface: Interface, successors: Interface[]) {
     const cautions = [...new Set([...endsOf(iface), iface.viaApplicationId ?? ""].flatMap(doubts))];
     const links = model.interfaceDataObjects.filter((link) => link.interfaceId === iface.id);
-    const planned = plannedInstead(iface);
-    const successors = planned.length ? planned : successorsOf(iface);
     const carried = new Set(model.interfaceDataObjects.filter((link) => successors.some((next) => next.id === link.interfaceId)).map((link) => link.dataObjectId));
     const missing = links.filter((link) => !carried.has(link.dataObjectId));
     const [from, to] = endsOf(iface).map(heirsOf);
@@ -152,7 +203,7 @@ export function proposeInterfaces(scope: CompletionScope) {
     if (missing.length && heir) {
       const known = handedOver.get(heir) ?? { from: new Set<string>(), links: new Map<string, Row & { direction: DataDirection }>(), cautions: [] };
       for (const { dataObjectId, direction, notes } of missing) {
-        const way = joins(heir, from, to) === "same" ? direction : TURNED[direction];
+        const way = over(heir, iface, direction);
         const other = known.links.get(dataObjectId);
         known.links.set(dataObjectId, { interfaceId: heir.id, dataObjectId, direction: other && other.direction !== way ? "Both ways" : way, notes: other?.notes ?? notes });
       }
@@ -162,7 +213,7 @@ export function proposeInterfaces(scope: CompletionScope) {
       cautions.push(`No interface between ${listNames(from.map(nameOf))} and ${listNames(to.map(nameOf))} carries ${lost} yet. Document that first, or tick this if the data takes another way now or is no longer needed`);
     }
     const along = links.length ? `, with its link${links.length > 1 ? "s" : ""} to ${listNames(links.map((link) => objects.get(link.dataObjectId)!))}` : "";
-    const steps = proposeSteps(iface, successors, heir, (next) => joins(next, from, to) !== "same");
+    const steps = proposeSteps(iface, successors, heir);
     // An interface that has to be documented for the data takes the steps as well.
     if (steps.lost.length && isReplaced && !missing.length) {
       const [noun, are] = steps.lost.length > 1 ? ["steps", "they are"] : ["step", "it is"];
@@ -172,11 +223,12 @@ export function proposeInterfaces(scope: CompletionScope) {
   }
 
   for (const iface of model.interfaces) {
-    const ends = endsOf(iface);
-    if (ends.some((id) => retired.has(id)) || plannedInstead(iface).length) {
-      remove(iface);
+    const successors = removed.get(iface);
+    if (successors) {
+      remove(iface, successors);
       continue;
     }
+    const ends = endsOf(iface);
     const through = iface.viaApplicationId ? [iface.viaApplicationId] : [];
     const via = replacementOf(scope, iface.viaApplicationId, ...ends);
     if (via) {
@@ -192,10 +244,12 @@ export function proposeInterfaces(scope: CompletionScope) {
   for (const step of model.flowSteps) {
     const inside = replacementOf(scope, step.applicationId);
     if (!inside) continue;
-    const next = { applicationId: inside.id };
     const title = `"${step.name}" of "${flows.get(step.flowId)}"`;
-    if (isThereAlready(model, step, next)) propose(`inside:${step.id}`, "Flows", `${title} no longer happens in ${inside.before}, only in ${nameOf(inside.id!)}`, { key: "flowStep", recordId: step.id, set: null }, inside.cautions);
-    else propose(`inside:${step.id}`, "Flows", `${title} happens in ${nameOf(inside.id!)} instead of ${inside.before}`, { key: "flowStep", recordId: step.id, set: next }, inside.cautions);
+    const standIn = standIns.get(step);
+    if (standIn) {
+      const text = `${title} no longer happens in ${inside.before}, only ${standIn.name === step.name ? "" : `as "${standIn.name}" `}in ${nameOf(standIn.applicationId!)}`;
+      propose(`inside:${step.id}`, "Flows", text, { key: "flowStep", recordId: step.id, set: null }, inside.cautions);
+    } else propose(`inside:${step.id}`, "Flows", `${title} happens in ${nameOf(inside.id!)} instead of ${inside.before}`, { key: "flowStep", recordId: step.id, set: { applicationId: inside.id } }, inside.cautions);
   }
 
   // ---- data objects ----

@@ -29,7 +29,7 @@ const CREATE: Record<ResourceKey, string> = {
   dataObject: "Adds a data object: business information such as Customer or Invoice, with its confidentiality.",
   interfaceDataObject: "Records that an interface carries a data object, and which way it goes.",
   flow: "Adds a flow: something that runs from beginning to end over several interfaces, e.g. Customer books an appointment. Add its steps with create_flow_step.",
-  flowStep: "Adds a step to a flow: over an interface, or inside one application. Always send position (1, 2, 3 …): steps with the same one happen at the same time. A call and its answer are two steps over the same interface.",
+  flowStep: "Adds a step to a flow: over an interface, or inside one application. Without a position it comes after all others; steps with the same position happen at the same time. A call and its answer are two steps over the same interface.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -136,7 +136,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Import records",
       description:
-        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom; steps of flows: flow and name), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
+        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom; steps of flows: flow, name, and interface or application), so repeating an import changes nothing. Number the steps of flows here: only create_flow_step puts one without a position at the end. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
       inputSchema: z.strictObject({
         data: z
           .strictObject(Object.fromEntries(SLUGS.map((slug) => [slug, z.array(z.record(z.string(), z.unknown())).optional()])))

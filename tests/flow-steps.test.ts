@@ -12,6 +12,8 @@ const { SYSTEM } = await import("../src/lib/auth/principal");
 const { listHistory, parseHistoryQuery } = await import("../src/lib/audit");
 const { POST: order } = await import("../src/app/api/flows/[id]/order/route");
 const { POST: draft } = await import("../src/app/api/data-objects/[id]/flow/route");
+const { POST: addStep } = await import("../src/app/api/flow-steps/route");
+const { PATCH: changeStep } = await import("../src/app/api/flow-steps/[id]/route");
 
 const NOBODY = "00000000-0000-4000-8000-000000000001";
 const call = async (handler: typeof order, id: string, body: unknown) => {
@@ -75,6 +77,24 @@ describe("the order of the steps of a flow", () => {
     assert.equal((await call(order, id.flow, { steps: [[steps.d], [steps.a], [steps.b], [steps.c], [foreign]] })).status, 409);
     assert.deepEqual([await positions(id.flow), await positions(other)], [before, ["7 x"]]);
     await deleteRecord(await getDb(), "flow", other, SYSTEM);
+  });
+
+  it("puts a new step that says no position after all others, also those somebody else has just added", async () => {
+    const request = (method: string, body: object) => new NextRequest("http://localhost/api/flow-steps", { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const add = (name: string, more: object = {}) => addStep(request("POST", { flowId: id.flow, name, applicationId: id.Shop, ...more }));
+    const added = await Promise.all([add("one"), add("another"), add("blank", { position: "" })]);
+    assert.deepEqual((await Promise.all(added.map(async (res) => (await res.json()).position))).sort(), [5, 6, 7]);
+    await add("first of all", { position: 0 });
+    assert.deepEqual((await positions(id.flow)).map((text) => text.slice(0, 1)), ["0", "1", "2", "3", "4", "5", "6", "7"]);
+    const kept = await changeStep(request("PATCH", { position: null, notes: "x" }), { params: Promise.resolve({ id: steps.c }) });
+    assert.deepEqual([kept.status, (await kept.json()).position], [200, 3], "a change without one keeps it");
+
+    const other = await create("flow", { name: "Empty one" });
+    assert.equal((await stepsOf(other)).length, 0);
+    await add("x", { flowId: other });
+    assert.deepEqual(await positions(other), ["1 x"]);
+    await deleteRecord(await getDb(), "flow", other, SYSTEM);
+    assert.deepEqual([(await add("y", { flowId: NOBODY })).status, (await add("y", { position: "x" })).status], [422, 422]);
   });
 
   it("names every step once, in lists that are not empty, of a flow that exists", async () => {

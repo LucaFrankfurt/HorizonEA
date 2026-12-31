@@ -132,6 +132,10 @@ describe("flows for MCP clients", () => {
     assert.deepEqual([created.flow, created.interface, created.dataObject, created.application], ["Returns", "Invoice API", "Invoice", null]);
     await assert.rejects(call("create_flow_step", { flow: "Returns", name: "X", interface: "Invoice API", application: "Shop" }, editor), /application: A step goes over an interface or happens in one application, not both/);
     await assert.rejects(call("create_flow_step", { flow: "Returns", name: "X" }, editor), /interface: Choose the interface/);
+    // Without a position a step goes to the end. Nobody has to know which one that is.
+    const { created: last } = await call("create_flow_step", { flow: "Returns", name: "Thank the customer", application: "Shop" }, editor);
+    assert.equal(last.position, 3);
+    await call("delete_record", { collection: "flow-steps", record: last.id, confirm: true }, editor);
     const { updated } = await call("update_flow_step", { record: created.id, direction: "Both ways", dataObject: null }, editor);
     assert.deepEqual([updated.direction, updated.dataObject, updated.position], ["Both ways", null, 2]);
 

@@ -32,8 +32,8 @@ export interface ResourceDef {
   orderBy: PgColumn[];
   /** Natural key used to match rows during CSV/JSON import when no id is given. Same columns as the unique index, if the table has one. */
   naturalKey: string[];
-  /** Part of the natural key that files written before it existed do not have. A row without it means the only record that agrees with the rest of the key. */
-  optionalKey?: string;
+  /** Parts of the natural key that a file may leave out, e.g. one written before they existed. A row with none of them means the only record that agrees with the rest of the key. */
+  optionalKeys?: string[];
 }
 
 export type ResourceKey =
@@ -108,7 +108,7 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     schema: applicationAssetSchema,
     orderBy: [s.applicationAssets.createdAt],
     naturalKey: ["applicationId", "assetId", "environment"],
-    optionalKey: "environment",
+    optionalKeys: ["environment"],
   },
   initiative: {
     key: "initiative",
@@ -198,7 +198,9 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     table: s.flowSteps,
     schema: flowStepSchema,
     orderBy: [s.flowSteps.flowId, s.flowSteps.position, s.flowSteps.createdAt],
-    naturalKey: ["flowId", "name"],
+    // A planned step often has the name of the one it replaces.
+    naturalKey: ["flowId", "name", "interfaceId", "applicationId"],
+    optionalKeys: ["interfaceId", "applicationId"],
   },
 };
 

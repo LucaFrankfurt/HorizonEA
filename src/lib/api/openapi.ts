@@ -625,20 +625,25 @@ interface Property {
   field: Field;
   value: JsonSchema;
   nullable: boolean;
+  /** Has to be sent for a new record. */
+  required: boolean;
   default?: unknown;
   description?: string;
 }
 
 function propertiesOf(key: ResourceKey): Property[] {
-  const input = z.toJSONSchema(RESOURCES[key].schema, { io: "output" }).properties as Record<string, JsonSchema>;
+  const { properties: input, required: filled } = z.toJSONSchema(RESOURCES[key].schema, { io: "output" }) as { properties: Record<string, JsonSchema>; required: string[] };
   return fieldsOf(key).map((field) => {
     const reference = REFERENCES[key]?.find((r) => r.field === field.name);
     const description = field.readOnly ? READ_ONLY[field.name] : FIELD_DESCRIPTIONS[key][reference?.label ?? field.name];
+    const nullable = !field.column.notNull;
+    const fallback = input[field.name]?.default;
     return {
       field,
       value: valueSchema(field, input),
-      nullable: !field.column.notNull,
-      default: input[field.name]?.default,
+      nullable,
+      required: !nullable && fallback === undefined && filled.includes(field.name),
+      default: fallback,
       description: reference ? `${description} (id)` : description,
     };
   });
@@ -654,7 +659,7 @@ const describe = ({ value, nullable, description }: Property, more: JsonSchema =
 function recordSchemas(key: ResourceKey): Record<string, JsonSchema> {
   const all = propertiesOf(key);
   const input = all.filter(({ field }) => !field.readOnly);
-  const required = input.filter((p) => !p.nullable && p.default === undefined).map((p) => p.field.name);
+  const required = input.filter((p) => p.required).map((p) => p.field.name);
   const noun = nounOf(key);
   return {
     [schemaName(key)]: object(Object.fromEntries(all.map((p) => [p.field.name, describe(p, p.field.readOnly ? { readOnly: true } : {})])), `Stored ${noun}`),
