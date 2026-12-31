@@ -78,7 +78,7 @@ describe("MCP server", () => {
         assert.equal((await c.listTools()).tools.length, 54);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
-        assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
+        assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 31);
         await c.close();
       });
     }
@@ -118,9 +118,9 @@ describe("MCP server", () => {
   describe("read tools", () => {
     it("filters and pages lists", async () => {
       const first = await call(client, "list_applications", { limit: 10 });
-      assert.deepEqual([first.total, first.returned, first.nextOffset], [30, 10, 10]);
-      const last = await call(client, "list_applications", { limit: 10, offset: 20 });
-      assert.deepEqual([last.returned, last.nextOffset], [10, null]);
+      assert.deepEqual([first.total, first.returned, first.nextOffset], [31, 10, 10]);
+      const last = await call(client, "list_applications", { limit: 10, offset: 30 });
+      assert.deepEqual([last.returned, last.nextOffset], [1, null]);
       const risky = await call(client, "list_applications", { minRiskLevel: "critical", sortBy: "risk", limit: 200 });
       assert.ok(risky.total > 0 && risky.items.every((a: Json) => a.riskLevel === "critical"));
       assert.deepEqual(risky.items.map((a: { riskScore: number }) => a.riskScore), risky.items.map((a: { riskScore: number }) => a.riskScore).sort((a: number, b: number) => b - a));
@@ -185,7 +185,7 @@ describe("MCP server", () => {
       assert.equal(risk.total, risk.levels.critical + risk.levels.high);
       const delta = await call(client, "compare_states");
       const { applications } = delta;
-      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 29);
+      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 30);
       assert.ok(!applications.removed.some((app: { name: string }) => app.name === "Legacy Intranet"), "retired applications are gone already");
     });
   });
@@ -308,21 +308,23 @@ describe("MCP server", () => {
     it("names everything a delete takes along, over all levels", async () => {
       const remove = (collection: string, record: string, confirm = true) => call(client, "delete_record", { collection, record, confirm });
       for (const name of ["Shop", "Billing", "Broker"]) await call(client, "create_application", { name, businessDomain: "Test" });
-      await call(client, "create_data_object", { name: "Invoice", leadingApplication: "Billing" });
+      const links = async () => (await listRecords(await getDb(), "interfaceDataObject")).length;
+      const before = await links();
+      await call(client, "create_data_object", { name: "Price list", leadingApplication: "Billing" });
       await call(client, "create_interface", { name: "Invoicing", sourceApplication: "Shop", targetApplication: "Billing", viaApplication: "Broker" });
-      await call(client, "create_interface_data_object", { interface: "Invoicing", dataObject: "Invoice", direction: "Target to source" });
+      await call(client, "create_interface_data_object", { interface: "Invoicing", dataObject: "Price list", direction: "Target to source" });
 
       const preview = await remove("applications", "Billing", false);
-      assert.deepEqual(preview.alsoDeleted, { interfaces: { count: 1, records: ["Invoicing"] }, "interface-data-objects": { count: 1, records: ["Invoicing → Invoice"] } });
-      assert.deepEqual(preview.unlinked, { "data-objects": { count: 1, records: ["Invoice"] } });
+      assert.deepEqual(preview.alsoDeleted, { interfaces: { count: 1, records: ["Invoicing"] }, "interface-data-objects": { count: 1, records: ["Invoicing → Price list"] } });
+      assert.deepEqual(preview.unlinked, { "data-objects": { count: 1, records: ["Price list"] } });
       const broker = await remove("applications", "Broker", false);
       assert.deepEqual([broker.alsoDeleted, broker.unlinked], [{}, { interfaces: { count: 1, records: ["Invoicing"] } }]);
 
       const done = await remove("applications", "Billing");
       assert.deepEqual([done.alsoDeleted, done.unlinked], [preview.alsoDeleted, preview.unlinked], "what happens is what was announced");
-      assert.equal((await listRecords(await getDb(), "interfaceDataObject")).length, 0);
+      assert.equal(await links(), before);
       for (const name of ["Shop", "Broker"]) await remove("applications", name);
-      await remove("data-objects", "Invoice");
+      await remove("data-objects", "Price list");
     });
 
     it("applies the same validation as the REST API", async () => {
@@ -476,7 +478,7 @@ describe("MCP server", () => {
   describe("resources, prompts and completion", () => {
     it("reads records, the dashboard, the guide and CSV exports", async () => {
       const { resources } = await client.listResources();
-      assert.equal(resources.length, 2 + 30 + 12, "guide, dashboard, applications, initiatives");
+      assert.equal(resources.length, 2 + 31 + 12, "guide, dashboard, applications, initiatives");
       const listed = resources.find((r) => r.name === "SAP ECC 6.0")!;
       const text = async (uri: string) => ((await client.readResource({ uri })).contents[0] as { text: string }).text;
       assert.equal(JSON.parse(await text(listed.uri)).name, "SAP ECC 6.0");

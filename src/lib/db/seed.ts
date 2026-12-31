@@ -3,6 +3,7 @@ import { clearDatabase } from "./collections";
 import * as s from "./schema";
 import { seedCapabilities, type SeedCapability } from "./seed-capabilities";
 import { seedCosts } from "./seed-costs";
+import { seedDataObjects } from "./seed-data-objects";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
 export async function seedDatabase(db: Database, options: { reset?: boolean } = {}) {
@@ -79,10 +80,10 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
     if (appTech.length) await tx.insert(s.applicationTechnologies).values(appTech);
 
     const appAssets = seedApplications.flatMap((a) =>
-      (a.assets ?? []).map(([name, role]) => {
+      (a.assets ?? []).map(([name, role, { entry, ...place } = {}]) => {
         const id = assetId.get(name);
         if (!id) throw new Error(`Seed: unknown asset ${name}`);
-        return { applicationId: app(a.name), assetId: id, role };
+        return { applicationId: app(a.name), assetId: id, role, entryApplicationId: entry && app(entry), ...place };
       }),
     );
     if (appAssets.length) await tx.insert(s.applicationAssets).values(appAssets);
@@ -104,18 +105,45 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
     };
     await addCapabilities(seedCapabilities, null);
 
-    await tx.insert(s.interfaces).values(
-      seedInterfaces.map((i) => ({
-        name: i.name,
-        sourceApplicationId: app(i.source),
-        targetApplicationId: app(i.target),
-        dataFlow: i.dataFlow,
-        protocol: i.protocol,
-        integrationPattern: i.integrationPattern,
-        direction: i.direction ?? "Unidirectional",
-        architectureState: i.architectureState,
-      })),
+    const interfaceRows = await tx
+      .insert(s.interfaces)
+      .values(
+        seedInterfaces.map((i) => ({
+          name: i.name,
+          sourceApplicationId: app(i.source),
+          targetApplicationId: app(i.target),
+          viaApplicationId: i.via && app(i.via),
+          dataFlow: i.dataFlow,
+          protocol: i.protocol,
+          integrationPattern: i.integrationPattern,
+          direction: i.direction ?? "Unidirectional",
+          architectureState: i.architectureState,
+        })),
+      )
+      .returning({ id: s.interfaces.id, name: s.interfaces.name });
+    const interfaceId = new Map(interfaceRows.map((i) => [i.name, i.id]));
+
+    const objectRows = await tx
+      .insert(s.dataObjects)
+      .values(
+        seedDataObjects.map((o) => ({
+          name: o.name,
+          description: o.description,
+          classification: o.classification,
+          personalData: o.personalData ?? false,
+          leadingApplicationId: app(o.leading),
+          owner: o.owner,
+        })),
+      )
+      .returning({ id: s.dataObjects.id });
+    const flows = seedDataObjects.flatMap((object, i) =>
+      object.interfaces.map(([name, direction, notes]) => {
+        const id = interfaceId.get(name);
+        if (!id) throw new Error(`Seed: unknown interface ${name}`);
+        return { interfaceId: id, dataObjectId: objectRows[i].id, direction, notes };
+      }),
     );
+    await tx.insert(s.interfaceDataObjects).values(flows);
 
     for (const init of seedInitiatives) {
       const [row] = await tx
@@ -170,6 +198,7 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       technologies: techRows.length,
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
+      dataObjects: objectRows.length,
       applicationCosts: costs.length,
       capabilities: capabilityCount,
       initiatives: seedInitiatives.length,

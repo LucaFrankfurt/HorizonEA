@@ -66,17 +66,17 @@ describe("list endpoints", () => {
         query = /<\/api\/applications\?([^>]*)>; rel="next"/.exec(res.link ?? "")?.[1];
       }
       assert.deepEqual([seen.length, new Set(seen).size], [total, total]);
-      assert.equal(total, 29);
+      assert.equal(total, 30);
     });
 
     it("links back to the first and the previous page", async () => {
       const { link } = await list("application", "q=a&offset=10&limit=4");
       assert.equal(link, '</api/applications?q=a&offset=0&limit=4>; rel="first", </api/applications?q=a&offset=6&limit=4>; rel="prev", </api/applications?q=a&offset=14&limit=4>; rel="next"');
       const beyond = await list("application", "offset=500&limit=10");
-      assert.deepEqual([beyond.rows, beyond.total], [[], 30]);
-      assert.match(beyond.link!, /offset=20&limit=10>; rel="prev"$/);
-      assert.equal((await list("application", "limit=30")).link, null);
-      assert.equal((await list("application", "offset=28")).rows.length, 2);
+      assert.deepEqual([beyond.rows, beyond.total], [[], 31]);
+      assert.match(beyond.link!, /offset=21&limit=10>; rel="prev"$/);
+      assert.equal((await list("application", "limit=31")).link, null);
+      assert.equal((await list("application", "offset=29")).rows.length, 2);
     });
 
     it("sorts by several fields, descending with a minus, and puts missing values last", async () => {
@@ -129,7 +129,7 @@ describe("list endpoints", () => {
       for (const [text, hits] of [["100%", 1], ["%", 1], ["n_i", 1], ["_", 1], ["\\", 1], ["green", 1], ["S_P", 0]] as const) {
         assert.equal((await list("application", `q=${encodeURIComponent(text)}`)).total, hits, text);
       }
-      assert.equal((await list("application", "q=")).total, 31);
+      assert.equal((await list("application", "q=")).total, 32);
     });
 
     it("filters by id, revision and time, with a date standing for the whole day", async () => {
@@ -144,12 +144,12 @@ describe("list endpoints", () => {
       assert.deepEqual(await found("updatedAt=2031-03-05"), [app.id]);
       assert.deepEqual(await found("updatedAt[gte]=2031-03-05"), [app.id, other.id]);
       assert.deepEqual(await found("updatedAt[gt]=2031-03-05"), [other.id]);
-      assert.equal((await list("application", "updatedAt[lte]=2031-03-05")).total, 30);
-      assert.equal((await list("application", "updatedAt[lt]=2031-03-05")).total, 29);
+      assert.equal((await list("application", "updatedAt[lte]=2031-03-05")).total, 31);
+      assert.equal((await list("application", "updatedAt[lt]=2031-03-05")).total, 30);
       assert.deepEqual(await found("updatedAt=2031-03-05T23:59:59.123Z"), [app.id], "the value of the response finds the record");
       assert.deepEqual(await found("updatedAt[gt]=2031-03-05T23:59:59.123Z"), [other.id], "and leads past it");
       assert.deepEqual(await found("updatedAt[gte]=2031-03-06T01:00:00%2B01:00"), [other.id]);
-      assert.equal((await list("application", "updatedAt[lte]=9999-12-31")).total, 31);
+      assert.equal((await list("application", "updatedAt[lte]=9999-12-31")).total, 32);
     });
   });
 

@@ -128,7 +128,7 @@ test("suggestions become data objects with their links in one step", async ({ pa
 
 test("the list of interfaces filters by data and downloads what it shows", async ({ page, request }) => {
   await request.post("/api/data-objects/link", { data: { dataObjects: [{ name: "E2E Person", classification: "Confidential", personalData: true, interfaces: [{ id: id.news }] }, { name: "=E2E Price", interfaces: [{ id: id.lookup }] }] } });
-  await page.goto("/interfaces?mode=as-is");
+  await page.goto("/interfaces?mode=as-is&q=e2e"); // the demo landscape has personal data as well
   const shown = page.locator("tbody tr");
   await page.getByLabel("Personal data only").check();
   await expect(shown).toHaveCount(1);

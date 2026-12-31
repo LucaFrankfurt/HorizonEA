@@ -7,7 +7,8 @@ const drawn = (page: Page, name: string | RegExp) => page.locator(".react-flow")
 const applicationId = async (request: APIRequestContext, name: string) => (await (await request.get(`/api/applications?name=${encodeURIComponent(name)}`)).json())[0].id as string;
 
 test("the logical view shows which data goes where, and what is behind an arrow", async ({ page, request }) => {
-  const [lookup] = await (await request.get("/api/interfaces?name=Customer+360+lookup")).json();
+  // One that carries no data object of the demo landscape.
+  const [lookup] = await (await request.get("/api/interfaces?name=Route+plans")).json();
   const create = async (path: string, data: object) => (await (await request.post(`/api/${path}`, { data })).json()).id as string;
   const objects = [
     await create("data-objects", { name: "E2E Customer", classification: "Confidential", personalData: true }),
@@ -20,18 +21,18 @@ test("the logical view shows which data goes where, and what is behind an arrow"
     await page.goto("/landscape?mode=as-is");
     await page.getByRole("radio", { name: "Logical" }).click();
     await expect(page).toHaveURL(/view=logical/);
-    const arrow = drawn(page, "Siebel CRM to Customer Service Hub: E2E Customer, E2E Opening hours, Confidential · personal data");
+    const arrow = drawn(page, "Fleet Management to Route Optimization Engine: E2E Customer, E2E Opening hours, Confidential · personal data");
     await expect(arrow).toBeVisible();
     await page.locator("[data-edge]", { hasText: "E2E Customer" }).click();
-    await expect(details(page).getByText("Customer Service Hub gets from Siebel CRM:")).toBeVisible();
+    await expect(details(page).getByText("Route Optimization Engine gets from Fleet Management:")).toBeVisible();
     await expect(details(page).getByRole("link", { name: "E2E Customer" })).toHaveAttribute("href", `/data-objects/${objects[0]}`);
-    await expect(details(page).getByRole("link", { name: "Customer 360 lookup" }).first()).toHaveAttribute("href", `/interfaces/${lookup.id}`);
+    await expect(details(page).getByRole("link", { name: "Route plans" }).first()).toHaveAttribute("href", `/interfaces/${lookup.id}`);
     await expectAccessible(page);
 
     // Interfaces nobody has described only make sense without a filter.
     await expect(drawn(page, /nobody has said which data/).first()).toBeAttached();
     await page.getByLabel("Data object", { exact: true }).selectOption("E2E Opening hours");
-    await expect(drawn(page, "Siebel CRM to Customer Service Hub: E2E Opening hours, Public")).toBeAttached();
+    await expect(drawn(page, "Fleet Management to Route Optimization Engine: E2E Opening hours, Public")).toBeAttached();
     await expect(drawn(page, /nobody has said which data/)).toHaveCount(0);
     await page.getByLabel("Personal data only").check();
     await expect(page.getByText("No data flow matches these filters")).toBeVisible();
@@ -45,17 +46,19 @@ test("the logical view shows which data goes where, and what is behind an arrow"
 });
 
 test("the physical view shows servers, addresses and what is only possible", async ({ page, request }) => {
-  const website = await applicationId(request, "Corporate Website");
-  const [{ id }] = (await (await request.get("/api/application-assets")).json()).filter((link: { applicationId: string }) => link.applicationId === website);
-  await request.patch(`/api/application-assets/${id}`, { data: { address: "http://www.example.com" } });
+  const tracking = await applicationId(request, "Track & Trace Portal");
+  // A second node of the integration hub: nothing says which of them answers.
+  const [standby] = await (await request.get("/api/assets?name=MUC2-DR-CL01")).json();
+  const { id } = await (await request.post("/api/application-assets", { data: { applicationId: await applicationId(request, "Integration Hub (BizTalk)"), assetId: standby.id } })).json();
   try {
-    await page.goto(`/landscape?mode=as-is&selected=app:${website}`);
+    await page.goto(`/landscape?mode=as-is&selected=app:${tracking}`);
     await page.getByRole("radio", { name: "Physical" }).click();
     await expect(page.getByLabel("Environment")).toHaveValue("Prod");
     // The selected application stays selected.
-    await expect(details(page).getByRole("heading", { name: "Corporate Website" })).toBeVisible();
-    await expect(details(page).getByText("http://www.example.com")).toBeVisible();
-    await expect(drawn(page, "Internet to aws-prod-eu-central-1: http://www.example.com · not encrypted")).toBeAttached();
+    await expect(details(page).getByRole("heading", { name: "Track & Trace Portal" })).toBeVisible();
+    await expect(details(page).getByText("http://tracking.logistics.example").first()).toBeVisible();
+    await expect(drawn(page, "Internet to FRA1-DMZ-WEB01: http://tracking.logistics.example · not encrypted")).toBeAttached();
+    await expect(drawn(page, "Internet to Content Delivery Network: 2 addresses")).toBeAttached();
     await expect(drawn(page, /^Supplier Portal to Integration Hub.*possible$/).first()).toBeAttached();
     await expect(page.locator(".react-flow").getByRole("link", { name: "FRA1-SAP-APP01" })).toHaveAttribute("href", /\/assets\//);
     await expectAccessible(page);
@@ -65,7 +68,7 @@ test("the physical view shows servers, addresses and what is only possible", asy
     await page.getByRole("radio", { name: /To-Be/ }).click();
     await expect(drawn(page, "TransportHub on EKS-DEV-01")).toBeVisible();
   } finally {
-    await request.patch(`/api/application-assets/${id}`, { data: { address: null } });
+    await request.delete(`/api/application-assets/${id}`);
   }
 });
 
