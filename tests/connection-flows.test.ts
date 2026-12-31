@@ -22,6 +22,7 @@ const { loadComparison } = await import("../src/lib/data/flows");
 const { createConnection, listConnections, updateConnection } = await import("../src/lib/connections/store");
 const { applyConnection, connectionDetails, decide, readConnection } = await import("../src/lib/connections/sync");
 const { decideCalls, undocumentedCalls } = await import("../src/lib/connections/call-decisions");
+const { interfaceDefaults } = await import("../src/lib/connections/calls");
 const flowsRoute = await import("../src/app/api/connections/[id]/flows/route");
 import type { ApiError } from "../src/lib/api/errors";
 import type { Principal } from "../src/lib/auth/principal";
@@ -157,6 +158,17 @@ describe("calls between items", () => {
       assert.deepEqual([(await itemOf(id, "db.example.org")).missingSince, !!(await itemOf(id, "old.example.org")).missingSince], [null, true]);
       await read(id, [shop], [], { locked: {} });
       assert.deepEqual(await flows(), [], "the variable is gone");
+
+      // Two variables hold the same address. One is locked, later the other one is removed.
+      const db1 = host("db.example.org");
+      const details = async () => (await flows()).map((f) => f.detail);
+      await read(id, [shop, db1], [configured("shop", db1.externalId, { detail: "DATABASE_URL, DIRECT_URL" })]);
+      await read(id, [shop, db1], [configured("shop", db1.externalId, { detail: "DIRECT_URL" })], { locked: { shop: ["DATABASE_URL"] } });
+      assert.deepEqual(await details(), ["DATABASE_URL, DIRECT_URL"]);
+      await read(id, [shop], [], { locked: { shop: ["DATABASE_URL"] } });
+      assert.deepEqual([await details(), (await itemOf(id, "db.example.org")).missingSince], [["DATABASE_URL, DIRECT_URL"], null]);
+      await read(id, [shop, db1], [configured("shop", db1.externalId, { detail: "DIRECT_URL" })]);
+      assert.deepEqual(await details(), ["DIRECT_URL"], "the locked one is gone");
     });
 
     it("takes the services and calls of a very large source", async () => {
@@ -355,7 +367,7 @@ describe("calls between items", () => {
       const { undocumented: calls } = await undocumentedCalls(db, id);
       await decideCalls(db, calls.map((c) => ({ flowId: c.id, decision: "add" })), ana, id);
       assert.deepEqual((await interfaces()).map((i) => [i.name, i.sourceApplicationId, i.targetApplicationId, i.integrationPattern, i.protocol]), [
-        ["CRM to Reports", crm, reports, "Database Integration", "postgresql"],
+        ["CRM to Reports (database)", crm, reports, "Database Integration", "postgresql"],
         ["Reports to Pay", reports, pay, "Synchronous API", "https"],
       ]);
       assert.deepEqual((await listRecords(db, "applicationAsset")).map((l) => l.role), ["Database or storage"], "a word that says it does not run there");
@@ -365,7 +377,23 @@ describe("calls between items", () => {
     it("are named after the source and the target, whichever pattern somebody chooses", async () => {
       const { id, call } = await landscape();
       const { added } = await decideCalls(db, [{ flowId: await call("Billing"), decision: "add", integrationPattern: "Database Integration" }, { flowId: await call("Pay"), decision: "add", integrationPattern: "Database Integration", name: "Card data" }], ana, id);
-      assert.deepEqual(added.map((a) => a.name), ["Billing to Shop", "Card data"]);
+      assert.deepEqual(added.map((a) => a.name), ["Billing to Shop (database)", "Card data"]);
+    });
+
+    it("get different names when two applications call each other, one of them a database", async () => {
+      const id = await coolify();
+      await read(id, [item("application", "shop"), item("application", "ledger"), item("database", "ledger-db")], [configured("shop", "ledger-db", { protocol: "mysql" }), configured("ledger", "shop")]);
+      const [shop, ledger] = [await app("Shop"), await app("Ledger")];
+      await link(id, { shop, ledger, "ledger-db": ledger });
+      const { undocumented: calls } = await undocumentedCalls(db, id);
+      const { added } = await decideCalls(db, calls.map((c) => ({ flowId: c.id, decision: "add" })), ana, id);
+      assert.deepEqual(added.map((a) => a.name).sort(), ["Ledger to Shop", "Ledger to Shop (database)"]);
+      assert.ok((await interfaces()).every((i) => i.sourceApplicationId === ledger && i.targetApplicationId === shop), "only the name can tell them apart");
+
+      // Also when the names of the two are longer together than that of an interface may be.
+      const long = calls.map((c): Call => ({ ...c, from: { ...c.from, name: `${c.from.name} ${"x".repeat(150)}` }, to: { ...c.to, name: `${c.to.name} ${"x".repeat(150)}` } }));
+      const names = long.map((c) => interfaceDefaults(c).name);
+      assert.deepEqual([new Set(names).size, names.map((name) => name.length)], [2, [200, 200]]);
     });
 
     it("can be ignored and brought back, without an entry in the history", async () => {

@@ -112,8 +112,9 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
   }
   const add = (call: Call, details: Partial<CallDecision>) => decide([{ flowId: call.id, decision: "add", ...details }], ([added]) => <Success added={added} call={call} />);
 
+  // With the records in the key, the dialog starts anew when one of the ends is linked to something else.
   const row = (call: Call) => (
-    <CallRow key={call.id} call={call}>
+    <CallRow key={`${call.id} ${call.from.id} ${call.to.id}`} call={call}>
       <AddCallDialog call={call} busy={busy} onAdd={(details) => add(call, details)} />
       <Button
         variant="ghost"

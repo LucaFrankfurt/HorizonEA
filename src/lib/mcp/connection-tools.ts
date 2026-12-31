@@ -229,7 +229,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
             z.strictObject({
               flowId: z.string().min(1).describe("flowId from compare_data_flows"),
               decision: z.enum(CALL_DECISIONS),
-              name: z.string().optional().describe('With add, for an interface: its name. Default: "<source> to <target>", which are the caller and the called application, except with Database Integration'),
+              name: z.string().optional().describe('With add, for an interface: its name. Default: "<caller> to <called application>", or with Database Integration "<called application> to <caller> (database)"'),
               integrationPattern: z.enum(INTEGRATION_PATTERNS).optional().describe('With add, for an interface. Default: Synchronous API, or Database Integration for a database protocol, which makes the called application the source'),
               protocol: z.string().optional().describe("With add, for an interface. Default: what the connection has found"),
               role: z.string().optional().describe('With add, for an IT asset: what it is for, e.g. "Database". Say "Database" or "Storage" when it only keeps data, such as a cache. Otherwise the application counts as running there'),

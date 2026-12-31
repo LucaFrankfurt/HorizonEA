@@ -15,20 +15,22 @@ export interface Address {
   port: string | null;
 }
 
-const SCHEME = /(?<![a-z0-9+.\-_])([a-z][a-z0-9+.-]{1,29}):\/\//gi;
+/** In JDBC, the driver can stand in front of the scheme, as in "jdbc:mysql:replication://". */
+const SCHEME = /(?<![a-z0-9+.\-_])(jdbc:(?:([a-z0-9-]{1,30}):)?)?([a-z][a-z0-9+.-]{1,29}):\/\//gi;
 /**
  * After these comes a host. After any other scheme it can be a file, a bucket or
- * an access token, as in the addresses of notification services.
+ * an access token, as in the addresses of notification services. JDBC knows no
+ * tokens in that place, so there the scheme can be any.
  */
 const WITH_HOST = new Set(
   [
     "http https ws wss grpc grpcs thrift tcp tcps tcp4 tcp6 udp tls ssl net.tcp opc.tcp socks socks4 socks4a socks5 socks5h",
-    "postgres postgresql pgsql psql postgis cockroach cockroachdb redshift greenplum timescale timescaledb timescalegis edgedb gel",
-    "mysql mysql2 mysqli mysqlx mysqlgis mysql-connector trilogy mariadb singlestore singlestoredb memsql",
-    "mssql mssqlms sqlserver sybase oracle oracledb oraclegis db2 informix-sqli firebird firebirdsql hana vertica teradata teradatasql exasol",
+    "postgres postgresql pgsql psql pg pdo-pgsql postgis cockroach cockroachdb redshift greenplum timescale timescaledb timescalegis edgedb gel",
+    "mysql mysql2 mysqli mysqlx pdo-mysql mysqlgis mysql-connector trilogy mariadb singlestore singlestoredb memsql",
+    "mssql mssqlms sqlserver sybase oracle oracledb oraclegis db2 informix-sqli firebird firebirdsql hana sap vertica teradata teradatasql exasol",
     "mongodb mongo cassandra cql scylla scylladb couchbase couchbases couchdb arangodb rethinkdb surrealdb neo4j neo4js bolt dgraph libsql prisma",
     "clickhouse clickhouses clickhousedb influxdb questdb cratedb crate druid pinot trino presto hive hive2 impala snowflake databricks",
-    "redis rediss redis-sentinel redis-cluster rediscache valkey valkeys memcached memcache pymemcache hazelcast elasticsearch opensearch solr",
+    "redis rediss redis-sentinel sentinel redis-cluster rediscache valkey valkeys memcached memcache pymemcache hazelcast elasticsearch opensearch solr",
     "amqp amqps amqpws amqpwss pyamqp librabbitmq rabbitmq kafka kafkas pulsar nats mqtt mqtts stomp stomps activemq artemis beanstalk beanstalkd rocketmq sb smf smfs",
     "smtp smtps submission submissions lmtp imap imaps pop pop3 pops pop3s mailto mailtos ldap ldaps xmpp xmpps irc ircs sip sips",
     "ftp ftps ftpes sftp scp ssh telnet rsync smb cifs nfs dav davs webdav webdavs git svn hdfs webhdfs abfs abfss wasb wasbs rtsp rtsps rtmp rtmps",
@@ -73,9 +75,11 @@ function authorityOf(rest: string): { host: string; port: string | null } | unde
 function inText(text: string): Address[] {
   const starts = [...text.matchAll(SCHEME)];
   return starts.flatMap((match, i) => {
-    const scheme = match[1].toLowerCase();
+    const [, jdbc, driver, scheme] = match.map((part) => part?.toLowerCase());
     const found = authorityOf(text.slice(match.index + match[0].length, starts[i + 1]?.index));
-    return found && hasHost(scheme) && !isLoopback(found.host) ? [{ scheme, ...found }] : [];
+    const isKnown = hasHost(scheme);
+    // "mysql" says more than "replication".
+    return found && (isKnown || jdbc) && !isLoopback(found.host) ? [{ scheme: isKnown ? scheme : (driver ?? scheme), ...found }] : [];
   });
 }
 

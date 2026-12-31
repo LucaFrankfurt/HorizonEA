@@ -65,8 +65,8 @@ describe("logical data flows", () => {
 
 describe("protocols", () => {
   it("are unencrypted only when they plainly say so", () => {
-    for (const open of ["http", "HTTP", "SOAP/HTTP", "HTTP/JSON", "SOAP over HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws", "HTTP (not encrypted)", "HTTP without TLS", "HTTP, no TLS", "HTTP ohne TLS", "HTTP, kein SSL", "FTP, not TLS-encrypted", "HTTP unencrypted", "JAX-WS over HTTP"]) assert.equal(isUnencrypted(open), true, open);
-    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "FTP with SSL", "JDBC", "IBM MQ", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC", "SOAP (WS-Security)", "JAX-WS", "WS-Federation", "WS-*", "FTP(S)", "FTP/S", "LDAP(S)", "ws(s)", "HTTPS, no client TLS"]) assert.equal(isUnencrypted(other), false, String(other));
+    for (const open of ["http", "HTTP", "SOAP/HTTP", "HTTP/JSON", "SOAP over HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws", "HTTP (not encrypted)", "HTTP without TLS", "HTTP, no TLS", "HTTP ohne TLS", "HTTP, kein SSL", "FTP, not TLS-encrypted", "HTTP unencrypted", "JAX-WS over HTTP", "gRPC (HTTP/2, no TLS)", "HTTP/2 without TLS", "JDBC without SSL", "MQTT, unencrypted", "TCP, not encrypted", "AMQP unverschlüsselt"]) assert.equal(isUnencrypted(open), true, open);
+    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "FTP with SSL", "JDBC", "IBM MQ", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC", "SOAP (WS-Security)", "JAX-WS", "WS-Federation", "WS-*", "FTP(S)", "FTP/S", "LDAP(S)", "ws(s)", "HTTPS, no client TLS", "gRPC, no client TLS", "gRPC without mutual TLS", "TLS 1.3, no TLS 1.0", "JDBC over VPN, no TLS"]) assert.equal(isUnencrypted(other), false, String(other));
   });
 });
 

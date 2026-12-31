@@ -453,7 +453,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
             properties: {
               flowId: { ...uuid, description: "`id` of the call" },
               decision: { type: "string", enum: [...CALL_DECISIONS] },
-              name: text('Of the interface; "<source> to <target>" by default'),
+              name: text('Of the interface; "<source> to <target>" by default, with " (database)" at the end for Database Integration'),
               integrationPattern: { type: "string", enum: [...INTEGRATION_PATTERNS], description: "Synchronous API by default. With Database Integration, the called application becomes the source" },
               protocol: text("Of the interface; what was found by default"),
               role: text('Of a link to an IT asset, e.g. "Database"'),

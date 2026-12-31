@@ -151,6 +151,9 @@ describe("documented and observed calls", () => {
     assert.equal(statusOf(reads, calls, { links: [{ ...ofShop, role: null }] }), "not seen", "Shop runs there, but keeps no data there as far as anybody knows");
     assert.equal(statusOf(reads, calls, { links: [ofShop, { ...ofShop, applicationId: "billing" }] }), "not seen", "Billing keeps data of its own there");
     assert.equal(statusOf([iface("i", "shop", "billing")], calls, { links: [ofShop] }), "not seen", "only for this pattern");
+    // The same database for Prod and for Staging: two links, but each call happened once.
+    const twice = compare(reads, calls, { links: [ofShop, ofShop] }).interfaces.get("i")!;
+    assert.deepEqual([twice.calls, twice.flows.length], [10, 1]);
   });
 
   it("does not add up numbers of different days", () => {
@@ -160,6 +163,10 @@ describe("documented and observed calls", () => {
     const [call] = callsIn(compare([], flows, { items }).undocumented, (id) => id);
     assert.deepEqual([call.calls, call.lastSeenAt, call.found.length], [10, NOW, 2]);
     assert.equal(callsIn(compare([], [flow("shop-web", "billing.example.com", { evidence: "configuration", calls: null })]).undocumented, (id) => id)[0].calls, null, "an address is no call");
+    // Yesterday's read has taken longer than today's, so there are less than 24 hours between what they have stored.
+    const yesterday = flow("shop-worker", "billing.example.com", { calls: 5000, lastSeenAt: new Date(NOW.getTime() - 86_400_000 + 8000) });
+    assert.equal(statusOf([iface("i", "shop", "billing")], [flows[0], yesterday], { items }), "seen 10");
+    assert.equal(statusOf([iface("i", "shop", "billing")], [flows[0], { ...yesterday, connectionId: "other" }], { items }), "seen 5010", "another connection is read at another time");
   });
 
   it("lists what nobody has documented, only between known and different records", () => {

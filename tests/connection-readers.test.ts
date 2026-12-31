@@ -539,8 +539,12 @@ describe("Grafana", () => {
         assert.equal((await read(folder + page)).items.length, 1, folder + page);
         assert.deepEqual(received.filter((r) => !r.path.startsWith(folder)), [], folder + page);
       }
-      answers[`${folder}/api/datasources`] = status(401);
-      assert.match(await messageOf(read(folder)), /token was refused/, "not that there is nothing further up");
+      for (const [code, message] of [[401, /token was refused/], [403, /lacks the permission.*HTTP 403/], [429, /Too many requests/], [503, /answered with HTTP 503/]] as const) {
+        received = [];
+        answers[`${folder}/api/datasources`] = status(code);
+        assert.match(await messageOf(read(folder)), message, "not that there is nothing further up");
+        assert.deepEqual(received.filter((r) => !r.path.startsWith(folder)), [], `${folder} ${code}`);
+      }
       delete answers[`${folder}/api/datasources`];
     }
     answers = grafana;
