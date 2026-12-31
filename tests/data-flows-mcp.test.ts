@@ -123,6 +123,19 @@ describe("data flows for MCP clients", () => {
     assert.deepEqual(await names({ query: "custom" }), ["Customer"]);
   });
 
+  it("list_data_objects counts an interface only where both its applications exist", async () => {
+    const db = await getDb();
+    const plan = await createRecord(db, "application", { name: "Loyalty", businessDomain: "Sales", hostingModel: "SaaS", architectureState: "To-Be" }, SYSTEM);
+    const sync = await createRecord(db, "interface", { name: "Points", sourceApplicationId: id.Billing, targetApplicationId: String(plan.id) }, SYSTEM);
+    await createRecord(db, "interfaceDataObject", { interfaceId: String(sync.id), dataObjectId: id.Invoice }, SYSTEM);
+    const invoice = async (state: string) => {
+      const [found] = (await call("list_data_objects", { query: "invoice", state })).items;
+      return [found.interfaces.includes("Points"), found.receives.includes("Loyalty"), found.externalRecipients, (await call("list_data_objects", { application: "Loyalty", state })).total];
+    };
+    assert.deepEqual([await invoice("as-is"), await invoice("to-be")], [[false, false, [], 0], [true, true, ["Loyalty"], 1]]);
+    await deleteRecord(db, "application", String(plan.id), SYSTEM);
+  });
+
   it("list_data_objects does not name an application as leading in a landscape without it", async () => {
     const db = await getDb();
     const old = await createRecord(db, "application", { name: "Old CRM", businessDomain: "Sales", architectureState: "As-Is" }, SYSTEM);

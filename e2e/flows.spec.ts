@@ -136,7 +136,7 @@ test("a flow says what the chosen architecture state does not have", async ({ pa
   await page.goto("/flows?q=e2e&mode=as-is");
   const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "E2E Data for the portal" }) });
   await expect(card).toContainText("1 step");
-  await expect(card).toContainText("1 more in the other architecture state");
+  await expect(card).toContainText("1 more, not in this architecture state");
   await expect(card.getByText("Personal data")).toHaveCount(0);
   await page.getByRole("radio", { name: /To-Be/ }).click();
   await expect(card).toContainText("Personal data");
@@ -168,6 +168,76 @@ test("a new step goes to the end, also when the page does not know the latest on
   await expect(dialog.getByText("is only planned")).toHaveCount(0);
   await dialog.getByLabel(/^Application/).selectOption(id["E2E Portal"]);
   await expect(dialog.getByText(/^E2E Portal is only planned/)).toBeVisible();
+});
+
+test("a flow between an application of today and a planned one exists only in the delta view, and says so", async ({ page, request }) => {
+  id["E2E Old"] = await create(request, "applications", { name: "E2E Old", businessDomain: "E2E", architectureState: "As-Is" });
+  const move = await create(request, "interfaces", { name: "E2E move", sourceApplicationId: id["E2E Old"], targetApplicationId: id["E2E Portal"] });
+  const flowId = await flowWith(request, "E2E Move the customers", [{ name: "E2E copy all", interfaceId: move }]);
+  const nothing = "None of its steps exists in this architecture state. Choose Delta in the switch at the top to see both states together.";
+  await page.goto("/flows?q=e2e&mode=as-is");
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "E2E Move the customers" }) });
+  await expect(card).toContainText(nothing);
+  await page.getByRole("radio", { name: /To-Be/ }).click();
+  await expect(page).toHaveURL(/mode=to-be/);
+  await expect(card).toContainText(nothing);
+
+  await page.goto(`/flows/${flowId}`);
+  await page.getByRole("radio", { name: /As-Is/ }).click();
+  await expect(page.getByText(nothing), "above the picture, and where it says what the flow touches").toHaveCount(2);
+  await expect(page.getByText("Nothing yet.")).toHaveCount(0);
+  await page.getByRole("radio", { name: /Delta/ }).click();
+  await expect.poll(() => listed(page)).toEqual(["1 E2E copy all"]);
+  await expect(page.getByText(nothing)).toHaveCount(0);
+});
+
+test("steps at the same time stay where they were put, so that a wrong choice can be taken back", async ({ page, request }) => {
+  const flowId = await flowWith(request, "E2E Order", ["E2E a", "E2E b", "E2E c"].map((name) => ({ name, applicationId: id["E2E Shop"] })));
+  const stored = async () => (await rows(request, `flow-steps?flowId=${flowId}`)).map((step) => `${step.position} ${step.name}`).sort();
+  const [a, b, c] = (await rows(request, `flow-steps?flowId=${flowId}`)).sort((x, y) => x.position - y.position).map((step) => step.id);
+  expect((await request.post(`/api/flows/${flowId}/order`, { data: { steps: [[c], [a], [b]] } })).ok()).toBe(true);
+  await page.goto(`/flows/${flowId}`);
+  const when = page.getByLabel("When “E2E a” starts");
+  await when.focus();
+  await when.selectOption("at the same time");
+  // The history comes with the stored steps: what is on the screen now is what they look like.
+  await expect(page.locator("main")).toContainText(/Position\s*from\s*3\s*to\s*2/);
+  expect(await listed(page)).toEqual(["1a E2E c", "1b E2E a", "2 E2E b"]);
+  expect(await stored()).toEqual(["1 E2E a", "1 E2E c", "2 E2E b"]);
+  await expect(when).toBeFocused();
+  await when.selectOption("then");
+  await expect.poll(() => listed(page)).toEqual(["1 E2E c", "2 E2E a", "3 E2E b"]);
+  await expect.poll(stored).toEqual(["1 E2E c", "2 E2E a", "3 E2E b"]);
+});
+
+test("a filter stays visible and can be cleared when the other architecture state has nothing for it", async ({ page, request }) => {
+  await flowWith(request, "E2E Data for the portal", [{ name: "E2E enter", applicationId: id["E2E Shop"] }, { name: "E2E pass on", interfaceId: id["E2E sync"], dataObjectId: id["E2E Customer"] }]);
+  const filter = page.getByLabel("Applications", { exact: true });
+  const shows = { named: page.getByRole("link", { name: "E2E Data for the portal" }), ways: page.getByRole("link", { name: "E2E Customer", exact: true }) };
+  for (const view of ["named", "ways"] as const) {
+    await page.goto(`/flows?mode=to-be&q=e2e&view=${view}`);
+    await filter.selectOption("E2E Portal");
+    await expect(shows[view].first()).toBeVisible();
+    await page.getByRole("radio", { name: /As-Is/ }).click();
+    await expect(page.getByText(view === "named" ? "No flows match" : "No data object matches")).toBeVisible();
+    await expect(filter).toHaveValue("E2E Portal");
+    await filter.selectOption({ label: "All applications" });
+    await expect(shows[view].first()).toBeVisible();
+  }
+});
+
+test("a printed flow names its applications on every page, and a way is not cut in two", async ({ page, request }) => {
+  const flowId = await flowWith(request, "E2E News", [{ name: "E2E send it out", interfaceId: id["E2E news"] }]);
+  await page.emulateMedia({ media: "print" });
+  await page.goto(`/flows/${flowId}`);
+  // Only the head of a table is repeated.
+  const head = page.getByRole("list", { name: /^Applications, in the order/ }).locator("..");
+  await expect(head).toHaveCSS("display", "table-header-group");
+  await expect(head).toHaveCSS("break-inside", "avoid");
+  await expect(head.locator("..")).toHaveCSS("display", "table");
+  await page.goto("/flows?view=ways&mode=as-is&q=e2e");
+  const card = page.locator("main div").filter({ has: page.getByRole("heading", { name: "E2E Customer" }) }).filter({ has: page.getByRole("list", { name: "Connections" }) });
+  await expect(card.last()).toHaveCSS("break-inside", "avoid");
 });
 
 test("the list finds flows by their steps, keeps filters in the address and can be saved as a view", async ({ page, request }) => {
@@ -263,6 +333,21 @@ test("the impact analysis names the flows that stop, and leads to them", async (
   const stop = page.getByText("Flows that stop").locator("..");
   await stop.getByRole("link", { name: "Goods to the customer" }).click();
   await expect(page.getByRole("heading", { name: "Goods to the customer", level: 1 })).toBeVisible();
+});
+
+test("in the delta view a planned step and the one it replaces are not at the same time, and have numbers of their own", async ({ page, request }) => {
+  await page.goto(`/applications/${(await rows(request, "applications")).find((a) => a.name === "SAP ECC 6.0")!.id}`);
+  const stop = page.getByText("Flows that stop").locator("..").getByRole("listitem").filter({ hasText: "Invoice to payment" });
+  await page.getByRole("radio", { name: /As-Is/ }).click();
+  await expect(stop).toContainText("Step 2, “Post the invoice”, needs SAP ECC 6.0");
+  await page.getByRole("radio", { name: /Delta/ }).click();
+  await expect(stop, "the flow calls it 2a or 2b there").toContainText(/^Invoice to payment“Post the invoice” needs SAP ECC 6\.0/);
+
+  await stop.getByRole("link").click();
+  await expect(page.getByRole("heading", { name: "Invoice to payment", level: 1 })).toBeVisible();
+  const joined = page.getByRole("list", { name: "Steps" }).getByRole("listitem").filter({ hasText: "2a" });
+  await expect(joined.first()).toContainText(/^One replaces the other.*2a.*Post the invoice.*2b.*Post the invoice/);
+  await expect(page.getByText("At the same time", { exact: true })).toHaveCount(0);
 });
 
 test("the ways of the data objects can be searched, and only what goes outside shown", async ({ page }) => {

@@ -141,7 +141,7 @@ export function factsOf(
   };
 }
 
-/** The applications and interfaces of one architecture state; what `stagesOf` misses there exists only in the other one. An interface needs both its ends. */
+/** The applications and interfaces of one architecture state; what `stagesOf` misses there exists only in the other one, or in neither. An interface needs both its ends. */
 export function modelIn<M extends { applications: Pick<Application, "id" | "architectureState">[]; interfaces: Pick<Interface, "sourceApplicationId" | "targetApplicationId" | "architectureState">[] }>(model: M, mode: ViewMode): M {
   const applications = model.applications.filter((a) => visibleInMode(a.architectureState, mode));
   const there = new Set(applications.map(({ id }) => id));

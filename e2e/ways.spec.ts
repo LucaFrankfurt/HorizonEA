@@ -55,6 +55,32 @@ test("the way follows the architecture state and says what changes", async ({ pa
   await page.getByRole("radio", { name: /As-Is/ }).click();
 });
 
+test("an interface to an application that is only planned does not count before it exists, on none of the cards", async ({ page, request }) => {
+  // Nobody has chosen a state for the interface, so it has both.
+  const sync = await create(request, "interfaces", { name: "E2E sync", sourceApplicationId: id.Shop, targetApplicationId: id.Archive });
+  const plan = await create(request, "data-objects", { name: "E2E plan" });
+  for (const dataObjectId of [id.order, plan]) await create(request, "interface-data-objects", { interfaceId: sync, dataObjectId, direction: "Source to target" });
+  const main = page.locator("main");
+  await page.goto(`/data-objects/${id.order}?mode=as-is`);
+  await expect(page.getByRole("list", { name: /^Applications that have/ }).getByRole("listitem")).toHaveCount(4);
+  await expect(page.getByRole("heading", { name: "Who has it (3)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "All flows (2)" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "E2E Archive" })).toHaveCount(0);
+
+  await page.goto(`/data-objects/${plan}?mode=as-is`);
+  await expect(main.getByText("1 interface carries it, but not in this architecture state. Choose Delta in the switch at the top to see both states together."), "in place of the way and of the flows").toHaveCount(2);
+  await page.getByRole("radio", { name: /To-Be/ }).click();
+  await expect(page.getByRole("heading", { name: "Who has it (2)" })).toBeVisible();
+  await expect(main.getByText("1 interface carries it")).toHaveCount(0);
+  await page.goto("/data-objects?mode=as-is&q=e2e+plan");
+  await expect(page.locator("tbody tr")).toHaveText([/^E2E plan.*00$/]);
+  await page.getByRole("radio", { name: /To-Be/ }).click();
+  await expect(page.locator("tbody tr")).toHaveText([/^E2E plan.*21$/]);
+  await page.getByRole("radio", { name: /As-Is/ }).click();
+  await request.delete(`/api/interfaces/${sync}`);
+  await request.delete(`/api/data-objects/${plan}`);
+});
+
 test("on a phone the way is a list without scrolling sideways", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto(`/data-objects/${id.order}?mode=as-is`);

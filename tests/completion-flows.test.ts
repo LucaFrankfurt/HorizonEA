@@ -276,6 +276,17 @@ describe("completing an initiative carries data flows over", () => {
       assert.deepEqual(await steps(), ["Close the case: ERP, Source to target", "Send Contract to Old CRM: CRM API, Source to target", "Send Customer to CRM: CRM API, Source to target"]);
     });
 
+    it("takes a step that goes both ways for the one that the planned step does one way", async () => {
+      await apps("Shop");
+      await iface("Old sync", "Shop", "Old CRM");
+      await iface("New sync", "Shop", "CRM");
+      await step("Onboarding", "Exchange the customer", "Old sync", { position: 1, dataObjectId: id.Customer, direction: "Both ways" });
+      await step("Onboarding", "Send the customer", "New sync", { position: 1, dataObjectId: id.Customer });
+      await initiative("New CRM", ["Old CRM", "CRM"]);
+      await complete("New CRM");
+      assert.deepEqual(await steps(), ["Send the customer: New sync, Source to target"]);
+    });
+
     it("keeps a step that only looks like one the flow has over the new interface", async () => {
       await apps("Shop");
       await iface("Credit API", "Shop", "Old CRM");
@@ -380,7 +391,8 @@ describe("completing an initiative carries data flows over", () => {
       assert.deepEqual(await texts("Switch off", "Flows"), [], "without a replacement there is nothing to suggest");
       await initiative("New CRM", ["Old CRM", "CRM"], ["Old CRM", "Second CRM"]);
       assert.deepEqual(await texts("New CRM", "Flows"), ['"Check the credit" of "Onboarding" happens in CRM instead of Old CRM', '"Welcome" of "Onboarding" no longer happens in Old CRM, only in CRM']);
-      assert.deepEqual((await plan("New CRM", "Flows")).map((s) => s.caution), Array(2).fill("Old CRM is also being changed by Switch off. The initiative also names Second CRM"));
+      const doubt = "Old CRM is also being changed by Switch off";
+      assert.deepEqual((await plan("New CRM", "Flows")).map((s) => s.caution), [`${doubt}. The initiative also names Second CRM`, doubt], "somebody has chosen CRM for the second one already");
       await complete("New CRM");
       assert.deepEqual(await steps(), ["Check the credit: CRM", "Close the month: ERP", "Welcome: CRM"].map((text) => `${text}, Source to target`));
     });

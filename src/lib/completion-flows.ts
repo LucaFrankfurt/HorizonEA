@@ -73,7 +73,8 @@ type Place = Partial<Pick<FlowStep, "interfaceId" | "applicationId" | "direction
  * the same name. A planned one also does when only the data object is the same,
  * or when it has the same name at another position. The name is the same as well
  * when it says the new application instead of the old one, as the form suggests
- * it. Each stands in for one step only, the closest. Whatever else is alike
+ * it. Data that goes the other way is another step, a call and its answer.
+ * Each stands in for one step only, the closest. Whatever else is alike
  * moves: a step too many is easy to see and to delete, one that is gone is not.
  */
 function standInsOf({ model, replacements, nameOf }: CompletionScope, placesOf: (step: FlowStep) => Place[]): Map<FlowStep, FlowStep> {
@@ -83,7 +84,7 @@ function standInsOf({ model, replacements, nameOf }: CompletionScope, placesOf: 
     const places = placesOf(step);
     if (!places.length) return [];
     const names = [step.name, ...[...replacements].flatMap(([from, to]) => to.map((id) => step.name.replaceAll(nameOf(from), () => nameOf(id))))];
-    const there = model.flowSteps.filter((other) => other.flowId === step.flowId && places.some((place) => Object.entries(place).every(([field, value]) => other[field as keyof Place] === value)));
+    const there = model.flowSteps.filter((other) => other.flowId === step.flowId && places.some(({ direction, ...place }) => (!direction || other.direction !== TURNED[direction] || direction === "Both ways") && Object.entries(place).every(([field, value]) => other[field as keyof Place] === value)));
     return there.flatMap((other) => {
       const distance = Math.abs(other.position - step.position);
       const [sameName, sameData] = [names.includes(other.name), !!step.dataObjectId && other.dataObjectId === step.dataObjectId];
@@ -248,7 +249,7 @@ export function proposeInterfaces(scope: CompletionScope) {
     const standIn = standIns.get(step);
     if (standIn) {
       const text = `${title} no longer happens in ${inside.before}, only ${standIn.name === step.name ? "" : `as "${standIn.name}" `}in ${nameOf(standIn.applicationId!)}`;
-      propose(`inside:${step.id}`, "Flows", text, { key: "flowStep", recordId: step.id, set: null }, inside.cautions);
+      propose(`inside:${step.id}`, "Flows", text, { key: "flowStep", recordId: step.id, set: null }, scope.doubts(step.applicationId!));
     } else propose(`inside:${step.id}`, "Flows", `${title} happens in ${nameOf(inside.id!)} instead of ${inside.before}`, { key: "flowStep", recordId: step.id, set: { applicationId: inside.id } }, inside.cautions);
   }
 

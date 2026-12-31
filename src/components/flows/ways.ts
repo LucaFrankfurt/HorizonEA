@@ -1,7 +1,7 @@
 import { externalRecipients } from "@/lib/data-flows";
 import type { Application, DataObject, Interface, InterfaceDataObject } from "@/lib/db/schema";
-import { interfaceDelta, visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
-import { wayOf, type Way } from "@/lib/flows";
+import { interfaceDelta, type DeltaStatus, type ViewMode } from "@/lib/delta";
+import { modelIn, wayOf, type Way } from "@/lib/flows";
 import type { DiagramApplication } from "./way-layout";
 
 /** What the browser needs to draw ways in every architecture state. */
@@ -54,11 +54,8 @@ export interface DataWay {
 
 /** The ways of the data objects in an architecture state. Search also finds what is on the way. */
 export function waysIn(model: WaysModel, mode: ViewMode, { q, classification, personal, outside, application }: WayFilters = NO_FILTERS): DataWay[] {
-  const here = {
-    ...model,
-    applications: model.applications.filter((a) => visibleInMode(a.architectureState, mode)),
-    interfaces: model.interfaces.filter((i) => visibleInMode(i.architectureState, mode)).map((i) => ({ ...i, dataFlow: null, protocol: null })),
-  };
+  const there = modelIn(model, mode);
+  const here = { ...there, interfaces: there.interfaces.map((i) => ({ ...i, dataFlow: null, protocol: null })) };
   const names = new Map([...model.applications, ...model.interfaces].map(({ id, name }) => [id, name]));
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   return model.dataObjects.flatMap((object) => {

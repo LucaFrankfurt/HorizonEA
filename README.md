@@ -528,7 +528,7 @@ Most of it is worked out. What only people know is entered once:
 
 Many at once: import the CSV files `data-objects` (`name,classification,personalData,leadingApplication,owner`) and `interface-data-objects` (`interface,dataObject,direction`).
 
-The page of a data object lists who has it, services outside first. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http`, `ftp` or *MQTT without TLS*, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
+The page of a data object lists who has it, services outside first. In each architecture state only the interfaces count whose two applications exist there, as in the flows and on the map. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http`, `ftp` or *MQTT without TLS*, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
 
 ### Flows
 
@@ -548,7 +548,7 @@ A named flow has a name people use, something that starts it, somebody who answe
 - **Make a flow from this** on the page of a data object creates a draft with one step for each connection. Put the steps in order and take out what does not belong there.
 - Protocol, servers and addresses stay with the interface. Change them there, and every flow is right.
 
-There is one flow for *As-Is* and *To-Be*. Steps that do not exist in the chosen state are named instead of drawn. For a planned change, add the step over the new interface and let it start *at the same time* as the one it replaces, with the same data object or the same name, as *Invoice to payment* in the demo data does. When the initiative is [completed](#completing-an-initiative), the old step goes.
+There is one flow for *As-Is* and *To-Be*. Steps that do not exist in the chosen state are named instead of drawn. For a planned change, add the step over the new interface and let it start *at the same time* as the one it replaces, with the same data object or the same name, as *Invoice to payment* in the demo data does. The delta view then shows both and says that one replaces the other. When the initiative is [completed](#completing-an-initiative), the old step goes.
 
 A flow also says how confidential its data is, whether it is about people, which services outside get it, and for each step whether [its calls were seen](#what-was-seen). Interfaces and applications name the flows that go through them, and the [impact analysis](#impact-analysis) names those that stop.
 

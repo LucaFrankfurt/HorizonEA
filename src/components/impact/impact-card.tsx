@@ -139,7 +139,8 @@ export function ImpactCard({
                       {name}
                     </Link>
                     <span className="text-xs text-muted-foreground">
-                      Step {step.number}, “{step.name}”, needs <span className="font-medium text-foreground">{application.name}</span>
+                      {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
+                      {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
                     </span>
                   </span>
                   <span className="flex flex-wrap gap-1">

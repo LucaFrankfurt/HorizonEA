@@ -57,7 +57,7 @@ export function WayDiagram({
 }: {
   way: Way;
   object: Pick<DataObject, "id" | "name" | "classification" | "personalData">;
-  /** Also those of the other architecture state: an interface can lead there. */
+  /** Also those of the other architecture state: what passes an interface on can be from there. */
   applications: Record<string, DiagramApplication>;
   /** Names. */
   interfaces: Record<string, string>;

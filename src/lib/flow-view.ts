@@ -54,8 +54,14 @@ export type StepOrder = string[][];
 
 export const orderOf = (stages: FlowStage[]): StepOrder => stages.map((stage) => stage.map(({ step }) => step.id));
 
-/** The steps with the positions of an order that is not stored yet. */
-export const withOrder = (steps: FlowStep[], order: StepOrder): FlowStep[] => steps.map((step) => ({ ...step, position: order.findIndex((stage) => stage.includes(step.id)) + 1 }));
+/** The steps in an order that is not stored yet. Those at the same time also keep it: when they were created would put them in another one. */
+export function withOrder(steps: FlowStep[], order: StepOrder): FlowStep[] {
+  const ids = order.flat();
+  return steps.map((step) => ({ ...step, position: order.findIndex((stage) => stage.includes(step.id)) + 1, createdAt: new Date(ids.indexOf(step.id)) }));
+}
+
+/** Whether the stored positions say the same as an order. In which order those at the same time are listed is not stored. */
+export const isStoredOrder = (steps: Pick<FlowStep, "id" | "position">[], order: StepOrder) => order.flat().length === steps.length && steps.every(({ id, position }) => order[position - 1]?.includes(id));
 
 /** All steps of a flow in their order, whatever architecture state they belong to. */
 export const allStages = (model: Pick<FlowLandscape, "applications" | "interfaces">, steps: FlowStep[], flowId: string) => stagesOf({ ...model, flowSteps: steps }, flowId).stages;
@@ -121,6 +127,11 @@ export function completeStep(values: StepValues, before: StepValues, model: Flow
   if (next.name === before.name && (!before.name || before.name === suggestedName(before, model))) next.name = suggestedName(next, model);
   return next;
 }
+
+/** True for every way in which something can be missing: what connects an application of today with a planned one exists in neither state. */
+const SEE_BOTH = "Choose Delta in the switch at the top to see both states together.";
+export const NO_STEP_HERE = `None of its steps exists in this architecture state. ${SEE_BOTH}`;
+export const carriedElsewhere = (count: number) => `${pluralize(count, "interface carries", "interfaces carry")} it, but not in this architecture state. ${SEE_BOTH}`;
 
 /** For the question before an interface or an application is deleted: the steps of flows that go with it. Empty without any. */
 export const lostSteps = (count: number, where: "over it" | "through it") =>

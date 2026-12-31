@@ -135,6 +135,14 @@ describe("flows as records", () => {
       await restore("Mails");
       assert.deepEqual(await steps(), ["1 A", "2 B", "2 C", "2 D", "2 E"]);
     });
+
+    it("also when an earlier step went as well, so that the others moved up in between", async () => {
+      await order(["B"], ["C", "D"], ["A"], ["E"]);
+      await deleteRecord(db, "interface", id.Mails, ana);
+      await order(["C"], ["E"], ["A"]);
+      await restore("Mails");
+      assert.deepEqual(await steps(), ["1 B", "2 C", "2 D", "3 E", "4 A"]);
+    });
   });
 
   it("shows changes of the steps in the history of the flow and of the interface", async () => {

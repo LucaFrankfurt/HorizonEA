@@ -302,18 +302,21 @@ async function makeRoom(tx: Database, changes: (Change | RepositoryChange)[], { 
   const behind = await tx.select().from(flowSteps).where(and(eq(flowSteps.flowId, flowId), gte(flowSteps.position, position), ne(flowSteps.id, id))).orderBy(flowSteps.position, flowSteps.id);
   const there = behind.filter((step) => step.position === position);
   if (!there.length) return;
-  const came = await tx
-    .selectDistinct({ id: auditLog.recordId })
-    .from(auditLog)
-    .where(
-      and(
-        gt(auditLog.id, since),
-        eq(auditLog.collection, "flowStep"),
-        inArray(auditLog.recordId, there.map(({ id }) => id)),
-        inArray(auditLog.action, ["create", "update"]),
-        sql`(${auditLog.before} ->> 'flowId', ${auditLog.before} ->> 'position') is distinct from (${auditLog.after} ->> 'flowId', ${auditLog.after} ->> 'position')`,
-      ),
-    );
+  const came = (
+    await tx
+      .selectDistinctOn([auditLog.recordId], { action: auditLog.action, before: auditLog.before })
+      .from(auditLog)
+      .where(
+        and(
+          gt(auditLog.id, since),
+          eq(auditLog.collection, "flowStep"),
+          inArray(auditLog.recordId, there.map(({ id }) => id)),
+          inArray(auditLog.action, ["create", "update"]),
+          sql`(${auditLog.before} ->> 'flowId', ${auditLog.before} ->> 'position') is distinct from (${auditLog.after} ->> 'flowId', ${auditLog.after} ->> 'position')`,
+        ),
+      )
+      .orderBy(auditLog.recordId, auditLog.id)
+  ).filter(({ before }) => !before || before.flowId !== flowId || before.position !== position);
   if (came.length < there.length) return;
   for (const before of behind) {
     const [after] = await tx.update(flowSteps).set({ position: before.position + 1 }).where(eq(flowSteps.id, before.id)).returning();

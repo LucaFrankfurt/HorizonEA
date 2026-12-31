@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { arrowsOf, columnsOf, MAX_COLUMNS, rangeOf } from "../src/components/flows/flow-layout";
+import { arrowsOf, columnsOf, isReplacement, MAX_COLUMNS, rangeOf } from "../src/components/flows/flow-layout";
 import { linesOf, marksOf, rowsOf, spread, wayLayout, type WayBox, type WayLayout } from "../src/components/flows/way-layout";
 import { diagramNames, NO_FILTERS, waysIn, waysModel, type WaysModel } from "../src/components/flows/ways";
+import type { DeltaStatus } from "../src/lib/delta";
 import type { DataDirection } from "../src/lib/domain";
 import { wayOf, type FlowStepView } from "../src/lib/flows";
 import type { Diagrams } from "./render-diagrams";
@@ -205,6 +206,20 @@ describe("the picture of a flow", () => {
     assert.deepEqual(arrowsOf(around, columns), [{ start: 2, end: 1, back: false, through: null }, { start: 1, end: 3, back: false, through: null }]);
     assert.deepEqual(rangeOf(around, columns), [1, 3]);
   });
+
+  it("knows a step that takes the place of another one from two at the same time", () => {
+    const over = (interfaceId: string | null, from: string, to: string) => view(from, to, { step: { interfaceId } as FlowStepView["step"] });
+    const changes: Record<string, DeltaStatus> = { shop: "unchanged", oldErp: "removed", newErp: "new", orders: "unchanged", oldOrders: "removed", newOrders: "new" };
+    const replaces = (...stage: FlowStepView[]) => isReplacement(stage, (id) => changes[id]);
+    const [before, after] = [over("oldOrders", "shop", "mail"), over("newOrders", "shop", "mail")];
+    assert.ok(replaces(before, after) && replaces(after, before));
+    assert.ok(replaces(over("orders", "shop", "oldErp"), over("orders", "newErp", "shop")), "an interface of both states that leads to an application of one");
+    assert.ok(replaces(over(null, "oldErp", "oldErp"), over(null, "newErp", "newErp")), "inside an application");
+    assert.ok(!replaces(before, over("orders", "shop", "mail")), "both happen today");
+    assert.ok(!replaces(before, after, after), "two of them in the target state");
+    assert.ok(!replaces(before, over("orders", "oldErp", "newErp")), "moving the data from the old to the new one is no replacement");
+    assert.ok(!isReplacement([before, after], () => undefined), "only the delta view knows");
+  });
 });
 
 /** The diagrams as a browser gets them: tags for `html`, only the words for `text`. */
@@ -239,6 +254,7 @@ describe("what the diagrams say", () => {
     flow: { flow: { stages, ...names, observed: { orders: "seen", mails: "not checked" } } },
     unknown: { flow: { stages, ...names } },
     changed: { flow: { stages, ...names, deltas: { orders: "new", mails: "unchanged" } } },
+    replaced: { flow: { stages, ...names, deltas: { orders: "new", mails: "removed" } } },
     eight: { flow: { stages: hub(7), ...names } },
     nine: { flow: { stages: hub(8), ...names } },
     empty: { flow: { stages: [], ...names } },
@@ -280,6 +296,12 @@ describe("what the diagrams say", () => {
     assert.deepEqual([partsOf("changed").picture, partsOf("changed").list, page("flow").text].map((text) => count(text, "+ Introduced")), [1, 1, 0]);
     assert.ok(page("wayChanged").text.includes("− Order API (decommissioned)"));
     assert.ok(!page("way").text.includes("decommissioned"));
+  });
+
+  it("does not say that a planned step happens at the same time as the one it replaces", () => {
+    const { picture, list } = partsOf("replaced");
+    for (const part of [picture, list]) assert.deepEqual([count(part, "At the same time"), count(part, "One replaces the other")], [0, 1]);
+    assert.ok(page("changed").text.includes("At the same time"), "the other one stays");
   });
 
   it("lists the steps when there are too many applications to stand next to each other", () => {
@@ -334,6 +356,17 @@ describe("the ways of all data objects", () => {
     assert.deepEqual([edges("as-is").edges.length, edges("delta").edges.length, edges("to-be").edges.length], [1, 1, 0]);
     assert.deepEqual(edges("to-be").applicationIds, []);
     assert.deepEqual(found({ application: "old app" }, "to-be"), []);
+  });
+
+  it("go only over interfaces of which both ends exist in the architecture state", () => {
+    const more = {
+      ...model,
+      applications: [...model.applications, app("next", { architectureState: "To-Be" })],
+      interfaces: [...model.interfaces, iface("sync", "shop", "next"), iface("migration", "old", "next")],
+      interfaceDataObjects: [link("sync", "Order"), link("migration", "Stock")],
+    };
+    const carriers = (mode: Parameters<typeof waysIn>[1]) => waysIn(more, mode).flatMap(({ way }) => way.edges.flatMap((edge) => edge.interfaceIds));
+    assert.deepEqual([carriers("as-is"), carriers("to-be"), carriers("delta")], [[], ["sync"], ["sync", "migration"]]);
   });
 
   it("say what changes in the delta view only", () => {

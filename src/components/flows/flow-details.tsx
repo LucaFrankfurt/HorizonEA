@@ -12,7 +12,7 @@ import { useRefresh } from "@/components/url-state";
 import { api } from "@/lib/client-api";
 import type { Flow, FlowStep } from "@/lib/db/schema";
 import { VIEW_MODES } from "@/lib/delta";
-import { absenceOf, allStages, outsideSteps, summaryOf, withOrder, type StepOrder } from "@/lib/flow-view";
+import { absenceOf, allStages, isStoredOrder, NO_STEP_HERE, outsideSteps, summaryOf, withOrder, type StepOrder } from "@/lib/flow-view";
 import type { InterfaceStatus } from "@/lib/observed";
 import { pluralize } from "@/lib/utils";
 import { ChangeLegend } from "./change-legend";
@@ -34,7 +34,8 @@ function useStepOrder(flowId: string, stored: FlowStep[]) {
   const [seen, setSeen] = useState(key);
   if (seen !== key) {
     setSeen(key);
-    if (!saving) setDraft(null); // what is stored now is the last word
+    // What is stored now is the last word. It does not say how steps at the same time are listed, so they stay where they are.
+    if (!saving && !(draft && isStoredOrder(stored, draft))) setDraft(null);
   }
   const ids = draft?.flat();
   const fits = ids && ids.length === stored.length && stored.every(({ id }) => ids.includes(id));
@@ -135,7 +136,7 @@ export function FlowDetails({ flow, steps: stored, choices, observed }: { flow: 
             )}
             {missing.length > 0 && (
               <div className="text-sm text-muted-foreground">
-                <p>{stages.length ? `Left out here, because ${missing.length === 1 ? "it does" : "they do"} not exist in this architecture state:` : "None of the steps exists in this architecture state. Use the switch at the top to see the other one."}</p>
+                <p>{stages.length ? `Left out here, because ${missing.length === 1 ? "it does" : "they do"} not exist in this architecture state:` : NO_STEP_HERE}</p>
                 <ul className="mt-1 list-disc pl-4">
                   {missing.map((step) => {
                     const { name, state } = absenceOf(step, model, mode)!;
@@ -186,7 +187,7 @@ export function FlowDetails({ flow, steps: stored, choices, observed }: { flow: 
           </CardHeader>
           <CardContent>
             {stages.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing yet. Applications, data objects and services outside appear here with the steps.</p>
+              <p className="text-sm text-muted-foreground">{missing.length ? NO_STEP_HERE : "Nothing yet. Applications, data objects and services outside appear here with the steps."}</p>
             ) : (
               <dl className="flex flex-col gap-3">
                 <Fact label={`Applications (${summary.applicationIds.length})`}>{appLinks(summary.applicationIds)}</Fact>
