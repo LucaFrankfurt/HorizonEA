@@ -75,7 +75,8 @@ export function suggester(
       ...linked.map((item) => ({ id: item.recordId!, hosts: item.kind === "host" ? [item.name] : item.kind === "server" ? [] : [item.externalId, ...domainsOf(item.snapshot)] })),
       ...places.flatMap(({ applicationId, address }) => (address ? [{ id: applicationId, hosts: [hostOf(address)] }] : [])),
     ],
-    ({ hosts }) => hosts,
+    // Of two copies that take turns, "blue.shop.example.com" and "green.…", the one that answers has the address without the colour.
+    ({ hosts }) => [...new Set(hosts.flatMap((host) => [host, host.replace(/^(blue|green)\.(?=.+\.)/, "")]))],
   );
 
   /** Below these, every address is something else that runs here. */

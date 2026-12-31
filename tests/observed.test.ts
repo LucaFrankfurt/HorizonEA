@@ -48,6 +48,16 @@ describe("documented and observed calls", () => {
     assert.equal(statusOf(shopToBilling, [], { items: gone }), "not checked", "a service that sends nothing any more proves nothing");
   });
 
+  it("names the addresses the caller calls and nobody has decided about", () => {
+    const undecided = (interfaces: Interface[], flows: ConnectionFlow[], items = ITEMS) => compare(interfaces, flows, { items }).interfaces.get("i")!.undecided;
+    const shopToBilling = [iface("i", "shop", "billing")];
+    const calls = [flow("shop-web", "unknown.example.com"), flow("shop-web", "unknown.example.com", { id: "set", evidence: "configuration" })];
+    assert.deepEqual(undecided(shopToBilling, calls), ["unknown.example.com"]);
+    assert.deepEqual(undecided([iface("i", "billing", "shop")], calls), [], "somebody else calls it");
+    assert.deepEqual(undecided(shopToBilling, [flow("shop-web", "unknown.example.com", { lastSeenAt: daysAgo(31) })]), [], "too long ago");
+    assert.deepEqual(undecided(shopToBilling, calls, ITEMS.map((entry) => (entry.id === "unknown.example.com" ? { ...entry, decision: "ignored" } : entry))), [], "somebody has decided");
+  });
+
   it("counts a call as seen for 30 days, and keeps the date of the last one", () => {
     const at = (days: number, more: Partial<ConnectionFlow> = {}) => flow("shop-web", "billing.example.com", { lastSeenAt: daysAgo(days), ...more });
     const interfaces = [iface("i", "shop", "billing")];

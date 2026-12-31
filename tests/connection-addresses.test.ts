@@ -30,6 +30,9 @@ describe("addresses in settings", () => {
     const value = JSON.stringify({ token_uri: "https://oauth.example.com/token", list: [{ url: "amqp://u:SECRET@mq.example.com" }], text: JSON.stringify({ deep: "https://deep.example.com" }) }).replaceAll("/", "\\/");
     assert.deepEqual(found(value), ["https oauth.example.com", "amqp mq.example.com", "https deep.example.com"]);
     assert.deepEqual(found('{"broken": "https://a.example.com"'), ["https a.example.com"]);
+    const key = { type: "service_account", client_email: "x@y.example", auth_uri: "https://login.example.com/auth", token_uri: "https://oauth.example.com/token", client_x509_cert_url: "https://certs.example.com/x" };
+    assert.deepEqual(found(JSON.stringify(key)), ["https oauth.example.com"], "the other pages of a key file are never called");
+    assert.deepEqual(found(JSON.stringify({ firebase: key, url: "https://a.example.com" })), ["https oauth.example.com", "https a.example.com"]);
   });
 
   it("are left out when a part of a password could be taken for the host", () => {

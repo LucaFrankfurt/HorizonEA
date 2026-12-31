@@ -184,7 +184,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
     {
       title: "Compare data flows with reality",
       description:
-        "Compares the documented interfaces with what connections have found: calls in the traces of Grafana, and addresses in the settings of Coolify applications. Returns how many interfaces were seen (called within 30 days), are configured (the address is set, no call recorded), not seen (the caller sends traces, but none shows this call) or not checked (nothing connected could have seen it); the interfaces not seen; undocumented calls between known records, each with a flowId for decide_data_flows, and those somebody has ignored; and unknown addresses that known applications call, to be settled with decide_connection_items. Not seen is a hint, not a verdict: a call may be rare or leave no trace.",
+        "Compares the documented interfaces with what connections have found: calls in the traces of Grafana, and addresses in the settings of Coolify applications. Returns how many interfaces were seen (called within 30 days), are configured (the address is set, no call recorded), not seen (the caller sends traces, but none shows this call) or not checked (nothing connected could have seen it); the interfaces not seen; undocumented calls between known records, each with a flowId for decide_data_flows, and those somebody has ignored; and unknown addresses that known applications call, to be settled with decide_connection_items. Not seen is a hint, not a verdict: a call may be rare or leave no trace, or go to one of the undecidedAddresses of the caller, so settle those first.",
       inputSchema: z.strictObject({
         limit: z.number().int().min(1).max(200).default(50).describe("Maximum number of entries in each list"),
         offset: z.number().int().min(0).default(0).describe("Entries to skip in each list; pass nextOffset of the list"),
@@ -202,7 +202,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
       return result({
         interfaces,
         notSeen: paginate(
-          notSeen.map(({ id, name, sourceApplicationId, targetApplicationId }) => ({ id, name, source: nameOf(sourceApplicationId), target: nameOf(targetApplicationId), lastSeenAt: comparison.interfaces.get(id)!.lastSeenAt?.toISOString() ?? null })),
+          notSeen.map(({ id, name, sourceApplicationId, targetApplicationId }) => ({ id, name, source: nameOf(sourceApplicationId), target: nameOf(targetApplicationId), lastSeenAt: comparison.interfaces.get(id)!.lastSeenAt?.toISOString() ?? null, undecidedAddresses: comparison.interfaces.get(id)!.undecided })),
           page,
         ),
         undocumented: paginate(calls.undocumented.map(callSummary), page),

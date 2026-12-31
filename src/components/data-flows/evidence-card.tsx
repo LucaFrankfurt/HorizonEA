@@ -8,7 +8,7 @@ import { formatTimestamp } from "@/lib/dates";
 import { getDb } from "@/lib/db/client";
 import { connections, type Application, type Interface } from "@/lib/db/schema";
 import type { InterfaceEvidence } from "@/lib/observed";
-import { formatNumber } from "@/lib/utils";
+import { formatNumber, pluralize } from "@/lib/utils";
 
 const CONNECTIONS = (
   <Link href="/settings/connections" className="text-primary underline underline-offset-4">
@@ -23,9 +23,19 @@ interface Props {
   caller: Pick<Application, "name" | "hostingModel">;
 }
 
-function Explanation({ iface, evidence: { status }, caller: { name: caller, hostingModel } }: Props) {
+function Explanation({ iface, evidence: { status, undecided }, caller: { name: caller, hostingModel } }: Props) {
   if (status === "seen") return <>These calls really happened within the last 30 days.</>;
   if (status === "configured") return <>An address for this interface is set, but no call was recorded. It may be called rarely, or {caller} sends no traces.</>;
+  if (status === "not seen" && undecided.length) {
+    const [first, ...others] = undecided;
+    return (
+      <>
+        None of the recorded calls fits yet. But {caller} also calls {first}
+        {others.length > 0 && <> and {pluralize(others.length, "other address", "other addresses")}</>}, and nobody has said what answers there. {others.length ? "One of them" : "It"} may be this interface. Decide about{" "}
+        {others.length ? "them" : "it"} under {CONNECTIONS}.
+      </>
+    );
+  }
   if (status === "not seen") return <>{caller} sends traces, but none of them shows this call. That is a hint and no proof: the call may be rare, or its library leaves no trace. Ask the owner before you remove it.</>;
   if (iface.architectureState === "To-Be") return <>This interface is planned (To-Be), so there is nothing to see yet.</>;
   if (hostingModel === "SaaS") return <>{caller} is a service outside (SaaS), so its calls do not show up in the traces of your own applications.</>;

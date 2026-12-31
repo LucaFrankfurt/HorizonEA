@@ -315,6 +315,7 @@ export function interfaceDetail(model: LoadedModel, iface: Interface, deployment
       status: evidence.status,
       callsPerDay: evidence.calls,
       lastSeenAt: evidence.lastSeenAt,
+      undecidedAddresses: evidence.undecided,
       evidence: evidence.flows.map(({ connectionId, from, to, evidence: kind, protocol, detail, calls, lastSeenAt }) => ({
         connection: connectionNames.get(connectionId) ?? null,
         evidence: kind,

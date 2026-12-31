@@ -60,13 +60,15 @@ function inText(text: string): Address[] {
   });
 }
 
+/** A key file of Google names further pages next to the one address that is really called. */
+const partsOf = (node: object): unknown[] => ("type" in node && node.type === "service_account" && "token_uri" in node ? [node.token_uri] : Object.values(node));
+const stringsIn = (node: unknown): string[] => (typeof node === "string" ? [node] : typeof node === "object" && node ? partsOf(node).flatMap(stringsIn) : []);
+
 /** The texts in a JSON value, so that its quotes and escapes do not count as part of an address. */
 function textsIn(value: string): string[] {
   if (/^\s*["[{]/.test(value)) {
     try {
-      const texts: string[] = [];
-      JSON.parse(value, (_key, part: unknown) => void (typeof part === "string" && texts.push(part)));
-      return texts.flatMap(textsIn);
+      return stringsIn(JSON.parse(value)).flatMap(textsIn);
     } catch {
       // No JSON, so it is taken as it is.
     }

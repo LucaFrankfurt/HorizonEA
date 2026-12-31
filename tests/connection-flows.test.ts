@@ -207,17 +207,18 @@ describe("calls between items", () => {
     it("is suggested when it is known, from a domain, a link, an entered address or the id of a container", async () => {
       const uuid = "xk4sggw0gw8cs0ocoowwks0g";
       const servers = await coolify();
-      await read(servers, [item("application", "a1", { Domains: "shop.example.com/store, www.example.com" }, "frontend"), item("database", uuid, {}, "shop-db"), item("application", "a2", { Domains: "shared.example.com/a" }), item("application", "a3", { Domains: "shared.example.com/b" }), host("db.cloud.example")], []);
+      await read(servers, [item("application", "a1", { Domains: "shop.example.com/store, www.example.com" }, "frontend"), item("database", uuid, {}, "shop-db"), item("application", "a2", { Domains: "shared.example.com/a" }), item("application", "a3", { Domains: "shared.example.com/b" }), item("application", "a4", { Domains: "blue.pay.example.com" }), item("application", "a5", { Domains: "green.pay.example.com" }), host("db.cloud.example")], []);
       const [shop, billing, ledger, hr] = [await app("Online store"), await app("Billing"), await asset("Ledger database"), await app("HR")];
       await app("Example"); // called like the domain of the own company
-      await link(servers, { frontend: shop, "shop-db": shop, a2: shop, a3: billing, "db.cloud.example": ledger });
+      await link(servers, { frontend: shop, "shop-db": shop, a2: shop, a3: billing, a4: billing, a5: billing, "db.cloud.example": ledger });
       await createRecord(db, "applicationAsset", { applicationId: hr, assetId: ledger, address: "https://hr.example.net:8443/login" }, ana);
       const traces = await grafana();
-      await read(traces, [service("frontend"), ...["shop.example.com", "www.example.com", uuid, `postgresql-${uuid}`, "db.cloud.example", "hr.example.net", "shared.example.com", "billing.example.com"].map((name) => host(name))], []);
+      await read(traces, [service("frontend"), ...["shop.example.com", "www.example.com", uuid, `postgresql-${uuid}`, "db.cloud.example", "hr.example.net", "shared.example.com", "pay.example.com", "billing.example.com"].map((name) => host(name))], []);
       const store = "application Online store";
       assert.deepEqual(await suggestions(traces), {
         frontend: store, "shop.example.com": store, "www.example.com": store, [uuid]: store, [`postgresql-${uuid}`]: store,
         "db.cloud.example": "asset Ledger database", "hr.example.net": "application HR",
+        "pay.example.com": "application Billing", // blue and green take turns there
         "shared.example.com": null, // two applications answer there
         "billing.example.com": null, // everything of the own company is below this domain
       });

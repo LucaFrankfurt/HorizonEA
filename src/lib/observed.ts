@@ -45,6 +45,8 @@ export interface InterfaceEvidence {
   /** Last read that saw a call. An address that is only configured has none. */
   lastSeenAt: Date | null;
   flows: ObservedFlow[];
+  /** Addresses the caller calls and nobody has decided about. As long as there are any, one of them may be this interface. */
+  undecided: string[];
 }
 
 export interface FlowComparison {
@@ -99,6 +101,11 @@ export function compareFlows(
   /** Applications whose calls would show up, had there been any. */
   const watched = new Set(items.filter((item) => item.kind === "telemetry" && item.decision === "linked" && !item.missingSince).map((item) => item.recordId));
 
+  const open = observed.filter((flow) => flow.from.record && flow.from.record.id !== flow.to.record?.id && (flow.evidence === "configuration" || isRecent(flow)));
+  const unknown = open.filter((flow) => !flow.to.record && byId.get(flow.to.itemId)!.decision === "new");
+  const undecided = new Map<string, Set<string>>();
+  for (const { from, to } of unknown) undecided.set(from.record!.id, (undecided.get(from.record!.id) ?? new Set()).add(to.name));
+
   const documented = new Set(model.applicationAssets.map((link) => keyOf([link.applicationId, link.assetId])));
   const interfaces = new Map(
     model.interfaces.map((iface) => {
@@ -122,12 +129,12 @@ export function compareFlows(
           calls: !recent.length ? null : via ? Math.max(...recent.map(callsOf)) : callsOf(recent.flat()),
           lastSeenAt: latest(all.filter((flow) => flow.evidence === "traces")),
           flows: all,
+          undecided: [...new Set(callers.flatMap(([caller]) => [...(undecided.get(caller) ?? [])]))].sort(),
         },
       ];
     }),
   );
 
-  const open = observed.filter((flow) => flow.from.record && flow.from.record.id !== flow.to.record?.id && (flow.evidence === "configuration" || isRecent(flow)));
   const undocumented = open.filter((flow) => flow.to.record && !documented.has(pairOf(flow)));
   // The decision is about the two records. It also counts for what is found between them later, or by another connection.
   const ignored = new Set(observed.filter((flow) => flow.ignored).map(pairOf));
@@ -135,6 +142,6 @@ export function compareFlows(
     interfaces,
     undocumented: undocumented.filter((flow) => !ignored.has(pairOf(flow))),
     ignored: undocumented.filter((flow) => ignored.has(pairOf(flow))),
-    unknown: open.filter((flow) => !flow.to.record && byId.get(flow.to.itemId)!.decision === "new"),
+    unknown,
   };
 }
