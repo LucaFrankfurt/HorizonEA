@@ -13,7 +13,7 @@ const MAX_MB = 25;
 
 const guard = addressGuard("CONNECTION_ALLOW_PRIVATE", "connections");
 
-/** The source has answered, but with another status than 200. */
+/** The source has answered, but with another status than 200, or not with the data that was asked for. */
 export class SourceError extends ApiError {
   constructor(
     message: string,
@@ -87,7 +87,7 @@ export async function getJson(address: string, headers: Record<string, string> =
   try {
     return JSON.parse(text);
   } catch {
-    throw new ApiError(502, "The answer is not JSON. Check whether the address is right");
+    throw new SourceError("The answer is not JSON. Check whether the address is right", 200);
   }
 }
 

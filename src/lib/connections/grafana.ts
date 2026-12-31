@@ -49,15 +49,24 @@ async function dataSources(get: Get): Promise<unknown[]> {
     listed = await get("/api/datasources");
   } catch (error) {
     if (!(error instanceof SourceError && error.sourceStatus === 403)) throw error;
-    const settings = z.object({ datasources: z.record(z.string(), z.object({}).loose()) }).safeParse(await get("/api/frontend/settings"));
-    listed = settings.success ? Object.entries(settings.data.datasources).map(([name, entry]) => ({ name, ...entry })) : null;
+    const settings = z.object({ datasources: z.record(z.string(), z.object({}).loose()) }).safeParse(await get("/api/frontend/settings").catch(() => null));
+    if (!settings.success) throw error;
+    listed = Object.entries(settings.data.datasources).map(([name, entry]) => ({ name, ...entry }));
   }
-  if (!Array.isArray(listed)) throw new ApiError(502, "Unexpected answer. Check whether the address is that of a Grafana instance");
+  if (!Array.isArray(listed)) throw new SourceError("Unexpected answer. Check whether the address is that of a Grafana instance", 200);
   return listed;
 }
 
 /** People copy the address of the page they are looking at. A part that looks like a page can also be the path Grafana is served under. */
 const PAGE = /\/(?:api$|(?:login|explore|dashboards|d)(?=\/|$))/g;
+
+/**
+ * What Grafana answers below its pages: that nothing is there, the way to the
+ * login, or a page. Any other refusal comes from Grafana itself or from what
+ * stands in front of it. It is the problem to report, and further up the token
+ * would only go to something else.
+ */
+const isPage = (error: unknown) => error instanceof SourceError && (error.sourceStatus < 400 || error.sourceStatus === 404);
 
 /** Finds Grafana at the address as it was entered, or else above the pages in it. */
 async function findGrafana(url: string, token: string): Promise<{ get: Get; listed: unknown[] }> {
@@ -70,9 +79,8 @@ async function findGrafana(url: string, token: string): Promise<{ get: Get; list
     try {
       return { get, listed: await dataSources(get) };
     } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      // That the token was refused says more than what something else answers further up.
-      if (!(problem instanceof SourceError && problem.sourceStatus === 401)) problem = error;
+      if (!isPage(error)) throw error;
+      problem = error;
     }
   }
   throw problem;

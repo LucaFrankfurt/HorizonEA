@@ -30,10 +30,16 @@ export async function storeFlows(tx: Database, connectionId: string, { flows, un
 
   const stored = await tx.select({ id: connectionItems.id, externalId: connectionItems.externalId }).from(connectionItems).where(own);
   const ids = new Map(stored.map((item) => [item.externalId, item.id]));
+  const lockedIds = Object.keys(locked).flatMap((externalId) => ids.get(externalId) ?? []);
+  const before = await tx.select().from(connectionFlows).where(inArray(connectionFlows.fromItemId, lockedIds));
+  const namesBefore = new Map(before.map(({ fromItemId, toItemId, detail }) => [`${fromItemId} ${toItemId}`, detail?.split(", ") ?? []]));
   const rows = new Map<string, typeof connectionFlows.$inferInsert>();
   for (const { from, to, evidence, protocol = null, detail = null, calls = null } of flows) {
     const [fromItemId, toItemId] = [ids.get(from), ids.get(to)];
-    if (fromItemId && toItemId) rows.set(`${from} ${to} ${evidence}`, { connectionId, fromItemId, toItemId, evidence, protocol, detail, calls });
+    if (!fromItemId || !toItemId) continue;
+    // A variable that is locked by now still counts when the others are gone, so its name stays with the call.
+    const kept = namesBefore.get(`${fromItemId} ${toItemId}`)?.filter((name) => locked[from].includes(name)) ?? [];
+    rows.set(`${from} ${to} ${evidence}`, { connectionId, fromItemId, toItemId, evidence, protocol, detail: [...kept, detail].filter(Boolean).join(", ") || null, calls });
   }
   for (const values of inParts([...rows.values()])) {
     await tx

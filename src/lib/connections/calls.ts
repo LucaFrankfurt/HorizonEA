@@ -115,10 +115,14 @@ const DATABASE = /^(postgres|mysql|maria|mongo|mssql|sqlserver|oracle|clickhouse
 /** Whoever reads from the database of another application calls it, but the data goes the other way: its owner is the source. */
 export const isOwnerSource = (integrationPattern: string) => integrationPattern === "Database Integration";
 
-/** Source and target of the interface that would document a call, and the name that follows from them. */
+/**
+ * Source and target of the interface that would document a call, and the name
+ * that follows from them. A call the other way can have the same two ends in
+ * the same order, so the name says when it is about a database.
+ */
 export function interfaceEnds({ from, to }: Call, integrationPattern: string): { source: CallEnd; target: CallEnd; name: string } {
-  const [source, target] = isOwnerSource(integrationPattern) ? [to, from] : [from, to];
-  return { source, target, name: `${source.name} to ${target.name}`.slice(0, 200) };
+  const [source, target, note] = isOwnerSource(integrationPattern) ? [to, from, " (database)"] : [from, to, ""];
+  return { source, target, name: `${source.name} to ${target.name}`.slice(0, 200 - note.length) + note };
 }
 
 /** The interface that would document a call. Everything can be changed before it is added. */

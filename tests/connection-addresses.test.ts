@@ -54,8 +54,26 @@ describe("addresses in settings", () => {
     const schemes =
       "https wss grpc tcp socks5 postgres postgresql pgsql postgis cockroachdb redshift mysql mysql2 mariadb sqlserver mssql oracle db2 mongodb mongodb+srv cassandra neo4j neo4j+s bolt libsql clickhouse influxdb trino " +
       "redis rediss redis-sentinel valkey memcached elasticsearch opensearch amqp amqps pyamqp kafka pulsar pulsar+ssl nats mqtt mqtts stomp sb smtp smtps smtp+tls submission imaps pop3 ldap ldaps ftp sftp ssh smb nfs git+ssh rtsp syslog otlp " +
-      "postgresql+asyncpg mysql+pymysql mssql+pyodbc oracle+cx cockroachdb+psycopg clickhouse+native redis+sentinel ws+unix prisma+postgres svn+ssh";
+      "postgresql+asyncpg mysql+pymysql mssql+pyodbc oracle+cx cockroachdb+psycopg clickhouse+native redis+sentinel ws+unix prisma+postgres svn+ssh pg pdo-mysql pdo-pgsql sentinel sap";
     for (const scheme of schemes.split(" ")) assert.deepEqual(found(`${scheme}://u:SECRET@a.example.com:1234/x`), [`${scheme} a.example.com 1234`]);
+  });
+
+  it("are found after every scheme of JDBC, called like the driver when that says more", () => {
+    const cases: [string, string[]][] = [
+      ["jdbc:sap://hana.example.org:30015/?databaseName=HXE", ["sap hana.example.org 30015"]],
+      ["JDBC:MySQL:Replication://db1.example.org:3306,db2.example.org/app?user=u&password=SECRET", ["mysql db1.example.org 3306"]],
+      ["jdbc:mysql:loadbalance://db1.example.org:3306/app", ["mysql db1.example.org 3306"]],
+      ["jdbc:mariadb:sequential://db1.example.org/app", ["mariadb db1.example.org"]],
+      ["jdbc:redshift:iam://dwh.example.org:5439/dev", ["redshift dwh.example.org 5439"]],
+      ["jdbc:as400://ibmi.example.org/LIB", ["as400 ibmi.example.org"]],
+      ["jdbc:aws-wrapper:postgresql://db.example.org:5432/app", ["postgresql db.example.org 5432"]],
+      ["https://a.example.org jdbc:as400://ibmi.example.org", ["https a.example.org", "as400 ibmi.example.org"]],
+      ["jdbc:mysql:replication://shop:SECRET/x@db.example.org/app", []],
+      ["jdbc:as400://localhost/LIB", []],
+      ["jdbc:h2:file:///data/app", []],
+      ["notjdbc:pushbullet://a.token", []],
+    ];
+    for (const [value, expected] of cases) assert.deepEqual(found(value), expected, value);
   });
 
   it("are left out after other schemes, where a token can stand in the place of the host", () => {
@@ -77,7 +95,7 @@ describe("addresses in settings", () => {
 
   it("take a long value without delay", () => {
     const started = performance.now();
-    for (const value of ["a".repeat(99_000), "a://".repeat(24_000), "[".repeat(99_000), `${"a.".repeat(49_000)}://`]) addressesIn(value);
+    for (const value of ["a".repeat(99_000), "a://".repeat(24_000), "[".repeat(99_000), `${"a.".repeat(49_000)}://`, "jdbc:ab://".repeat(9_900), "jdbc:".repeat(19_000), `jdbc:${"a".repeat(99_000)}`]) addressesIn(value);
     assert.ok(performance.now() - started < 1000);
   });
 });
