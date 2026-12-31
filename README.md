@@ -25,9 +25,10 @@
 - [npm scripts](#npm-scripts)
 - [Domain model](#domain-model)
 - [How risk, EOL and delta are calculated](#how-risk-eol-and-delta-are-calculated)
-- [Planning tools](#planning-tools): EOL dates, impact, where an application runs, completing an initiative, capabilities, run costs
+- [Data flows](#data-flows): which data goes where, where it runs, what was really seen
+- [Planning tools](#planning-tools): EOL dates, impact, completing an initiative, capabilities, run costs
 - [Change history and webhooks](#change-history-and-webhooks)
-- [Connections](#connections) to Coolify and GitHub
+- [Connections](#connections) to Coolify, GitHub and Grafana
 - [Import & export](#import--export)
 - [REST API](#rest-api)
 - [MCP server](#mcp-server)
@@ -41,15 +42,16 @@
 | **Executive dashboard** | KPI tiles (active applications, EOL warnings in the next 6 / 12 months, active & blocked initiatives, high-risk dependencies), **Risk Radar** (rings = severity, sectors = business domain, dot size = criticality), top risks, upcoming EOL dates and those **without a timely plan**, run costs, As-Is → To-Be delta and portfolio distributions. Every figure opens the matching list. |
 | **As-Is / To-Be / Delta switcher** | Global toggle in the header. Tables, interface lists, the capability map and the landscape map show the current state, the target state, or a diff that highlights systems and interfaces being **introduced**, **modified** or **decommissioned**. |
 | **Search and views** | **Ctrl/Cmd+K** finds records of every type and runs frequent commands. Filters, sorting and the architecture state are part of the address: send a link, or save the view under a name for everyone. |
-| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, [where it runs](#where-an-application-runs), interfaces (inbound/outbound), impact, capabilities, run costs, related initiatives and change history – all editable in place. |
+| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, [where it runs](#where-an-application-runs), interfaces (inbound/outbound) with their data, impact, capabilities, run costs, related initiatives and change history – all editable in place. |
+| **Data flows** | Interfaces and the data objects they carry, with classification, personal data and leading application: who has which data, what goes to a SaaS, how an interface runs in each environment, and whether its calls [really happen](#data-flows). |
 | **Technologies & EOL** | Technology catalog with vendor lifecycle dates and standardization status (*Approved → Containment → Sunset → Prohibited*), plus a **Gantt-style lifecycle timeline** for technologies, applications and assets with warning thresholds (amber within 6 months, red past EOL, hatched extended support / use past end of support). Dates can be [looked up at endoflife.date](#eol-dates). |
 | **IT Assets** | Servers, clusters, cloud accounts, network & storage – with environment, location, OS/platform (linked to the catalog, so assets inherit OS EOL risk) and hardware end of support. |
-| **Landscape map** | React Flow dependency graph with auto-layout (data-flow or domain lanes), filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers, neighbourhood or [impact](#impact-analysis) highlighting and a details panel. |
+| **Landscape map** | Three views. **Applications**: who depends on whom, with filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers and [impact](#impact-analysis) highlighting. **Logical**: [which data](#data-flows) goes where, coloured by classification. **Physical**: the servers of an environment, what runs on them, public addresses and services outside. Each with automatic layout and a details panel. |
 | **Transformations** | Drag-and-drop **Kanban board** (Backlog / In Progress / Blocked / Completed), **roadmap timeline** with phases and milestones, and initiative pages with As-Is → To-Be mappings (applications *and* technologies), strategy (Rehost, Replatform, Refactor, Replace, Retire, Retain), budget, effort, risk notes, and run costs before and after with the payback time. [Completing an initiative](#completing-an-initiative) carries its result over into the current landscape. |
 | **Capabilities** | [Business capability map](#capabilities) with any number of levels: which applications support what the business does, where support is missing, duplicated or at risk. |
 | **Users and roles** | [Sign in with Google](#sign-in-with-google), [single sign-on](#users-and-sign-in) (OpenID Connect) or local accounts, the roles viewer, editor and admin, API tokens. |
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
-| **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. You decide once what belongs to which application; on request the rest follows every day. |
+| **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. Grafana tells who really calls whom. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
 | **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 54 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
@@ -79,7 +81,7 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. On first start the embedded database is created in `./data/pglite`, migrations are applied and the **demo landscape** (a fictional logistics group: 30 applications, 51 technologies, 21 assets, 42 interfaces, 12 initiatives) is loaded automatically.
+Open <http://localhost:3000>. On first start the embedded database is created in `./data/pglite`, migrations are applied and the **demo landscape** (a fictional logistics group: 31 applications, 51 technologies, 21 assets, 42 interfaces, 12 data objects, 12 initiatives) is loaded automatically.
 
 ### Using a local PostgreSQL instead
 
@@ -267,11 +269,11 @@ All settings are environment variables (see [`.env.example`](.env.example)); `np
 | `MCP_ALLOWED_ORIGINS` | – | Extra host names (comma-separated) of web pages that may call the MCP endpoint without a token. `localhost` is always allowed; pages that send a token are not restricted. |
 | `MCP_ENABLED` | `true` | Set to `false` to switch the MCP endpoint off. |
 | `MCP_OAUTH_AUDIENCE` / `MCP_OAUTH_SCOPES` | `<APP_URL>/api/mcp` / `OIDC_SCOPES` | Audience that access tokens must carry, and scopes that MCP clients are told to request. |
-| `EOL_LOOKUP` | `true` | `false` switches off the lookup at endoflife.date, e.g. for offline installations, and with it reading connections. |
+| `EOL_LOOKUP` | `true` | `false` switches off the lookup at endoflife.date, e.g. for offline installations, and with it the connections to Coolify and GitHub. |
 | `EOL_DIGEST` | `true` | `false` stops the server from sending the end-of-life digest by itself. |
 | `WEBHOOK_ALLOW_PRIVATE` | `false` | `true` allows webhook receivers on private and loopback addresses. |
 | `ENCRYPTION_KEY` | – | Protects the access tokens of [connections](#connections), which need it: at least 16 characters, e.g. from `openssl rand -hex 32`. After a change, enter the tokens again. |
-| `CONNECTION_ALLOW_PRIVATE` | `false` | `true` allows connections to Coolify or GitHub Enterprise on private and loopback addresses. |
+| `CONNECTION_ALLOW_PRIVATE` | `false` | `true` allows connections to Coolify, GitHub Enterprise or Grafana on private and loopback addresses. |
 | `SERVICE_PASSWORD_POSTGRES` / `SERVICE_PASSWORD_LOGIN` / `SERVICE_PASSWORD_MCP` / `SERVICE_PASSWORD_ENCRYPTION` | generated by Coolify | docker compose: database password, login password (mapped to `BASIC_AUTH_PASSWORD`), MCP token (mapped to `MCP_TOKEN`) and encryption key (mapped to `ENCRYPTION_KEY`). Set them in `.env` for local compose runs. |
 | `APP_PORT` | `3000` | Host port used by `docker-compose.local.yml`. |
 
@@ -302,10 +304,15 @@ The `db:*` scripts read `.env` like the app and print which database they use.
 erDiagram
     APPLICATION ||--o{ INTERFACE : "source of"
     APPLICATION ||--o{ INTERFACE : "target of"
+    APPLICATION |o--o{ INTERFACE : "passes on"
+    INTERFACE   ||--o{ INTERFACE_DATA_OBJECT : carries
+    DATA_OBJECT ||--o{ INTERFACE_DATA_OBJECT : "carried by"
+    APPLICATION |o--o{ DATA_OBJECT : "leading for"
     APPLICATION ||--o{ APPLICATION_TECHNOLOGY : uses
     TECHNOLOGY  ||--o{ APPLICATION_TECHNOLOGY : "used by"
     APPLICATION ||--o{ APPLICATION_ASSET : "deployed on"
     ASSET       ||--o{ APPLICATION_ASSET : hosts
+    APPLICATION |o--o{ APPLICATION_ASSET : "in front of"
     TECHNOLOGY  |o--o{ ASSET : "OS / platform of"
     INITIATIVE  ||--o{ INITIATIVE_ITEM : "maps As-Is → To-Be"
     INITIATIVE  ||--o{ INITIATIVE_PHASE : "phases / milestones"
@@ -356,6 +363,28 @@ erDiagram
         text protocol
         enum integration_pattern
         enum direction
+        uuid via_application_id
+        enum architecture_state
+    }
+    DATA_OBJECT {
+        uuid id
+        text name
+        enum classification
+        bool personal_data
+        uuid leading_application_id
+        text owner
+    }
+    INTERFACE_DATA_OBJECT {
+        uuid id
+        enum direction
+        text notes
+    }
+    APPLICATION_ASSET {
+        uuid id
+        text role
+        enum environment
+        text address
+        uuid entry_application_id
         enum architecture_state
     }
     INITIATIVE {
@@ -417,6 +446,8 @@ erDiagram
 | Standardization | Approved, Containment, Sunset, Prohibited |
 | Asset type / environment | Server, Cluster, Cloud Account, Network Device, Storage / Prod, Staging, Dev |
 | Integration pattern | Synchronous API, Asynchronous Messaging, Event Streaming, File Transfer, Database Integration, ETL / Batch |
+| Data classification | Public, Internal, Confidential, Restricted |
+| Direction of the data | Source to target, Target to source, Both ways |
 | Migration strategy | Rehost, Replatform, Refactor, Replace, Retire, Retain |
 | Initiative status | Backlog, In Progress, Blocked, Completed |
 | Capability support | Full, Partial |
@@ -449,6 +480,63 @@ Every EOL finding also says whether an open initiative solves it: *no plan*, *pl
 
 > The demo data uses publicly announced vendor lifecycle dates as of late 2026 for illustration. Verify dates against vendor lifecycle pages (e.g. <https://endoflife.date>) before relying on them.
 
+## Data flows
+
+An interface is entered once and shown in three ways:
+
+| View | The question | Where the answer comes from |
+| --- | --- | --- |
+| **Logical** | Which data goes where, and how confidential is it? | You link data objects to interfaces |
+| **Physical** | On which server, under which address and through which proxy does it run, in each environment? | Worked out from a [connection to Coolify](#connections) and from the IT assets linked to the applications |
+| **Observed** | Does the call really happen? Which calls has nobody documented? | Worked out from traces in Grafana and, if you want, from addresses that are set in Coolify |
+
+The page of an interface shows all three together. **Data flows** in the navigation lists interfaces and data objects, and the **Landscape map** has a view of its own for the first two.
+
+| Logical | Physical |
+| --- | --- |
+| ![Which data goes where](docs/screenshots/landscape-logical.jpg) | ![Where it runs](docs/screenshots/landscape-physical.jpg) |
+
+### What to enter where
+
+Most of it is worked out. What only people know is entered once:
+
+| What | Where |
+| --- | --- |
+| A data object such as *Customer* or *Invoice*: classification, personal data, and the application that holds the leading copy. It is business information, not a table or a file | **Data flows → Data objects**. **Suggested from your interfaces** makes data objects of the words in your interfaces, several in one step |
+| Which interface carries it, and which way | **Add data object** on the page of the interface. What counts is the way of the data: a synchronous API goes from the caller to the called application, but the data often comes back |
+| A message broker or gateway in between | **Passed on by** on the interface. The two real ends stay source and target |
+| A server, an address, a CDN or a planned move that no connection finds | **Link IT asset** on the application, see [below](#where-an-application-runs) |
+
+Many at once: import the CSV files `data-objects` (`name,classification,personalData,leadingApplication,owner`) and `interface-data-objects` (`interface,dataObject,direction`).
+
+The page of a data object lists who has it, services outside first. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http` or `ftp`, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
+
+### Where an application runs
+
+The card **How it runs** on an application lists, for each environment, the servers with their location, the addresses, what stands in front of them, and where the other end of each interface runs. The page of an IT asset shows the same from the other side. With a [connection to Coolify](#connections) this fills itself. Enter only what no connection knows, with **Link IT asset** or the pencil next to a place:
+
+| Field | When to fill it in |
+| --- | --- |
+| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment |
+| Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. No passwords |
+| In front of it | When a CDN or gateway takes the calls from outside first |
+| Architecture state | For a planned move: *As-Is* for the old place, *To-Be* for the new one |
+
+### What was seen
+
+With [traces from Grafana or addresses from Coolify](#connections), every interface says how it compares with reality:
+
+| | |
+| --- | --- |
+| **Seen** | A call was recorded within the last 30 days. The number counts 24 hours, as of the last read that found any |
+| **Configured** | The address of the other end is set in an environment variable, but no call was recorded |
+| **Not seen** | The calling application sends traces, and none of them shows this call |
+| **Not checked** | Nothing that could have seen it is connected, or the interface is only planned |
+
+*Not seen* is a hint and no proof. The call may be rare, such as a yearly report, or its library leaves no trace; and each read covers 24 hours only, so switch on **Read every day**. Ask the owner before you delete such an interface. *Seen* has its limits as well: it says that one application calls the other, not which data goes there, and several interfaces between the same two applications share their calls.
+
+The other way round, the page of the connection lists [calls without an interface](#calls-without-an-interface).
+
 ## Planning tools
 
 ### EOL dates
@@ -477,19 +565,6 @@ Bidirectional interfaces make both sides depend on each other. Besides its inter
 | A message broker or gateway that passes an interface on | like the interface: whoever depends on it |
 
 The environment is the one entered for the application on that asset, or else that of the asset. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
-
-### Where an application runs
-
-The card **How it runs** on an application lists, for each environment, the servers with their location, the addresses, what stands in front of them, and where the other end of each interface runs. The page of an IT asset shows the same from the other side. With a [connection to Coolify](#connections) this fills itself. Enter only what no connection knows, with **Link IT asset** or the pencil next to a place:
-
-| Field | When to fill it in |
-| --- | --- |
-| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment |
-| Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. No passwords |
-| In front of it | When a CDN or gateway takes the calls from outside first |
-| Architecture state | For a planned move: *As-Is* for the old place, *To-Be* for the new one |
-
-On an interface, **Passed on by** names a message broker or gateway in between. The two real ends stay source and target.
 
 ### Completing an initiative
 
@@ -568,7 +643,7 @@ function isFromHorizon(headers, rawBody, secret) {
 
 ## Connections
 
-A connection asks another system what is really there and keeps applications, technologies, servers and end-of-life dates in step with it:
+A connection asks another system what is really there. It keeps technologies, servers and end-of-life dates in step with it, and shows which calls really happen:
 
 - **Coolify** knows the servers with their operating system, the applications, databases and services, and which images run in which version.
 - **GitHub** knows which languages, frameworks and images your code uses: from `package.json`, `composer.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, their lock files where they help, version files such as `.nvmrc`, Dockerfiles and compose files. Every folder with files of this kind is an item of its own.
@@ -580,15 +655,16 @@ The dates come from <https://endoflife.date>, so `EOL_LOOKUP=false` switches the
 
 Admins add connections under **Settings → Connections**. The server needs `ENCRYPTION_KEY`, any long random text, to store the access tokens; the docker compose files take it from `SERVICE_PASSWORD_ENCRYPTION`, which Coolify generates. With `docker-compose.local.yml`, `ENCRYPTION_KEY` in `.env` works as well.
 
-- **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`. With **Also read addresses from environment variables** HorizonEA finds out which other systems your applications are set up to call. The token then needs the permission `read:sensitive`, which can also read passwords.
+- **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`.
+  **Also read addresses from environment variables** finds out which other systems your applications are set up to call. Weigh it up: the token then needs the permission `read:sensitive`, and with that it can read the passwords and keys in these variables. HorizonEA keeps only [scheme, host and port](#security) of an address, but whoever gets hold of the token can read the rest. In Coolify you can limit a token to single projects. When you switch this off again, create a new token with `read` only and delete the old one.
 - **GitHub**: under **Settings → Developer settings → Fine-grained tokens** create a token with access to the repositories in question and the permission **Contents: Read-only**. Enter the repositories as `owner/name`, one per line, at most 50. For a GitHub Enterprise Server also enter the address of its API, e.g. `https://github.example.com/api/v3`.
-- **Grafana**: under **Administration → Users and access → Service accounts** add an account with the role `Viewer` and a token for it. Grafana needs a data source of the type Tempo (2.4 or later).
+- **Grafana**: your applications have to send their traces to Tempo (2.4 or later), and Grafana needs it as a data source. Under **Administration → Users and access → Service accounts** add an account with the role `Viewer` and create a token for it. Enter the address of Grafana, e.g. `https://grafana.example.com`. HorizonEA lets Tempo count the calls by service and address (`server.address`, or the older `net.peer.name`) and never loads a single trace.
 
 ### Use
 
 1. **Read now** lists what the source has. Nothing in the landscape changes yet.
-2. **Decide** what each item is: link it to an application or a server you already have, create a new one, or ignore it. Several items can belong to one application, for example its frontend, its database and its repository. Similar names are suggested. New applications and servers are created when you save.
-3. **What will change** shows the consequences. **Apply** carries them out in one step, and the change history keeps them.
+2. **Decide** what each item is: link it to an application or an IT asset you already have, create a new one, or ignore it. Several items can belong to one application, for example its frontend, its database and its repository. Similar names are suggested. New applications and servers are created when you save.
+3. **What will change** shows the consequences. **Apply** carries them out in one step, and the change history keeps them. Grafana changes no records, so there you go on with the [calls](#calls-without-an-interface).
 
 With **Read every day and apply the changes** the server reads the source once a day and applies the changes by itself. It also looks every hour whether there is something left to apply, so your decisions take effect within the hour, without **Apply**. New items wait for your decision in any case, and what could not be read appears with the connection. Editors do all this, admins also manage the connections. The same steps are available through the [REST API](#rest-api) (`/api/connections`) and [MCP](#what-clients-can-do), where tokens cannot be entered.
 
@@ -603,7 +679,7 @@ A link that you delete although the source still confirms it comes back with the
 
 ### Calls without an interface
 
-Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the services and the called addresses to your applications and IT assets, or create a SaaS application for a service of another company. The page of the connection then lists every call between them that no interface documents. **Add interface** documents it, **Ignore** leaves it out from now on. Nothing is added by itself. An address counts as gone when it is no longer configured, or after 30 days without a call.
+Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the services and the called addresses to your applications and IT assets, or create a SaaS application for a service of another company. The page of the connection then lists every call between them that no interface documents. **Add interface** documents it, a call to an IT asset becomes a link between the two, and **Ignore** leaves it out from now on. Nothing is added by itself. What the interface carries is added [on its page](#what-to-enter-where). An address counts as gone when it is no longer configured, or after 30 days without a call.
 
 ### Security
 
@@ -664,6 +740,7 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
+| Saved views | `GET/POST /api/views` (`?path=/applications` for one page) · `DELETE /api/views/:id` |
 | Connections (editor; add, change and delete: admin) | `GET/POST /api/connections` · `GET/PATCH/DELETE /api/connections/:id` · `POST …/:id/read` · `GET/PUT …/:id/items` · `POST …/:id/apply` · `GET/POST …/:id/flows` |
 | Administration (admin) | `/api/users` · `/api/tokens` · `/api/webhooks` |
 | Description | `GET /api/openapi.json` |
@@ -755,7 +832,7 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Overview and analysis | `get_portfolio_summary`, `search`, `get_eol_report`, `get_risk_report`, `compare_states`, `analyze_impact` |
 | Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_data_objects`, `list_capabilities`, `list_initiatives` |
 | Details | `get_application`, `get_technology`, `get_asset`, `get_interface`, `get_initiative` |
-| Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
+| Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `data_object`, `interface_data_object`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
 | Connections (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`), `compare_data_flows`, `decide_data_flows`. Access tokens can only be entered in the app |
 
@@ -793,7 +870,7 @@ Leave out `--read-only` for write access. Like the app, the script applies pendi
 │   ├── components/
 │   │   ├── ui/                 shadcn-style primitives (button, card, dialog, table, …)
 │   │   ├── charts/             Gantt timeline, risk radar, segmented bar
-│   │   ├── landscape/          React Flow landscape map
+│   │   ├── landscape/          React Flow landscape map and its three views
 │   │   ├── forms/              config-driven create/edit dialogs
 │   │   └── …                   feature components per area
 │   └── lib/
@@ -802,9 +879,10 @@ Leave out `--read-only` for write access. Like the app, the script applies pendi
 │       ├── auth/               sign-in, sessions, roles, API tokens
 │       ├── data/               server-side read models (portfolio, dashboard, search)
 │       ├── mcp/                MCP server: tools, resources, prompts, access control
-│       ├── connections/        Coolify and GitHub: read, decide, plan and apply
+│       ├── connections/        Coolify, GitHub and Grafana: read, decide, plan and apply
 │       ├── changes.ts, audit.ts, webhooks.ts   the one write path, its history and its events
 │       ├── risk.ts, delta.ts   risk / EOL engine and As-Is / To-Be logic (pure, unit tested)
+│       ├── data-flows.ts, runtime.ts, observed.ts   logical, physical and observed view (pure)
 │       ├── eol-plan.ts, impact.ts, costs.ts, capabilities.ts, completion.ts   planning tools (pure)
 │       ├── validation.ts       Zod schemas and cross-field rules
 │       └── import-export.ts    JSON / CSV import & export
