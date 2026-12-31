@@ -79,7 +79,8 @@ const optionalAddress = optionalText(300).superRefine((text, ctx) => {
   if (!text) return;
   const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `tcp://${text}`;
   if (/\s/.test(text) || !URL.canParse(url) || !new URL(url).hostname) ctx.addIssue({ code: "custom", message: "Enter an address, e.g. https://shop.example.com or db.internal:5432" });
-  else if (new URL(url).username || new URL(url).password) ctx.addIssue({ code: "custom", message: "The address must not contain a user name or password" });
+  // Connection strings carry access data in many places: "user:password@", "?password=" or ";password=".
+  else if (/[@?;#]/.test(text)) ctx.addIssue({ code: "custom", message: "The address must not contain a user name or password, or parameters after ?, ; or #" });
 });
 
 // ---------------------------------------------------------------------------

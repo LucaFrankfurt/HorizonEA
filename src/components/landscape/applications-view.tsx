@@ -50,7 +50,7 @@ export function ApplicationsView({ data }: { data: LandscapeData }) {
 
   // Over the whole landscape: what the filters hide still passes an outage on.
   const impact = useMemo(
-    () => (showImpact && selectedApp ? impactInView(mode, (landscape) => analyzeImpact({ applications: data.apps, interfaces: data.interfaces, applicationAssets: data.applicationAssets }, { type: "application", id: selectedApp.id }, landscape)) : null),
+    () => (showImpact && selectedApp ? impactInView(mode, (landscape) => analyzeImpact({ applications: data.apps, interfaces: data.interfaces, assets: data.assets, applicationAssets: data.applicationAssets }, { type: "application", id: selectedApp.id }, landscape)) : null),
     [showImpact, selectedApp, data, mode],
   );
 

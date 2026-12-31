@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -22,6 +23,10 @@ const { unseal } = await import("../src/lib/secret-box");
 const { createConnection, deleteConnection, getConnection, listConnections, updateConnection } = await import("../src/lib/connections/store");
 const { applyConnection, connectionDetails, decide, readConnection } = await import("../src/lib/connections/sync");
 const { syncDueConnections } = await import("../src/lib/connections/schedule");
+const { loadDeployments } = await import("../src/lib/data/flows");
+const { loadModelFrom } = await import("../src/lib/data/portfolio");
+const { assetDetail, assetSummary } = await import("../src/lib/mcp/views");
+const { GET: getImpact } = await import("../src/app/api/impact/route");
 const collection = await import("../src/app/api/connections/route");
 const single = await import("../src/app/api/connections/[id]/route");
 const itemsRoute = await import("../src/app/api/connections/[id]/items/route");
@@ -676,6 +681,37 @@ describe("connections", () => {
         assert.deepEqual([plan.changes, plan.notes.map((note) => note.text)], [[], ["Shop is recorded on host as planned (To-Be), but the source reports that it already runs there"]]);
         await updateRecord(db, "applicationAsset", (await records("applicationAsset"))[0].id, { architectureState: "Both" }, ana);
         assert.deepEqual((await connectionDetails(db, id)).plan.notes, []);
+      });
+
+      it("are not pointed out when only a staging copy runs at the planned place", async () => {
+        const { id, shop, host } = await setUp({ architectureState: "To-Be" });
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        assert.deepEqual((await connectionDetails(db, id)).plan, { changes: [], notes: [] });
+        const model = await loadModelFrom(db);
+        assert.deepEqual((await loadDeployments(model, db)).filter((d) => d.applicationId === shop && d.assetId === host).map((d) => [d.environment, d.state, d.found]), [["Staging", "Both", true], ["Prod", "To-Be", false]]);
+        await updateRecord(db, "applicationAsset", (await records("applicationAsset"))[0].id, { environment: "Staging" }, ana);
+        assert.equal((await connectionDetails(db, id)).plan.notes.length, 1, "the staging copy was planned, and it runs");
+      });
+
+      it("count as they run: before they are applied, and in the environment they were found in", async () => {
+        const { id, host } = await setUp();
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        const seen = async () => {
+          const model = await loadModelFrom(db);
+          const [record, deployments] = [model.assets.find((a) => a.id === host)!, await loadDeployments(model, db)];
+          const { applicationCount, applications } = assetDetail(model, record, deployments);
+          return [assetSummary(model, record, deployments).applicationCount, applicationCount, applications.map((a) => `${a.name} ${a.environment}`)];
+        };
+        assert.deepEqual(await seen(), [1, 1, ["Shop Staging"]], "nobody has applied it yet");
+        await apply(id);
+        assert.deepEqual([await seen(), (await stored()).map((l) => l.role)], [[1, 1, ["Shop Staging"]], ["Runs here (staging)"]]);
+        const impact = async () => ((await (await getImpact(new NextRequest(`http://localhost/api/impact?assetId=${host}`))).json()) as { affected: Json[] }).affected.map((a) => [a.name, a.certain]);
+        assert.deepEqual(await impact(), [["Shop", false]], "only the staging copy is lost, although the server is in production");
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / production" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        assert.deepEqual(await impact(), [["Shop", true]]);
       });
 
       it("say when only a database runs there", async () => {

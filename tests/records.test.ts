@@ -110,6 +110,49 @@ describe("record changes", () => {
     assert.equal((await db.select().from(schema.auditLog)).length, entries);
   });
 
+  it("keeps one entry for an application on an asset in an environment, however it is written down", async () => {
+    const [app, other] = [await createRecord(db, "application", { name: "Shop", businessDomain: "Sales" }, ana), await createRecord(db, "application", { name: "Other", businessDomain: "Sales" }, ana)];
+    const [host, lab] = [await createRecord(db, "asset", { name: "host", assetType: "Server" }, ana), await createRecord(db, "asset", { name: "lab", assetType: "Server", environment: "Dev" }, ana)];
+    const link = async (more: object = {}) => String((await createRecord(db, "applicationAsset", { applicationId: app.id, assetId: host.id, ...more }, ana)).id);
+    const change = (id: string, more: object) => updateRecord(db, "applicationAsset", id, { ...more }, ana);
+    const stored = async () => (await db.select().from(schema.applicationAssets)).length;
+    const taken = { status: 409, message: /already linked to this IT asset in this environment/ };
+
+    const general = await link();
+    await assert.rejects(link({ environment: "Prod" }), taken, "the asset is in production");
+    const staging = await link({ environment: "Staging" });
+    await assert.rejects(change(staging, { environment: "Prod" }), taken);
+    assert.equal(await stored(), 2, "nothing is left of what was refused");
+    await change(general, { environment: "Prod" }); // the same place in other words
+    await assert.rejects(link(), taken);
+    await change(general, { environment: null });
+    // On another asset, or for another application, it is another place.
+    const dev = await link({ assetId: lab.id, environment: "Prod" });
+    await link({ applicationId: other.id });
+    await assert.rejects(change(dev, { assetId: host.id }), taken);
+
+    // The link of a connection stands for whatever was found, here a staging copy.
+    await deleteRecord(db, "applicationAsset", general, ana);
+    await deleteRecord(db, "applicationAsset", staging, ana);
+    const found = await link({ role: "Runs here (staging)" });
+    const prod = await link({ environment: "Prod" });
+    await assert.rejects(change(found, { role: "Web server" }), taken, "now it is about the environment of the asset");
+    await change(found, { role: "Web server", environment: "Staging" });
+
+    // A changed asset can bring two entries together. Both can be completed, moved apart or deleted.
+    await change(found, { environment: null, role: "Runs here" });
+    await updateRecord(db, "asset", String(host.id), { environment: "Dev" }, ana);
+    await change(found, { role: "Web server" });
+    await updateRecord(db, "asset", String(host.id), { environment: "Prod" }, ana);
+    for (const id of [found, prod]) await change(id, { address: "shop.example.com" });
+    await change(found, { environment: "Staging" });
+    await assert.rejects(change(found, { environment: null }), taken);
+
+    const twice = await Promise.allSettled([link({ assetId: lab.id }), link({ assetId: lab.id, environment: "Dev" })]);
+    assert.deepEqual(twice.map((r) => r.status).sort(), ["fulfilled", "rejected"], "two people at the same time");
+    for (const [key, { id }] of [["application", app], ["application", other], ["asset", host], ["asset", lab]] as const) await deleteRecord(db, key, String(id), ana);
+  });
+
   it("accepts JSON only", async () => {
     const { POST } = collectionHandlers("application");
     const send = (type: string) => POST(new NextRequest("http://localhost/api/applications", { method: "POST", headers: { "content-type": type }, body: '{"name":"Form","businessDomain":"X"}' }));

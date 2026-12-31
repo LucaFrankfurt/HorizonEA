@@ -23,7 +23,7 @@ import {
   TECH_CATEGORIES,
 } from "../domain";
 import { planText } from "../eol-plan";
-import { IMPACT_STARTS, impactReport, LANDSCAPES } from "../impact";
+import { IMPACT_STARTS, impactReport, LANDSCAPES, withFoundEnvironments } from "../impact";
 import { eolStatus, SEVERITY_ORDER } from "../risk";
 import { guarded, loadContextDeployments, loadContextModel, result, type McpContext } from "./context";
 import { findRecord, labelOf, rowsOf } from "./lookup";
@@ -159,7 +159,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, furtherLinkIds = more links about the same place, of which only one is needed, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
@@ -229,6 +229,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     },
     guarded(async (args) => {
       const m = await model();
+      const deployments = await loadContextDeployments(ctx, m);
       const rows = m.assets
         .filter(
           (a) =>
@@ -237,7 +238,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
             equals(args.environment, a.environment) &&
             equals(args.eolStatus, eolStatus(a.eolDate, m.today)),
         )
-        .map((a) => assetSummary(m, a));
+        .map((a) => assetSummary(m, a, deployments));
       return result(paginate(rows, args));
     }),
   );
@@ -246,7 +247,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_asset",
     {
       title: "Get IT asset",
-      description: "One IT asset with its platform, end of support and the applications that run on it, once per environment, with their addresses. source = connection (found by itself) or entered.",
+      description: "One IT asset with its platform, end of support and the applications that run on it, once per environment, with their addresses. source = connection (found by itself) or entered. applicationCount includes what a connection has found.",
       inputSchema: z.strictObject({ asset: z.string().min(1).describe("Asset name or id") }),
       annotations,
     },
@@ -481,7 +482,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
       const [type, ...others] = IMPACT_STARTS.filter((key) => args[key]);
       if (!type || others.length) throw new ApiError(422, "Give exactly one of application, asset and technology");
       const m = await model();
-      const { affected, ...report } = impactReport(m, { type, id: String(findRecord(m, type, args[type]!).id) }, args.architectureState);
+      const { affected, ...report } = impactReport(withFoundEnvironments(m, await loadContextDeployments(ctx, m)), { type, id: String(findRecord(m, type, args[type]!).id) }, args.architectureState);
       return result({ ...report, ...paginate(affected, args) });
     }),
   );

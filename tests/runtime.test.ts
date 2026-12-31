@@ -5,7 +5,7 @@ import type { ApplicationAsset } from "../src/lib/db/schema";
 import type { ArchitectureState, Environment, HostingModel, IntegrationPattern } from "../src/lib/domain";
 import type { PortfolioModel } from "../src/lib/risk";
 import { addressText, bareAddress, isPublic, shortAddress } from "../src/lib/place-addresses";
-import { calledAt, deploymentsOf, environmentOf, pathsOf, type Deployment, type RuntimeItem } from "../src/lib/runtime";
+import { calledAt, deploymentsOf, environmentOf, keepsData, pathsOf, type Deployment, type RuntimeItem } from "../src/lib/runtime";
 import { placesOn, runtimeOf } from "../src/lib/runtime-view";
 
 type Row<K extends keyof PortfolioModel> = PortfolioModel[K][number];
@@ -24,7 +24,7 @@ const link = (applicationId: string, assetId: string, more: Partial<ApplicationA
   row<ApplicationAsset>({ id: `link-${++count}`, applicationId, assetId, role: null, environment: null, address: null, entryApplicationId: null, architectureState: "Both", ...more });
 const asset = (id: string, environment: Environment = "Prod") => row<Row<"assets">>({ id, name: id, environment, assetType: "Server", location: null });
 const app = (id: string, hostingModel: HostingModel = "Cloud") => row<Row<"applications">>({ id, name: id, hostingModel });
-const ASSETS = [asset("web"), asset("data"), asset("new"), asset("lab", "Dev")];
+const ASSETS = [asset("web"), asset("data"), asset("new"), asset("lab", "Dev"), { ...asset("nas"), assetType: "Storage" as const }, { ...asset("fw"), assetType: "Network Device" as const }];
 const deployments = (applicationAssets: ApplicationAsset[], items: RuntimeItem[] = []) => deploymentsOf({ assets: ASSETS, applicationAssets }, items);
 /** "shop@web Prod" with what differs from the ordinary behind it. */
 const text = (d: Deployment | null) => (d ? `${d.applicationId}@${d.assetId} ${d.environment}${d.state === "Both" ? "" : ` ${d.state}`}` : "outside");
@@ -44,6 +44,8 @@ describe("addresses", () => {
   it("knows public ones", () => {
     for (const address of ["shop.example.com", "https://shop.example.com:8443/path", "app.10.1.2.3.sslip.io", "8.8.8.8", "8.8.8.8:80"]) assert.ok(isPublic(address), address);
     for (const address of ["db.internal:5432", "postgres", "localhost:3000", "10.0.0.5", "http://192.168.1.10:8080", "172.20.0.3", "printer.local", "100.64.0.1", ""]) assert.ok(!isPublic(address), address);
+    for (const address of ["http://billing.prod.svc:8080", "postgres.default.svc", "redis.cluster", "nas.dmz", "db.acme.loc", "erp.priv"]) assert.ok(!isPublic(address), `${address} is a name inside a cluster or network`);
+    assert.ok(isPublic("shop.prod"), "a real top-level domain");
   });
 
   it("belong to an interface only where its calls arrive", () => {
@@ -153,6 +155,16 @@ describe("deployments", () => {
       assert.deepEqual(both.map(text), ["shop@web Staging"]);
     });
 
+    it("stay apart from a staging copy on the same server, also when the entry leaves the environment to the asset", () => {
+      const onlyStaging = [items[0], items[2]];
+      const moving = [link("shop", "data", { architectureState: "As-Is" }), link("shop", "web", { architectureState: "To-Be", address: "https://shop.example.com" })];
+      const places = deployments(moving, onlyStaging);
+      assert.deepEqual(places.map(text).sort(), ["shop@data Prod As-Is", "shop@web Prod To-Be", "shop@web Staging"], "the planned production is still there");
+      assert.deepEqual(places.filter((d) => d.assetId === "web").map((d) => [d.environment, d.addresses, d.found]).sort(), [["Prod", ["https://shop.example.com"], false], ["Staging", ["staging.example.com"], true]]);
+      const [staging, prod] = deployments([link("shop", "web", { entryApplicationId: "cdn", role: "Web shop" })], onlyStaging);
+      assert.deepEqual([text(staging), staging.entryApplicationId, staging.role, text(prod), prod.entryApplicationId, prod.role], ["shop@web Staging", null, null, "shop@web Prod", "cdn", "Web shop"]);
+    });
+
     it("run there already, also when the entry still calls it planned", () => {
       assert.deepEqual(deployments([link("shop", "web", { architectureState: "To-Be" })], items.slice(0, 2)).map(text), ["shop@web Prod"]);
     });
@@ -172,6 +184,18 @@ describe("deployments", () => {
       assert.deepEqual(more.map(text).sort(), ["shop@data Prod", "shop@new Prod To-Be"]);
       assert.equal(deployments([entry, link("shop", "data")], unplaced).length, 3, "nothing is guessed between two servers");
     });
+  });
+
+  it("name every entry about the same place, and none of them hides that it is in use", () => {
+    // The API refuses this, but a changed environment of the asset can bring two entries together.
+    const [general, own] = [link("shop", "web", { architectureState: "As-Is", address: "old.example.com", role: "Old" }), link("shop", "web", { environment: "Prod", architectureState: "To-Be", address: "new.example.com", role: "New" })];
+    for (const order of [[general, own], [own, general]]) {
+      const [place, ...more] = deployments(order);
+      assert.deepEqual([text(place), place.linkId, place.furtherLinkIds, place.role, more.length], ["shop@web Prod", own.id, [general.id], "New", 0]);
+      assert.deepEqual([...place.addresses].sort(), ["new.example.com", "old.example.com"]);
+    }
+    const [leaving] = deployments([link("shop", "web", { environment: "Prod", architectureState: "As-Is" }), link("shop", "web", { role: "Runs here (production)" })], [server("s1", "web"), item("a", "application", "shop", { on: ["s1"] })]);
+    assert.equal(text(leaving), "shop@web Prod As-Is", "the link of a connection says nothing about the state");
   });
 
   it("stay fast with thousands of links", () => {
@@ -216,6 +240,29 @@ describe("the way of an interface", () => {
     assert.equal(paths([iface("i", "shop", "reports", reads)], [...readers, ...at("shop", "new", { role: "DB replica" })]).filter((p) => p.endsWith("?")).length, 4);
   });
 
+  it("takes a server for data and application for a place of the application", () => {
+    for (const role of ["Database", "Database server", "Application database", "Database, Orders", "Database and backups", "Datenbank", "Storage appliance", "DB"]) assert.ok(keepsData({ role }), role);
+    for (const role of [null, "Web server", "Application & database server", "Application server + DB", "Web and database", "Anwendung und Datenbank", "Database, Application server"]) assert.ok(!keepsData({ role }), String(role));
+    assert.deepEqual(paths([iface("i", "shop", "erp")], [...at("shop", "web"), ...at("erp", "data", { role: "Application & database server" }), ...at("erp", "new")]), ["Prod: shop@web Prod → erp@data Prod?", "Prod: shop@web Prod → erp@new Prod?"]);
+  });
+
+  it("leads neither to storage nor to network devices, whatever their role says", () => {
+    const shop = [...at("shop", "nas", { role: "Redis cache" }), ...at("shop", "fw", { role: "Load balancer" }), ...at("shop", "web")];
+    assert.deepEqual(paths([iface("i", "erp", "shop")], [...at("erp", "data"), ...shop]), ["Prod: erp@data Prod → shop@web Prod"]);
+    assert.deepEqual(paths([iface("i", "shop", "erp", { integrationPattern: "Database Integration" })], [...at("erp", "data"), ...shop]), ["Prod: shop@nas Prod → erp@data Prod"], "whoever reads the data goes to the storage");
+    assert.deepEqual(paths([iface("i", "erp", "shop")], shop.slice(0, 2)), ["Prod: outside → shop@nas Prod"], "as long as nothing better is known");
+    assert.deepEqual(paths([iface("i", "erp", "shop")], shop.slice(1, 2)), ["Prod: outside → shop@fw Prod"]);
+    // What a connection has seen running there does run there.
+    const [found] = deployments([], [server("s1", "nas"), item("a", "application", "shop", { on: ["s1"] })]);
+    assert.ok(!keepsData(found));
+  });
+
+  it("does not take the storage or the firewall for the server a connection could not name", () => {
+    const unplaced = [item("a", "application", "shop", { on: ["s9"], facts: { Domains: "shop.example.com" } })];
+    for (const device of ["nas", "fw"]) assert.deepEqual(deployments([link("shop", "web"), link("shop", device)], unplaced).filter((d) => d.found).map(text), ["shop@web Prod"], device);
+    assert.deepEqual(deployments([link("shop", "fw")], unplaced).map(text).sort(), ["shop@fw Prod", "shop@null Prod"]);
+  });
+
   it("keeps the current and the target landscape apart", () => {
     const moving = [...at("erp", "data", { architectureState: "As-Is" }), ...at("erp", "new", { architectureState: "To-Be" })];
     assert.deepEqual(paths([iface("i", "shop", "erp")], [...at("shop", "web"), ...moving]), ["Prod: shop@web Prod → erp@data Prod As-Is [As-Is]", "Prod: shop@web Prod → erp@new Prod To-Be [To-Be]"], "a planned move makes nothing uncertain");
@@ -246,6 +293,14 @@ describe("how an application runs", () => {
     assert.deepEqual(end(interfaces, links), ["outbound erp data Both ", "inbound crm  Both ", "outbound payments  Both ", "both erp data Both "]);
     assert.deepEqual(end(interfaces, links, "Dev")[0], "outbound erp  Both Prod", "it only runs elsewhere");
     assert.equal(runtimeOf(model(interfaces), deployments(links), "shop")[0].otherEnds[2].via!.name, "broker");
+  });
+
+  it("does not say that the other end is only known here", () => {
+    const planned = [link("shop", "web"), link("erp", "new", { architectureState: "To-Be" })];
+    assert.deepEqual(end([iface("a", "shop", "erp", { architectureState: "As-Is" })], planned), ["outbound erp  As-Is "], "its place belongs to the other landscape");
+    const elsewhere = [...planned, link("erp", "lab", { architectureState: "As-Is" }), link("erp", "web", { environment: "Staging", architectureState: "To-Be" })];
+    assert.deepEqual(end([iface("a", "shop", "erp", { architectureState: "As-Is" })], elsewhere), ["outbound erp  As-Is Dev"]);
+    assert.deepEqual(end([iface("a", "shop", "erp")], elsewhere.slice(0, 1).concat(elsewhere.slice(2))), ["outbound erp  Both Staging,Dev"], "an interface of both landscapes");
   });
 
   it("lists every place of the other end once, however many places the application has itself", () => {

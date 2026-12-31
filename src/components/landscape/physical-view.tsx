@@ -160,7 +160,7 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
               </span>
               {mode === "delta" ? (
                 (Object.keys(DELTA_META) as DeltaStatus[]).map((k) => (
-                  <LegendRow key={k} color={DELTA_COLOR[k]}>
+                  <LegendRow key={k} color={DELTA_COLOR[k]} dashed={k === "removed"}>
                     {DELTA_SIGN[k]}
                     {DELTA_META[k].label}
                   </LegendRow>
@@ -173,7 +173,7 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
                 </>
               )}
               <LegendRow color={NEUTRAL} dashed>
-                Possible: runs in several places
+                Possible: runs in several places, or only in other environments
               </LegendRow>
             </>
           }
@@ -217,6 +217,11 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
               </dl>
               <Addresses edge={edge} names={names} />
               {edge.reasons.some((r) => r.kind === "storage") && <p className="text-xs">{endName(edge.source)} keeps its data there.</p>}
+              {edge.reasons.some((r) => r.kind === "entry") && (
+                <p className="text-xs">
+                  {endName(edge.source)} stands in front of {endName(edge.target)}. To see under which address, enter it on the page of {endName(edge.target)}.
+                </p>
+              )}
               <Reasons reasons={edge.reasons} names={names} delta={mode === "delta"} />
             </Details>
           )}
@@ -315,7 +320,7 @@ function Reasons({ reasons, names, delta }: { reasons: Reason[]; names: Map<stri
             {addresses.length > 0 && <Fact term="Reached at">{addressText(addresses)}</Fact>}
             {i.viaApplicationId && <Fact term="Passed on by">{names.get(i.viaApplicationId)}</Fact>}
           </dl>
-          {!certain && <p className="text-muted-foreground">Possible: what it leads to runs in several places, and nothing says which one answers.</p>}
+          {!certain && <p className="text-muted-foreground">Possible: what it leads to runs in several places, or only in other environments, and nothing says which one answers.</p>}
           {(unencrypted || delta) && (
             <span className="flex flex-wrap gap-1">
               {unencrypted && <Unencrypted />}

@@ -2,18 +2,15 @@ import type { Metadata } from "next";
 import { PageHeader, SubNav } from "@/components/layout/page-header";
 import { LifecycleTimeline, type LifecycleItem } from "@/components/technologies/lifecycle-timeline";
 import { TECH_TABS } from "@/components/technologies/tabs";
+import { usersOf } from "@/lib/data/dashboard";
 import { loadModel } from "@/lib/data/model";
-import { isOperational, techLabel } from "@/lib/risk";
+import { techLabel } from "@/lib/risk";
 
 export const metadata: Metadata = { title: "Lifecycle timeline" };
 
 export default async function TimelinePage() {
   const model = await loadModel();
-  const operational = new Set(model.applications.filter(isOperational).map((a) => a.id));
-  const techInUse = new Set<string>();
-  for (const l of model.applicationTechnologies) if (operational.has(l.applicationId)) techInUse.add(l.technologyId);
-  const assetInUse = new Set(model.applicationAssets.filter((l) => operational.has(l.applicationId)).map((l) => l.assetId));
-  for (const a of model.assets) if (assetInUse.has(a.id) && a.operatingSystemId) techInUse.add(a.operatingSystemId);
+  const users = usersOf(model);
 
   const items: LifecycleItem[] = [
     ...model.technologies.map((t) => ({
@@ -25,7 +22,7 @@ export default async function TimelinePage() {
       start: t.releaseDate,
       eol: t.eolDate,
       extended: t.extendedSupportEndDate,
-      inUse: techInUse.has(t.id),
+      inUse: users({ kind: "technology", id: t.id }).length > 0,
     })),
     ...model.applications.map((a) => ({
       id: a.id,
@@ -46,7 +43,7 @@ export default async function TimelinePage() {
       start: null,
       eol: a.eolDate,
       extended: null,
-      inUse: assetInUse.has(a.id),
+      inUse: users({ kind: "asset", id: a.id }).length > 0,
     })),
   ];
 

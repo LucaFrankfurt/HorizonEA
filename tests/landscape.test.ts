@@ -11,7 +11,7 @@ import { physicalLayout } from "../src/components/landscape/physical-layout";
 import type { LoadedModel } from "../src/lib/data/portfolio";
 import type { ViewMode } from "../src/lib/delta";
 import type { DataDirection, Environment } from "../src/lib/domain";
-import type { Deployment } from "../src/lib/runtime";
+import { pathsOf, type Deployment } from "../src/lib/runtime";
 
 // Records are named by their id, which keeps the expectations readable.
 const app = (id: string, more: Partial<MapApp> = {}): MapApp => ({
@@ -259,6 +259,16 @@ describe("the physical view", () => {
     assert.deepEqual(placed(graph), { "In front": "cdn", "web-1": "api shop", "web-2": "db" });
   });
 
+  it("draws a line from what stands in front also when nobody has entered an address", () => {
+    const graph = show(data({ apps: [app("shop"), app("cdn", { hostingModel: "SaaS" })], assets: servers, deployments: [runs("shop", "web-1", { entryApplicationId: "cdn" })] }));
+    assert.deepEqual([named(graph), graph.edges[0].reasons.map((r) => r.kind)], [["cdn@front > shop@web-1"], ["entry"]], "none from the Internet, because no public address is known");
+  });
+
+  it("leaves names inside a cluster to the inside", () => {
+    const graph = show(data({ apps: [app("billing")], assets: servers, deployments: [runs("billing", "web-1", { addresses: ["http://billing.prod.svc:8080"] })] }));
+    assert.deepEqual(graph.edges, []);
+  });
+
   it("uses the place of what stands in front when it is known", () => {
     const deployments = [runs("shop", "web-1", { addresses: ["shop.example.com"], entryApplicationId: "gateway" }), runs("gateway", "web-2")];
     assert.deepEqual(named(show(data({ apps: [app("shop"), app("gateway")], assets: servers, deployments }))), ["gateway@web-2 > shop@web-1", "internet > gateway@web-2: shop.example.com"]);
@@ -291,6 +301,29 @@ describe("the physical view", () => {
     const twoShops = source([runs("broker", "web-2")]);
     twoShops.deployments.push(runs("shop", "web-2"));
     assert.deepEqual(lines(twoShops), ["broker@web-2>shop@web-1 false", "broker@web-2>shop@web-2 false", "erp@web-1>broker@web-2 true"]);
+  });
+
+  it("is as sure as the page of the interface when the other end runs only in other environments", () => {
+    const apps = [app("shop"), app("erp"), app("mail", { hostingModel: "SaaS" })];
+    const interfaces = [iface("orders", "shop", "erp"), iface("mails", "shop", "mail")];
+    const deployments = [runs("shop", "web-1"), runs("shop", "web-1", { environment: "Staging" }), runs("erp", "web-2")];
+    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments }), "as-is", "Staging")), ["shop@web-1 > erp@unknown: possible", "shop@web-1 > mail@external"], "nobody knows which ERP the staging copy calls");
+    // The same holds for a place that is only planned, but not for one that is known in both landscapes.
+    const planned = deployments.map((d) => (d.applicationId === "erp" ? { ...d, state: "To-Be" as const } : d));
+    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: planned }))), ["shop@web-1 > erp@unknown: possible", "shop@web-1 > mail@external"]);
+    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: planned }), "to-be")), ["shop@web-1 > erp@web-2", "shop@web-1 > mail@external"]);
+    for (const [mode, environment] of [["as-is", "Prod"], ["as-is", "Staging"], ["to-be", "Prod"]] as const) {
+      const onPage = pathsOf({ interfaces }, planned).filter((path) => path.environment === environment && path.state !== (mode === "as-is" ? "To-Be" : "As-Is")).map((path) => `${path.interfaceId} ${path.certain}`);
+      const onMap = show(data({ apps, assets: servers, interfaces, deployments: planned }), mode, environment).edges.flatMap((e) => e.reasons.flatMap((r) => (r.kind === "interface" ? [`${r.interface.id} ${r.certain}`] : [])));
+      assert.deepEqual(onMap.sort(), onPage.sort(), `${mode} ${environment}`);
+    }
+  });
+
+  it("shows an application on a network device without leading calls or data there", () => {
+    const deployments = [runs("shop", "web-1"), runs("shop", "fw-1", { role: "Load balancer", serves: "network" }), runs("shop", "db-1", { role: "File share", serves: "data" }), runs("broker", "web-2"), runs("broker", "fw-1", { serves: "network" })];
+    const graph = show(data({ apps: [app("shop"), app("broker"), app("erp")], assets: [...servers, asset("fw-1", "Network Device")], interfaces: [iface("i", "erp", "shop", { viaApplicationId: "broker" })], deployments }));
+    assert.deepEqual(named(graph), ["broker@web-2 > shop@web-1", "erp@unknown > broker@web-2", "shop@web-1 > shop@db-1"]);
+    assert.equal(placed(graph)["fw-1"], "broker shop");
   });
 
   it("draws several interfaces between two places as one line", () => {
@@ -361,6 +394,10 @@ describe("the physical view", () => {
     assert.deepEqual(reached({ protocol: null, integrationPattern: "Database Integration" }), ["shop>erp shop.internal:5432 null"], "the reader calls the database, not the website");
     assert.deepEqual(reached({ protocol: null, integrationPattern: "Event Streaming", viaApplicationId: "broker" }), ["broker>erp  null", "shop>broker broker.internal:9092 null"], "the target fetches from the broker");
     assert.deepEqual(reached({ protocol: null, integrationPattern: "Event Streaming", viaApplicationId: "gone" }), ["shop>erp https://erp.example.com https"]);
+    // So the website of a receiver never makes a line look unencrypted that does not lead there.
+    const deployments = [runs("shop", "web-1"), runs("erp", "web-2", { addresses: ["http://erp.lan"] }), runs("broker", "db-1")];
+    const warned = (more: Partial<MapInterface>) => named(show(data({ apps: [app("shop"), app("erp"), app("broker")], assets: servers, interfaces: [iface("i", "shop", "erp", more)], deployments }))).filter((line) => /not encrypted/.test(line)).length;
+    assert.deepEqual([warned({}), warned({ integrationPattern: "Database Integration" }), warned({ integrationPattern: "Event Streaming", viaApplicationId: "broker" })], [1, 0, 0]);
   });
 });
 

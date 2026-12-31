@@ -163,7 +163,7 @@ export function RuntimeCard({
             <ul className="divide-y rounded-lg border">
               {runsIn.places.map((place) => (
                 <PlaceRow key={place.asset?.id ?? "unknown"} place={place} facts={facts[place.asset?.id ?? ""]}>
-                  <PlaceActions place={place} link={links.find((link) => link.id === place.linkId)} applications={applications} />
+                  <PlaceActions place={place} links={links} applications={applications} />
                 </PlaceRow>
               ))}
             </ul>

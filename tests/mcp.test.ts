@@ -153,6 +153,18 @@ describe("MCP server", () => {
       assert.deepEqual(app.interfaces[0].partnerRunsOn, [{ environment: "Prod", asset: "place-data", addresses: ["billing.internal:8080"], architectureState: "As-Is" }]);
       const host = await call(client, "get_asset", { asset: "place-web" });
       assert.deepEqual([host.applicationCount, host.applications.map((a: Json) => [a.name, a.environment, a.addresses])], [1, [["Place Shop", "Prod", ["https://shop.example.com"]], ["Place Shop", "Staging", []]]], "one application in two environments");
+      assert.equal((await call(client, "list_assets", { query: "place-web" })).items[0].applicationCount, 1);
+      // A platform is one reason, in however many environments the application runs on it.
+      await call(client, "create_technology", { name: "Place OS", category: "Operating System" });
+      await call(client, "update_asset", { record: "place-web", operatingSystem: "Place OS" });
+      assert.deepEqual((await call(client, "get_technology", { technology: "Place OS" })).applications.map((a: Json) => [a.name, a.usage]), [["Place Shop", ["platform of place-web"]]]);
+      await call(client, "delete_record", { collection: "technologies", record: "Place OS", confirm: true });
+      // The same place once more is refused; a changed asset can still make two of them, and then both are named.
+      await assert.rejects(call(client, "create_application_asset", { application: "Place Shop", asset: "place-web", environment: "Prod" }), /already linked to this IT asset in this environment/);
+      await call(client, "update_asset", { record: "place-web", environment: "Staging" });
+      const [both, ...others] = (await call(client, "get_application", { application: "Place Shop" })).assets;
+      assert.deepEqual([both.environment, both.linkId, both.furtherLinkIds, others.length], ["Staging", app.assets[1].linkId, [linkId], 0]);
+      await call(client, "update_asset", { record: "place-web", environment: "Prod" });
       const { items } = await call(client, "analyze_impact", { application: "Place CDN" });
       assert.deepEqual(items.map((a: Json) => [a.name, a.certain, (a.path as Json[])[0].via]), [["Place Shop", true, "entry"]]);
       for (const id of [shop, billing, cdn, broker]) await call(client, "delete_record", { collection: "applications", record: id, confirm: true });

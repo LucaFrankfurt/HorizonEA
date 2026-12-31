@@ -13,10 +13,11 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { addMonths, formatDate, relativeFromToday } from "@/lib/dates";
 import { STANDARDIZATION_DESCRIPTIONS } from "@/lib/domain";
 import { eolGapFinder, listEolEntries } from "@/lib/data/dashboard";
+import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { eolLookupEnabled } from "@/lib/eol-lookup";
 import { planText } from "@/lib/eol-plan";
-import { impactByLandscape } from "@/lib/impact";
+import { impactByLandscape, withFoundEnvironments } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 
 type Props = { params: Promise<{ id: string }> };
@@ -53,6 +54,8 @@ export default async function TechnologyDetailPage({ params }: Props) {
 
   const entry = listEolEntries(model).find((e) => e.kind === "technology" && e.id === tech.id);
   const gap = entry && eolGapFinder(model)(entry);
+
+  const impact = impactByLandscape(withFoundEnvironments(model, await loadDeployments(model)), { type: "technology", id: tech.id });
 
   const dates: [string, string | null][] = [
     ["Release", tech.releaseDate],
@@ -224,7 +227,7 @@ export default async function TechnologyDetailPage({ params }: Props) {
           </CardContent>
         </Card>
 
-        <ImpactCard noun="technology" impact={impactByLandscape(model, { type: "technology", id: tech.id })} className={hosts.length > 0 ? "xl:col-span-3" : "xl:col-span-2"} />
+        <ImpactCard noun="technology" impact={impact} className={hosts.length > 0 ? "xl:col-span-3" : "xl:col-span-2"} />
       </div>
       <RecordHistory id={tech.id} />
     </>

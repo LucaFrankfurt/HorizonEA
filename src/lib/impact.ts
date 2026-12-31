@@ -1,9 +1,9 @@
 import type { ApplicationAsset, ApplicationTechnology, Asset, Interface } from "./db/schema";
 import type { ViewMode } from "./delta";
-import type { ArchitectureState, IntegrationPattern } from "./domain";
+import { ENVIRONMENTS, type ArchitectureState, type Environment, type IntegrationPattern } from "./domain";
 import type { LoadedModel } from "./data/portfolio";
 import { techLabel } from "./risk";
-import { FOUND_ROLE, keepsData } from "./runtime";
+import { environmentOfLink, FOUND_ROLE, runsApplication, servesOf, type Deployment } from "./runtime";
 
 /**
  * "What breaks if this goes away?" – follows the dependencies from an
@@ -33,10 +33,11 @@ import { FOUND_ROLE, keepsData } from "./runtime";
  * | --------------------------- | -------------------------------------------------------- |
  * | A technology it uses        | Yes                                                      |
  * | An asset it runs on         | Yes, if it runs there in production; otherwise possibly. |
- * |                             | The environment is that of the link, or of the asset.    |
+ * |                             | The environment is that of the link, or of the asset; of |
+ * |                             | a link by a connection the one it has found there.       |
  * | An application in front of  | Yes, if every place in production is reached through it; |
- * | it, e.g. a CDN              | otherwise possibly. Places that only keep data are left  |
- * |                             | out: nobody calls them from outside.                     |
+ * | it, e.g. a CDN              | otherwise possibly. Places that only keep data or pass   |
+ * |                             | calls on are left out: the application is not there.     |
  *
  * An asset depends on its platform. A link of the current or of the target
  * landscape only counts there.
@@ -88,7 +89,7 @@ interface ImpactApplication {
 export interface ImpactModel {
   applications: ImpactApplication[];
   interfaces: Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "direction" | "architectureState">[];
-  assets?: Pick<Asset, "id" | "name" | "environment" | "operatingSystemId">[];
+  assets?: (Pick<Asset, "id" | "name" | "environment"> & Partial<Pick<Asset, "assetType" | "operatingSystemId">>)[];
   applicationTechnologies?: Pick<ApplicationTechnology, "id" | "applicationId" | "technologyId" | "usage">[];
   applicationAssets?: Pick<ApplicationAsset, "id" | "applicationId" | "assetId" | "role" | "environment" | "entryApplicationId" | "architectureState">[];
 }
@@ -100,6 +101,21 @@ export interface AffectedApplication extends Omit<ImpactApplication, "architectu
   certain: boolean;
   /** Shortest path from the start; a certain one if there is any. */
   path: ImpactStep[];
+}
+
+/**
+ * What a connection links has no environment of its own. This takes over the one
+ * in which the application was found on that asset, production before the others,
+ * so that the analysis says the same as the pages.
+ */
+export function withFoundEnvironments<M extends Required<Pick<ImpactModel, "applicationAssets">>>(model: M, deployments: Deployment[]): M {
+  const found = new Map<string, Set<Environment>>();
+  const spot = ({ applicationId, assetId }: Pick<Deployment, "applicationId" | "assetId">) => `${applicationId} ${assetId}`;
+  for (const place of deployments) found.set(spot(place), (found.get(spot(place)) ?? new Set()).add(place.environment));
+  return {
+    ...model,
+    applicationAssets: model.applicationAssets.map((link) => (environmentOfLink(link, undefined) ? link : { ...link, environment: ENVIRONMENTS.find((environment) => found.get(spot(link))?.has(environment)) ?? null })),
+  };
 }
 
 const keyOf = ({ type, id }: { type: string; id: string }) => `${type}:${id}`;
@@ -145,13 +161,13 @@ function dependencySteps(model: ImpactModel, start: ImpactStart, landscape: Land
 
   const places = (model.applicationAssets ?? [])
     .filter((link) => running.has(link.applicationId) && existsIn(link.architectureState, landscape))
-    .map((link) => ({ ...link, inProduction: (link.environment ?? assets.get(link.assetId)?.environment) === "Prod" }));
+    .map((link) => ({ ...link, inProduction: (link.environment ?? assets.get(link.assetId)?.environment) === "Prod", serves: servesOf(link, assets.get(link.assetId)) }));
   for (const { id, applicationId, assetId, role, inProduction } of places) {
     add({ type: "asset", id: assetId }, { via: "hosting", id, name: role?.startsWith(FOUND_ROLE) ? null : role, integrationPattern: null, certain: inProduction, to: running.get(applicationId)! });
   }
   /** Where calls from outside arrive in production, by application. */
   const reached = new Map<string, typeof places>();
-  for (const place of places) if (place.inProduction && !keepsData(place)) reached.set(place.applicationId, [...(reached.get(place.applicationId) ?? []), place]);
+  for (const place of places) if (place.inProduction && runsApplication(place)) reached.set(place.applicationId, [...(reached.get(place.applicationId) ?? []), place]);
   for (const { id, applicationId, entryApplicationId } of places) {
     const entry = running.get(entryApplicationId ?? "");
     const production = reached.get(applicationId) ?? [];

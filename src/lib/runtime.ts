@@ -1,5 +1,5 @@
 import type { LoadedItem } from "./connections/store";
-import type { ConnectionItem, Interface } from "./db/schema";
+import type { ApplicationAsset, Asset, ConnectionItem, Interface } from "./db/schema";
 import type { ArchitectureState, Environment } from "./domain";
 import { bareAddress, isWebsite, schemeOf } from "./place-addresses";
 import type { PortfolioModel } from "./risk";
@@ -23,6 +23,8 @@ export interface Deployment {
   environment: Environment;
   state: ArchitectureState;
   role: string | null;
+  /** What the kind of asset says about the place, whatever its role: storage only keeps data, and a network device only passes calls on. */
+  serves?: "data" | "network";
   /** Under which it is reached, e.g. "shop.example.com". */
   addresses: string[];
   /** Application in front of it, e.g. a CDN. */
@@ -33,6 +35,8 @@ export interface Deployment {
   found: boolean;
   /** The entry of an application on an asset that belongs to it, if there is one. */
   linkId?: string;
+  /** More entries that turned out to be about the same place, e.g. since the asset has another environment. */
+  furtherLinkIds?: string[];
 }
 
 /** An interface in one environment. An end without a deployment there, such as a SaaS, is null. */
@@ -73,9 +77,36 @@ const uniqueAddresses = (addresses: string[]) => addresses.filter((address, i) =
 
 /** Role of the links a connection adds. It says nothing about a place that the place itself does not. */
 export const FOUND_ROLE = "Runs here";
+const isFoundLink = ({ role }: Pick<ApplicationAsset, "role">) => !!role?.startsWith(FOUND_ROLE);
 
+/**
+ * The environment an entry is about: its own, or else that of the asset. Null for
+ * one that a connection has added, which stands for whatever was found there.
+ */
+export const environmentOfLink = (link: Pick<ApplicationAsset, "role" | "environment">, asset: Pick<Asset, "environment"> | undefined): Environment | null =>
+  link.environment ?? (isFoundLink(link) ? null : (asset?.environment ?? "Prod"));
+
+/** What an entry on this asset is there for. A connection has seen the application itself, on whatever kind of asset. */
+export const servesOf = (link: Pick<ApplicationAsset, "role">, asset: Partial<Pick<Asset, "assetType">> | undefined): Deployment["serves"] =>
+  isFoundLink(link) ? undefined : asset?.assetType === "Storage" ? "data" : asset?.assetType === "Network Device" ? "network" : undefined;
+
+const DATA = /data ?base|datenbank|storage|speicher|\bdb\b/i;
+/** "Application & database server" names the application next to the data; "Application database" and "Database, Orders" do not. */
+const isDataRole = (role: string | null) => DATA.test(role ?? "") && !role!.split(/[&+/,]|\b(?:and|und)\b/i).some((part) => /\b(?:app(?!liance)|web|anwendung)/i.test(part) && !DATA.test(part));
+
+type Purpose = Pick<Deployment, "role" | "serves">;
 /** An asset that only keeps data does not answer calls to the application, and does not make them. */
-export const keepsData = ({ role }: { role: string | null }) => /data ?base|datenbank|storage|speicher|\bdb\b/i.test(role ?? "");
+export const keepsData = ({ role, serves }: Purpose) => (serves ? serves === "data" : isDataRole(role));
+/** Whether the application itself runs there. */
+export const runsApplication = (place: Purpose) => !keepsData(place) && !place.serves;
+
+/** Those places of an application that calls lead to. One that only keeps data or passes calls on counts as long as nothing better is known. */
+export function callable<T extends Purpose>(places: T[]): T[] {
+  const best = places.filter(runsApplication);
+  if (best.length) return best;
+  const next = places.filter((place) => place.serves !== "network");
+  return next.length ? next : places;
+}
 
 /** What the connections have found, completed by what people have entered. Each place appears once. */
 export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicationAssets">, items: RuntimeItem[]): Deployment[] {
@@ -90,8 +121,8 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
     if (!places.has(key)) places.set(key, []);
     return places.get(key)!;
   };
-  const newPlace = (applicationId: string, assetId: string | null, environment: Environment, found: boolean): Deployment => {
-    const place: Deployment = { applicationId, assetId, environment, state: "Both", role: null, addresses: [], entryApplicationId: null, proxy: proxies.get(assetId ?? "") ?? null, found };
+  const newPlace = (applicationId: string, assetId: string | null, environment: Environment, found: boolean, serves?: Deployment["serves"]): Deployment => {
+    const place: Deployment = { applicationId, assetId, environment, state: "Both", role: null, addresses: [], entryApplicationId: null, proxy: proxies.get(assetId ?? "") ?? null, found, ...(serves && { serves }) };
     placesAt(applicationId, assetId).push(place);
     return place;
   };
@@ -112,14 +143,19 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
   const assets = new Map(model.assets.map((asset) => [asset.id, asset]));
   // The entry that names its environment knows more about it than one that stands for the whole asset.
   const links = model.applicationAssets
-    .map((link) => ({ ...link, entered: link.environment, environment: link.environment ?? assets.get(link.assetId)?.environment ?? "Prod" }))
-    .sort((a, b) => Number(!a.entered) - Number(!b.entered));
+    .map((link) => {
+      const asset = assets.get(link.assetId);
+      const stated = environmentOfLink(link, asset);
+      return { ...link, own: !!link.environment, stated, environment: stated ?? asset?.environment ?? "Prod", serves: servesOf(link, asset) };
+    })
+    .sort((a, b) => Number(b.own) - Number(a.own));
 
   /** The connection knows the application, but not its server yet. The only entry that fits says which one it is. */
   const takeUnplaced = (link: (typeof links)[number]) => {
     const unplaced = placesAt(link.applicationId, null);
     const index = unplaced.findIndex((d) => d.environment === link.environment && keepsData(d) === keepsData(link));
-    const fits = (other: typeof link) => other.applicationId === link.applicationId && other.environment === link.environment && other.architectureState !== "To-Be" && keepsData(other) === keepsData(link);
+    const fits = (other: typeof link) =>
+      other.applicationId === link.applicationId && other.environment === link.environment && other.architectureState !== "To-Be" && other.serves !== "network" && keepsData(other) === keepsData(link);
     if (index < 0 || links.filter(fits).length !== 1 || !fits(link)) return;
     const [place] = unplaced.splice(index, 1);
     placesAt(link.applicationId, link.assetId).push(Object.assign(place, { assetId: link.assetId, proxy: proxies.get(link.assetId) ?? null }));
@@ -127,22 +163,25 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
   };
 
   for (const link of links) {
-    const { applicationId, assetId, environment, entered, role, architectureState } = link;
+    const { applicationId, assetId, environment, stated, role, serves, architectureState } = link;
     const here = placesAt(applicationId, assetId);
     let described = here.filter((d) => d.environment === environment);
-    // Without an environment of its own it stands for the application on that asset, in whatever environments the connection has found it.
-    if (!described.length && !entered && here.some((d) => d.found)) described = here.filter((d) => d.found && !d.linkId);
-    else if (!described.length) described = [takeUnplaced(link) ?? newPlace(applicationId, assetId, environment, false)];
+    // Only the link of a connection stands for the application in whatever environments it was found there. What people enter is a place of its own.
+    if (!described.length && !stated && here.some((d) => d.found)) described = here.filter((d) => d.found && !d.linkId);
+    else if (!described.length) described = [takeUnplaced(link) ?? newPlace(applicationId, assetId, environment, false, serves)];
     for (const place of described) {
       const first = !place.linkId;
       // What runs there already is more than planned, even if nobody has said so yet.
       if (first) place.state = place.found && architectureState === "To-Be" ? "Both" : architectureState;
-      const said = place.found && role?.startsWith(FOUND_ROLE) ? null : role;
+      // Two entries about one place: what is in use must not look planned.
+      else if (stated && place.state !== architectureState) place.state = "Both";
+      const said = place.found && isFoundLink(link) ? null : role;
       // A role that does not say so must not hide that only the database was found there.
-      if (said && (first || !place.role)) place.role = place.role && !keepsData(link) ? `${place.role}, ${said}` : said;
+      if (said && (first || !place.role)) place.role = place.role && !isDataRole(role) ? `${place.role}, ${said}` : said;
       place.entryApplicationId ??= link.entryApplicationId;
       place.addresses = uniqueAddresses([...(link.address ? [link.address] : []), ...place.addresses]);
-      place.linkId ??= link.id;
+      if (first) place.linkId = link.id;
+      else place.furtherLinkIds = [...(place.furtherLinkIds ?? []), link.id];
     }
   }
   return [...places.values()].flat();
@@ -164,11 +203,13 @@ export function calledAt(iface: Way, { from, to }: { from: Pick<Deployment, "add
 /**
  * Every interface as it runs, once for each environment in which one of its ends
  * does. The current and the target landscape are worked out on their own, so a
- * planned move never makes the present place uncertain.
+ * planned move never makes the present place uncertain. Whoever passes only some
+ * of the deployments says in `placed` which applications have a place at all.
  */
 export function pathsOf(
   model: { interfaces: Pick<Interface, "id" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "architectureState">[] },
   deployments: Deployment[],
+  placed: ReadonlySet<string> = new Set(deployments.map((d) => d.applicationId)),
 ): RuntimePath[] {
   const byApplication = new Map<string, Deployment[]>();
   for (const deployment of deployments) {
@@ -188,14 +229,14 @@ export function pathsOf(
         const exists = (state: ArchitectureState) => state === "Both" || state === landscape;
         const ends = (applicationId: string, store: boolean): (Deployment | null)[] => {
           const there = placesOf(applicationId).filter((d) => d.environment === environment && exists(d.state));
-          const fitting = there.filter((d) => keepsData(d) === store);
-          return fitting.length ? fitting : there.length ? there : [null];
+          const stores = store ? there.filter(keepsData) : [];
+          return stores.length ? stores : there.length ? callable(there) : [null];
         };
         const from = ends(sourceApplicationId, readsDatabase);
         const to = ends(targetApplicationId, false);
         if (!exists(architectureState) || (!from[0] && !to[0])) continue;
         const [place, ...others] = readsDatabase ? from : to;
-        const certain = !others.length && (!!place || !placesOf(answering).length);
+        const certain = !others.length && (!!place || !placed.has(answering));
         for (const a of from) {
           for (const b of to) {
             const key = [a, b].map((d) => (d ? `on ${d.assetId}` : "")).join(" ");

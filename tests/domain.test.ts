@@ -88,8 +88,10 @@ describe("where an application runs", () => {
     assert.match(link({ environment: "Moon" }).error!.issues[0].message, /Prod, Staging, Dev/);
   });
   it("takes addresses with and without a scheme, but no access data", () => {
-    for (const address of ["https://shop.example.com", "db.internal:5432", "10.0.0.5", "shop.example.com/api"]) assert.equal(link({ address }).data?.address, address);
+    for (const address of ["https://shop.example.com", "db.internal:5432", "10.0.0.5", "shop.example.com/api", "redis://cache:6379/0"]) assert.equal(link({ address }).data?.address, address);
     for (const address of ["see the wiki", "https://ana:secret@shop.example.com", "ana:secret@db.internal:5432"]) assert.equal(link({ address }).success, false, address);
+    // Connection strings carry it behind the address as well, and a slipped slash hides the user name.
+    for (const address of ["postgresql://db.internal:5432/shop?user=shop&password=secret", "api.example.com/?token=abc", "sqlserver://db.internal;user=sa;password=x", "db.internal;password=x", "https://shop.example.com/#token=abc", "https:/ana:secret@shop.example.com"]) assert.match(link({ address }).error!.issues[0].message, /must not contain a user name or password/, address);
   });
 });
 

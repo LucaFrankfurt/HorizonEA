@@ -75,6 +75,21 @@ test("the physical view shows servers, addresses and what is only possible", asy
   }
 });
 
+test("dashed lines of the physical view mean what the legend says", async ({ page }) => {
+  await page.goto("/landscape?view=physical&mode=as-is&environment=Staging");
+  // The gateway has a staging copy, but nobody knows which copy of the application behind it answers.
+  const line = drawn(page, "API Gateway to Fleet Management: REST/HTTPS · possible");
+  await expect(line).toBeAttached();
+  await line.focus();
+  await page.keyboard.press("Enter");
+  await expect(details(page).getByText(/or only in other environments/)).toBeVisible();
+
+  await page.goto("/landscape?view=physical&mode=delta&environment=Prod");
+  const legend = (text: string) => page.locator("span:has(> svg > line)", { hasText: text }).locator("line");
+  await expect(legend("Decommissioned")).toHaveAttribute("stroke-dasharray", /\d/);
+  for (const text of ["Introduced", "Unchanged"]) await expect(legend(text)).not.toHaveAttribute("stroke-dasharray", /\d/);
+});
+
 test("the map can be used with the keyboard", async ({ page }) => {
   await page.goto("/landscape?view=physical&mode=as-is");
   const run = drawn(page, "Mobile Driver App on EKS-PROD-01");

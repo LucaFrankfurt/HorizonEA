@@ -7,7 +7,7 @@ import { applicationAssets, applications, applicationTechnologies, assets, audit
 import { findRelease, guessProduct } from "../eol-lookup";
 import { fieldLabel } from "../history-labels";
 import { techLabel } from "../risk";
-import { FOUND_ROLE } from "../runtime";
+import { environmentOf, environmentOfLink, FOUND_ROLE } from "../runtime";
 import { crossRules } from "../validation";
 import type { LoadedItem } from "./store";
 import type { FoundTechnology } from "./types";
@@ -106,8 +106,8 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const assetById = new Map((await tx.select().from(assets)).map((a) => [a.id, a]));
   const catalog: Entry[] = await tx.select().from(technologies).orderBy(asc(technologies.name), asc(technologies.version), asc(technologies.id));
   const existing = [
-    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId, planned: false })),
-    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId, planned: link.architectureState === "To-Be" })),
+    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId, planned: false, environment: null })),
+    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId, planned: link.architectureState === "To-Be", environment: environmentOfLink(link, assetById.get(link.assetId)) })),
   ];
   const linked = new Set(existing.map(({ collection, applicationId, targetId }) => pairKey(collection, applicationId, targetId)));
 
@@ -236,10 +236,11 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const current = new Set(existing.filter((link) => !link.planned).map((link) => pairKey(link.collection, link.applicationId, link.targetId)));
   const claimed: ConnectionLink[] = [];
   const released: ConnectionLink[] = [];
-  for (const { id, collection, applicationId, targetId } of existing) {
+  for (const { id, collection, applicationId, targetId, environment } of existing) {
     const key = pairKey(collection, applicationId, targetId);
     const justifying = wanted.get(key)?.items.map((item) => item.id) ?? [];
-    const here = justifying.find((itemId) => isOwn(itemById.get(itemId)));
+    // A staging copy that runs there says nothing about a planned production.
+    const here = justifying.find((itemId) => isOwn(itemById.get(itemId)) && (!environment || environmentOf(itemById.get(itemId)!) === environment));
     if (here && !current.has(key)) notes.push({ itemId: here, text: `${applicationNames.get(applicationId)} is recorded on ${targetName(targetId)} as planned (To-Be), but the source reports that it already runs there` });
     const holding = owners.get(id);
     if (!holding) continue;
