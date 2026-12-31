@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildDashboard, eolInUse, listEolEntries } from "../src/lib/data/dashboard";
+import { buildDashboard, eolInUse, listEolEntries, listEolGaps, usersOf } from "../src/lib/data/dashboard";
 import type { LoadedModel } from "../src/lib/data/portfolio";
 import { applicationDelta, modifiedApplicationIds } from "../src/lib/delta";
 import { assessPortfolio } from "../src/lib/risk";
@@ -97,6 +97,16 @@ describe("dashboard figures", () => {
         ["fine", "technology", 1, true],
       ],
     );
+  });
+
+  it("counts a planned move neither as a risk nor as an application on something that runs out", () => {
+    const planned = { ...model, applicationAssets: [...model.applicationAssets, row<M["applicationAssets"][number]>({ id: "l2", applicationId: "shop", assetId: "srv", architectureState: "To-Be" }), row<M["applicationAssets"][number]>({ id: "l3", applicationId: "crm", assetId: "srv", architectureState: "As-Is" })] };
+    const users = usersOf(planned);
+    assert.deepEqual([users({ kind: "asset", id: "srv" }), users({ kind: "technology", id: "os" })], [["erp", "crm"], ["erp", "crm"]]);
+    assert.deepEqual(listEolGaps(planned).find((gap) => gap.id === "srv")!.uncovered.map((a) => a.id), ["erp", "crm"]);
+    assert.ok(!assessPortfolio(planned, TODAY).get("shop")!.findings.some((f) => f.kind === "asset"), "as the risk says");
+    const target = { ...planned, applications: planned.applications.map((a) => (a.id === "shop" ? { ...a, architectureState: "To-Be" as const } : a)) };
+    assert.deepEqual(usersOf(target)({ kind: "asset", id: "srv" }), ["erp", "shop", "crm"], "an application of the target landscape has no other place");
   });
 
   it("ranks applications by risk and leaves out planned and retired ones", () => {
