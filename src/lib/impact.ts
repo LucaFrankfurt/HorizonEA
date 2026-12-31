@@ -1,9 +1,9 @@
 import type { ApplicationAsset, ApplicationTechnology, Asset, Interface } from "./db/schema";
 import type { ViewMode } from "./delta";
-import { ENVIRONMENTS, type ArchitectureState, type Environment, type IntegrationPattern } from "./domain";
+import type { ArchitectureState, IntegrationPattern } from "./domain";
 import type { LoadedModel } from "./data/portfolio";
 import { techLabel } from "./risk";
-import { environmentOfLink, FOUND_ROLE, runsApplication, servesOf, type Deployment } from "./runtime";
+import { callable, foundIn, isFoundLink, servesOf, type Deployment } from "./runtime";
 
 /**
  * "What breaks if this goes away?" – follows the dependencies from an
@@ -37,7 +37,7 @@ import { environmentOfLink, FOUND_ROLE, runsApplication, servesOf, type Deployme
  * |                             | a link by a connection the one it has found there.       |
  * | An application in front of  | Yes, if every place in production is reached through it; |
  * | it, e.g. a CDN              | otherwise possibly. Places that only keep data or pass   |
- * |                             | calls on are left out: the application is not there.     |
+ * |                             | calls on count as long as nothing better is known.       |
  *
  * An asset depends on its platform. A link of the current or of the target
  * landscape only counts there.
@@ -109,13 +109,8 @@ export interface AffectedApplication extends Omit<ImpactApplication, "architectu
  * so that the analysis says the same as the pages.
  */
 export function withFoundEnvironments<M extends Required<Pick<ImpactModel, "applicationAssets">>>(model: M, deployments: Deployment[]): M {
-  const found = new Map<string, Set<Environment>>();
-  const spot = ({ applicationId, assetId }: Pick<Deployment, "applicationId" | "assetId">) => `${applicationId} ${assetId}`;
-  for (const place of deployments) found.set(spot(place), (found.get(spot(place)) ?? new Set()).add(place.environment));
-  return {
-    ...model,
-    applicationAssets: model.applicationAssets.map((link) => (environmentOfLink(link, undefined) ? link : { ...link, environment: ENVIRONMENTS.find((environment) => found.get(spot(link))?.has(environment)) ?? null })),
-  };
+  const found = foundIn(deployments);
+  return { ...model, applicationAssets: model.applicationAssets.map((link) => (link.environment || !isFoundLink(link) ? link : { ...link, environment: found(link) })) };
 }
 
 const keyOf = ({ type, id }: { type: string; id: string }) => `${type}:${id}`;
@@ -163,15 +158,15 @@ function dependencySteps(model: ImpactModel, start: ImpactStart, landscape: Land
     .filter((link) => running.has(link.applicationId) && existsIn(link.architectureState, landscape))
     .map((link) => ({ ...link, inProduction: (link.environment ?? assets.get(link.assetId)?.environment) === "Prod", serves: servesOf(link, assets.get(link.assetId)) }));
   for (const { id, applicationId, assetId, role, inProduction } of places) {
-    add({ type: "asset", id: assetId }, { via: "hosting", id, name: role?.startsWith(FOUND_ROLE) ? null : role, integrationPattern: null, certain: inProduction, to: running.get(applicationId)! });
+    add({ type: "asset", id: assetId }, { via: "hosting", id, name: isFoundLink({ role }) ? null : role, integrationPattern: null, certain: inProduction, to: running.get(applicationId)! });
   }
-  /** Where calls from outside arrive in production, by application. */
-  const reached = new Map<string, typeof places>();
-  for (const place of places) if (place.inProduction && runsApplication(place)) reached.set(place.applicationId, [...(reached.get(place.applicationId) ?? []), place]);
+  const production = new Map<string, typeof places>();
+  for (const place of places) if (place.inProduction) production.set(place.applicationId, [...(production.get(place.applicationId) ?? []), place]);
   for (const { id, applicationId, entryApplicationId } of places) {
     const entry = running.get(entryApplicationId ?? "");
-    const production = reached.get(applicationId) ?? [];
-    const certain = production.length > 0 && production.every((place) => place.entryApplicationId === entryApplicationId);
+    /** Where calls from outside arrive. */
+    const reached = callable(production.get(applicationId) ?? []);
+    const certain = reached.length > 0 && reached.every((place) => place.entryApplicationId === entryApplicationId);
     if (entry) add(entry, { via: "entry", id, name: null, integrationPattern: null, certain, to: running.get(applicationId)! });
   }
   return steps;

@@ -6,7 +6,7 @@ import { landscapeData, type LandscapeData, type MapApp, type MapInterface } fro
 import { curve, labelSize, placeLabels, ports, svgPath, type Box, type Point, type Size } from "../src/components/landscape/layout";
 import { labelOf, logicalGraph, type LogicalFilters } from "../src/components/landscape/logical";
 import { logicalLayout } from "../src/components/landscape/logical-layout";
-import { edgeLabel, environmentsOf, INTERNET, physicalGraph, titleOf, type PhysicalGraph } from "../src/components/landscape/physical";
+import { edgeLabel, environmentsOf, INTERNET, physicalGraph, subtitleOf, titleOf, type PhysicalGraph } from "../src/components/landscape/physical";
 import { physicalLayout } from "../src/components/landscape/physical-layout";
 import type { LoadedModel } from "../src/lib/data/portfolio";
 import type { ViewMode } from "../src/lib/delta";
@@ -309,14 +309,21 @@ describe("the physical view", () => {
     const deployments = [runs("shop", "web-1"), runs("shop", "web-1", { environment: "Staging" }), runs("erp", "web-2")];
     assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments }), "as-is", "Staging")), ["shop@web-1 > erp@unknown: possible", "shop@web-1 > mail@external"], "nobody knows which ERP the staging copy calls");
     // The same holds for a place that is only planned, but not for one that is known in both landscapes.
-    const planned = deployments.map((d) => (d.applicationId === "erp" ? { ...d, state: "To-Be" as const } : d));
-    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: planned }))), ["shop@web-1 > erp@unknown: possible", "shop@web-1 > mail@external"]);
-    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: planned }), "to-be")), ["shop@web-1 > erp@web-2", "shop@web-1 > mail@external"]);
-    for (const [mode, environment] of [["as-is", "Prod"], ["as-is", "Staging"], ["to-be", "Prod"]] as const) {
+    const known = deployments.map((d) => (d.applicationId === "erp" ? { ...d, state: "To-Be" as const } : d));
+    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: known }))), ["shop@web-1 > erp@unknown: possible", "shop@web-1 > mail@external"]);
+    assert.deepEqual(named(show(data({ apps, assets: servers, interfaces, deployments: known }), "to-be")), ["shop@web-1 > erp@web-2", "shop@web-1 > mail@external"]);
+    // A second place that is only planned leaves the way of today certain, on both.
+    const second = [...deployments, runs("erp", "web-1", { state: "To-Be" })];
+    for (const [mode, environment, planned] of [["as-is", "Prod", known], ["as-is", "Staging", known], ["to-be", "Prod", known], ["as-is", "Prod", second], ["to-be", "Prod", second]] as const) {
       const onPage = pathsOf({ interfaces }, planned).filter((path) => path.environment === environment && path.state !== (mode === "as-is" ? "To-Be" : "As-Is")).map((path) => `${path.interfaceId} ${path.certain}`);
       const onMap = show(data({ apps, assets: servers, interfaces, deployments: planned }), mode, environment).edges.flatMap((e) => e.reasons.flatMap((r) => (r.kind === "interface" ? [`${r.interface.id} ${r.certain}`] : [])));
       assert.deepEqual(onMap.sort(), onPage.sort(), `${mode} ${environment}`);
     }
+  });
+
+  it("says that a place is not known here in this architecture state, because it can be known in the other one", () => {
+    const { places } = show(data({ apps: [app("shop"), app("erp")], assets: servers, interfaces: [iface("orders", "shop", "erp")], deployments: [runs("shop", "web-1"), runs("erp", "web-2", { state: "To-Be" })] }));
+    assert.equal(subtitleOf(places.find((place) => place.kind === "unknown")!), "No IT asset known in this environment and architecture state");
   });
 
   it("shows an application on a network device without leading calls or data there", () => {

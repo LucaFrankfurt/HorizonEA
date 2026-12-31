@@ -7,6 +7,7 @@ import { appAssetFields } from "@/components/forms/fields";
 import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import type { ApplicationAsset } from "@/lib/db/schema";
+import { isFoundLink } from "@/lib/runtime";
 import type { Place } from "@/lib/runtime-view";
 
 const ENDPOINT = "/api/application-assets";
@@ -89,9 +90,9 @@ export function PlaceActions({ place, links, applications }: { place: Place; lin
         </span>
       )}
       {own.map((link) => {
-        const entry = own.length > 1 ? (link.environment ? `for ${link.environment}` : "as the asset") : null;
+        const entry = own.length > 1 ? (link.environment ? `for ${link.environment}` : isFoundLink(link) ? "by a connection" : "as the asset") : null;
         const which = entry ? `${environment}, entered ${entry}` : environment;
-        // The link of a connection stands for whatever was found there. What somebody says about it is about this place.
+        // The link of a connection names no environment. What somebody says about it is about the one in which it was found.
         const foundElsewhere = !link.environment && environment !== asset.environment ? { environment } : undefined;
         return (
           <span key={link.id} className="flex items-center">

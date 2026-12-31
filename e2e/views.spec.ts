@@ -130,6 +130,9 @@ test("completing an initiative asks what changes with it", async ({ page }) => {
   await page.getByRole("button", { name: "Complete", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByLabel("Siebel CRM is retired")).toBeChecked();
+  // Nothing carries its data on yet, so somebody has to look at this one first.
+  const undecided = dialog.getByLabel(/^"Customer master sync" .* is removed/);
+  await expect(undecided).not.toBeChecked();
   const apply = dialog.getByRole("button", { name: /Complete and apply (\d+)/ });
   const total = Number(/\d+/.exec((await apply.textContent())!)![0]);
   await dialog.getByLabel("Siebel CRM is retired").uncheck();
@@ -137,7 +140,8 @@ test("completing an initiative asks what changes with it", async ({ page }) => {
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "Update landscape" }).click();
   await expect(dialog.getByLabel("Siebel CRM is retired")).toBeVisible();
-  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await expect(undecided).toBeVisible();
+  await expect(dialog.getByRole("checkbox"), "only what was not applied").toHaveCount(2);
 });
 
 test("long typing changes the address rarely, and a click right after it is not lost", async ({ page }) => {

@@ -5,7 +5,8 @@ import { applicationAssets, assets, capabilities, type ApplicationAsset } from "
 import type { Principal } from "../auth/principal";
 import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
-import { environmentOfLink } from "../runtime";
+import { loadFoundIn } from "../data/flows";
+import { environmentOfLink, isFoundLink, keptEnvironment, type PlaceEntry } from "../runtime";
 import { crossRules, parsePartial, zodIssues } from "../validation";
 import { findDependents } from "./dependents";
 import { ApiError, LINKED_THERE } from "./errors";
@@ -79,18 +80,38 @@ async function assertNoCycle(tx: Database, id: string, parentId: string) {
 }
 
 /**
- * Whether another entry is about the same application on the same asset in the same
- * environment. The unique indexes only compare what is stored, and an entry without
- * an environment means that of the asset. An update only counts when it moves the
- * entry: after a change of the asset, both of two that meet can still be edited.
+ * There is one entry for an application on an asset in an environment. The unique
+ * indexes only compare what is stored, but an entry without an environment means
+ * that of the asset, or, when a connection has added it, the one in which the
+ * application was found there. Returns the environment to store, and whether
+ * another entry is about that place already. An update only counts when it moves
+ * the entry: after a change of the asset, both of two that meet can still be edited.
  */
-export async function isLinkedTwice(tx: Database, link: Row, before?: Row): Promise<boolean> {
-  const { id, applicationId, assetId } = link as ApplicationAsset;
+export async function settlePlace(tx: Database, input: Row, before?: ApplicationAsset): Promise<{ environment: ApplicationAsset["environment"]; taken: boolean }> {
+  const link = { ...before, ...input } as ApplicationAsset;
+  const { applicationId, assetId } = link;
+  const entries = await tx.select().from(applicationAssets).where(and(eq(applicationAssets.applicationId, applicationId), eq(applicationAssets.assetId, assetId)));
+  const others = entries.filter((other) => other.id !== link.id);
+  if (!before && !others.length) return { environment: link.environment, taken: false };
+
   const [asset] = await tx.select().from(assets).where(eq(assets.id, assetId));
-  const own = environmentOfLink(link as ApplicationAsset, asset);
-  if (!own || (before?.applicationId === applicationId && before.assetId === assetId && environmentOfLink(before as ApplicationAsset, asset) === own)) return false;
-  const links = await tx.select().from(applicationAssets).where(and(eq(applicationAssets.applicationId, applicationId), eq(applicationAssets.assetId, assetId)));
-  return links.some((other) => other.id !== id && environmentOfLink(other, asset) === own);
+  const found = [link, before, ...others].some((entry) => entry && !entry.environment && isFoundLink(entry)) ? await loadFoundIn(tx) : () => null;
+  const meaning = (entry: PlaceEntry) => environmentOfLink(entry, asset, found);
+  const environment = before && input.environment === undefined ? keptEnvironment(before, link, meaning) : link.environment;
+  const own = meaning({ ...link, environment });
+  const moves = before?.applicationId !== applicationId || before.assetId !== assetId || meaning(before) !== own;
+  return {
+    // Only one entry can do without. Next to the link of a connection that is about another environment, that of the asset has to be named.
+    environment: environment ?? (others.some((other) => !other.environment && meaning(other)) ? own : null),
+    taken: !!own && moves && others.some((other) => meaning(other) === own),
+  };
+}
+
+/** The input with the environment to store. Refuses a second entry for the same place. */
+async function withPlace(tx: Database, input: Row, before?: Row): Promise<Row> {
+  const { environment, taken } = await settlePlace(tx, input, before as ApplicationAsset | undefined);
+  if (taken) throw new ApiError(409, LINKED_THERE);
+  return { ...input, environment };
 }
 
 export interface WriteOptions {
@@ -106,8 +127,8 @@ export const createRecord = (db: Database, key: ResourceKey, input: Row, by: Pri
 
 /** `createRecord` as one step of a larger change. */
 export async function createIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, input: Row): Promise<Row> {
-  const [after] = (await tx.insert(table(key)).values(validateRecord(RESOURCES[key], input)).returning()) as Row[];
-  if (key === "applicationAsset" && (await isLinkedTwice(tx, after))) throw new ApiError(409, LINKED_THERE);
+  const data = validateRecord(RESOURCES[key], input);
+  const [after] = (await tx.insert(table(key)).values(key === "applicationAsset" ? await withPlace(tx, data) : data).returning()) as Row[];
   changes.push({ action: "create", key, after });
   return after;
 }
@@ -127,8 +148,7 @@ export async function updateIn(tx: Database, changes: (Change | RepositoryChange
   const data = validateRecord(RESOURCES[key], fields, before);
   if (!changedFields(key, before, { ...before, ...data }).length) return before;
   if (key === "capability" && data.parentId) await assertNoCycle(tx, String(before.id), String(data.parentId));
-  const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
-  if (key === "applicationAsset" && (await isLinkedTwice(tx, after, before))) throw new ApiError(409, LINKED_THERE);
+  const [after] = (await tx.update(table(key)).set(key === "applicationAsset" ? await withPlace(tx, data, before) : data).where(eq(table(key).id, id)).returning()) as Row[];
   changes.push({ action: "update", key, before, after });
   return after;
 }

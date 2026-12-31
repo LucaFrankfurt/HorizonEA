@@ -173,7 +173,7 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
                 </>
               )}
               <LegendRow color={NEUTRAL} dashed>
-                Possible: runs in several places, or only in other environments
+                Possible: runs in several places, or none is known here in this architecture state
               </LegendRow>
             </>
           }
@@ -320,7 +320,7 @@ function Reasons({ reasons, names, delta }: { reasons: Reason[]; names: Map<stri
             {addresses.length > 0 && <Fact term="Reached at">{addressText(addresses)}</Fact>}
             {i.viaApplicationId && <Fact term="Passed on by">{names.get(i.viaApplicationId)}</Fact>}
           </dl>
-          {!certain && <p className="text-muted-foreground">Possible: what it leads to runs in several places, or only in other environments, and nothing says which one answers.</p>}
+          {!certain && <p className="text-muted-foreground">Possible: what it leads to runs in several places, or none is known in this environment and architecture state, so nothing says which one answers.</p>}
           {(unencrypted || delta) && (
             <span className="flex flex-wrap gap-1">
               {unencrypted && <Unencrypted />}

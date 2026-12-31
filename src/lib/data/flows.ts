@@ -3,7 +3,7 @@ import { getDb, type Database } from "../db/client";
 import { connectionFlows } from "../db/schema";
 import { loadItems } from "../connections/store";
 import { compareFlows, type FlowComparison } from "../observed";
-import { deploymentsOf, type Deployment } from "../runtime";
+import { deploymentsOf, foundIn, type Deployment, type FoundIn } from "../runtime";
 import type { LoadedModel } from "./portfolio";
 
 /**
@@ -12,6 +12,9 @@ import type { LoadedModel } from "./portfolio";
  * what every signed-in person may see; tokens and values of variables never are.
  */
 export const loadDeployments = async (model: LoadedModel, db?: Database): Promise<Deployment[]> => deploymentsOf(model, await loadItems(db ?? (await getDb())));
+
+/** Only what the connections have found, whatever people have entered. */
+export const loadFoundIn = async (db: Database): Promise<FoundIn> => foundIn(deploymentsOf({ assets: [], applicationAssets: [] }, await loadItems(db)));
 
 /**
  * The names of the environment variables an address was found in are for editors

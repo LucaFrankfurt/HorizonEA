@@ -3,7 +3,7 @@ import { z } from "zod";
 import { IMPORT_ORDER, REFERENCES, RESOURCES, type Reference, type ResourceKey } from "./api/resources";
 import { changedFields, recordName } from "./changes";
 import type { Asset } from "./db/schema";
-import { environmentOfLink } from "./runtime";
+import { environmentOfLink, keptEnvironment, type FoundIn, type PlaceEntry } from "./runtime";
 import { crossRules, parsePartial, zodIssues, type Issues } from "./validation";
 
 /**
@@ -81,10 +81,11 @@ export const hasUniqueKey = (key: ResourceKey) => getTableConfig(RESOURCES[key].
 /** The natural key of a stored or validated record. */
 export const naturalKey = (key: ResourceKey, row: Row) => RESOURCES[key].naturalKey.map((field) => row[field] ?? "").join("\0");
 
-/** A record with its natural key spelled out, so that two that say the same in different words are one: a link without an environment is about that of its asset. */
+/** A record with its natural key spelled out, so that two that say the same in different words are one: a link without an environment is about that of its asset, or about where a connection has found the application. */
 type Meaning = (row: Row) => Row;
-const meaningIn = (key: ResourceKey, assets: Map<string, Asset>): Meaning =>
-  key === "applicationAsset" ? (row) => ({ ...row, environment: environmentOfLink({ environment: row.environment as Asset["environment"] | null, role: text(row.role) }, assets.get(String(row.assetId))) }) : (row) => row;
+const entryOf = (row: Row) => ({ ...row, environment: row.environment ?? null, role: text(row.role) }) as PlaceEntry;
+const meaningIn = (key: ResourceKey, assets: Map<string, Asset>, found: FoundIn): Meaning =>
+  key === "applicationAsset" ? (row) => ({ ...row, environment: environmentOfLink(entryOf(row), assets.get(String(row.assetId)), found) }) : (row) => row;
 
 /** Unvalidated input with the fields of its natural key as they would be stored; null when a part is missing or invalid. */
 function inputKeyReader(key: ResourceKey) {
@@ -242,6 +243,7 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning
     if (input) {
       const free = entry.stored ? [entry.stored] : (storedByKey.get(naturalKey(key, input)) ?? storedByMeaning.get(meantBy(input)) ?? []).filter((row) => !taken.has(String(row.id)));
       const row = { ...(free.length === 1 && free[0]), ...input };
+      if (key === "applicationAsset" && free.length === 1) row.environment = entry.input.environment = keptEnvironment(entryOf(free[0]), entryOf(row), (link) => entryOf(meaning(link)).environment);
       keyed.set(entry, row);
       const twin = byMeaning.get(meantBy(row));
       if (!twin) byMeaning.set(meantBy(row), entry);
@@ -260,6 +262,7 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning
   if (hasUniqueKey(key)) {
     const holders = new Map<string, Entry | null>(untouched.map((row) => [naturalKey(key, row), null]));
     const held = new Set(untouched.map((row) => naturalKey(key, meaning(row))));
+    const firsts = new Map<string, { entry: Entry; arrives: boolean }>();
     for (const [entry, row] of keyed) {
       const exact = naturalKey(key, row);
       const holder = holders.get(exact);
@@ -269,6 +272,10 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning
       if (holder) entry.issues[issueField] ??= `Same ${fieldList} as row ${holder.row}`;
       else if (holder === null || (arrives && held.has(meant))) entry.issues[issueField] ??= `Another record with the same ${fieldList} already exists`;
       else holders.set(exact, entry);
+      // The same goes for two rows, but both of a snapshot come back.
+      const first = firsts.get(meant);
+      if (!first) firsts.set(meant, { entry, arrives });
+      else if ((arrives || first.arrives) && (entry.stored || first.entry.stored)) entry.issues[issueField] ??= `Same ${fieldList} as row ${first.entry.row}`;
     }
   }
   return untouched;
@@ -337,7 +344,7 @@ function reportLoops({ field, label }: Reference, entries: Entry[], untouched: R
   }
 }
 
-export function planImport(file: ImportFile, stored: Collections, options: { restoreTimes: boolean }): ImportPlan {
+export function planImport(file: ImportFile, stored: Collections, options: { restoreTimes: boolean; found: FoundIn }): ImportPlan {
   const plan: ImportPlan = { collections: [], summary: {}, errors: [...file.errors], warnings: [...file.warnings] };
   const targets = new Map<ResourceKey, Target>();
   /** As they are after the import. */
@@ -361,7 +368,7 @@ export function planImport(file: ImportFile, stored: Collections, options: { res
     };
 
     resolve(references.filter((r) => r.target !== key));
-    const untouched = matchEntries(key, entries, stored[key] ?? [], meaningIn(key, assets));
+    const untouched = matchEntries(key, entries, stored[key] ?? [], meaningIn(key, assets, options.found));
     targets.set(key, new Target(key, untouched, entries));
     // Rows of the same collection may come in any order, so they are linked once all of them are known.
     const own = references.filter((r) => r.target === key);

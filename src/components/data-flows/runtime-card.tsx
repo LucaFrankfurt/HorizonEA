@@ -95,8 +95,7 @@ export function RuntimeCard({
   function doubt(environment: Environment) {
     const open = paths.filter((path) => path.environment === environment && !path.certain);
     const places = new Set(open.flatMap(({ from, to }) => (readsDatabase ? from : to) ?? []));
-    // With a single place the others belong to the architecture state that is not shown.
-    if (!open.length || places.size === 1) return null;
+    if (!open.length) return null;
     if (places.size) return `${answering.name} runs in ${places.size} places here. Nothing says which one answers, so each way is only possible.`;
     const inOther = placesOf(answering.id).some((d) => d.environment === environment);
     return `${answering.name} is not known to run in ${environment}${inOther ? ` in the ${open[0].state} state` : ""}, so nobody can say what answers there.`;

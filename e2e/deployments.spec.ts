@@ -122,10 +122,26 @@ test("what somebody says about a staging copy that a connection has found stays 
     expect((await request.put(`/api/connections/${connection}/items`, { data: { decisions } })).status()).toBe(200);
     expect((await request.post(`/api/connections/${connection}/apply`)).status()).toBe(200);
 
+    const dialog = page.getByRole("dialog");
+    await test.step("the planned production is a place of its own next to it", async () => {
+      await page.goto(`/applications/${application}`);
+      await page.getByRole("button", { name: "Link IT asset" }).click();
+      await dialog.getByLabel("IT asset").selectOption({ label: "e2e-found (Prod)" });
+      await dialog.getByLabel("Architecture state").selectOption("To-Be");
+      await dialog.getByRole("button", { name: "Add deployment" }).click();
+      await expect(page.getByRole("region", { name: "Prod" }).getByText("Planned (To-Be)")).toBeVisible();
+      await expect(page.getByRole("region", { name: "Staging" }).getByText("Found by a connection")).toBeVisible();
+      await expect(page.getByText("2 entries: keep one")).toHaveCount(0);
+      await page.goto(`/assets/${server}`);
+      await expect(page.getByText("Possibly", { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Remove deployment of E2E Found on e2e-found (Prod)" }).click();
+      await dialog.getByRole("button", { name: "Delete" }).click();
+      await expect(page.getByRole("region", { name: "Prod" })).toHaveCount(0);
+    });
+
     await page.goto(`/assets/${server}`);
     await expect(page.getByText("Possibly", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Edit E2E Found on e2e-found (Staging)" }).click();
-    const dialog = page.getByRole("dialog");
     await expect(dialog.getByLabel("Environment")).toHaveValue("Staging");
     await dialog.getByLabel("Role").fill("Preview for customers");
     await dialog.getByRole("button", { name: "Save changes" }).click();

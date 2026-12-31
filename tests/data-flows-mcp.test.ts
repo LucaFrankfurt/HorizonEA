@@ -87,6 +87,17 @@ describe("data flows for MCP clients", () => {
     await editor.close();
   });
 
+  it("get_interface is as certain about the way of today as the pages when a second place is only planned", async () => {
+    const db = await getDb();
+    const links = [];
+    for (const place of [{ assetId: id["web-1"] }, { assetId: id["web-2"], architectureState: "To-Be" }]) links.push(await createRecord(db, "applicationAsset", { applicationId: id.Archive, ...place }, SYSTEM));
+    const { id: nightly } = await createRecord(db, "interface", { name: "Nightly", sourceApplicationId: id.Shop, targetApplicationId: id.Archive }, SYSTEM);
+    const { paths } = await call("get_interface", { interface: "Nightly" });
+    assert.deepEqual(paths.map((p: { architectureState: string; certain: boolean; to: { asset: string } }) => [p.architectureState, p.to.asset, p.certain]), [["As-Is", "web-1", true], ["To-Be", "web-1", false], ["To-Be", "web-2", false]]);
+    await deleteRecord(db, "interface", String(nightly), SYSTEM);
+    for (const link of links) await deleteRecord(db, "applicationAsset", String(link.id), SYSTEM);
+  });
+
   it("get_interface names a SaaS and what is not known", async () => {
     const found = await call("get_interface", { interface: id.Newsletter });
     assert.deepEqual([found.paths, found.observed.status, found.observed.evidence], [[], "not seen", []]);

@@ -372,6 +372,22 @@ describe("matching rows", () => {
       assert.equal((await importRecords({ "application-assets": [{ id: dev.id, environment: "Staging" }] })).applied, true);
     });
 
+    it("moves no link next to one that the same file leaves where it is, in any order", async () => {
+      const taken = { _: "Same application, asset and environment as row 1" };
+      for (const reverse of [false, true]) {
+        await clearDatabase(db);
+        await store(null, "Staging");
+        const rows = (await rowsOf("applicationAsset")).sort((a, b) => Number(!!a.environment) - Number(!!b.environment)).map(({ id, environment, role }) => ({ id, environment, role }));
+        const send = (...changed: Json[]) => importRecords({ "application-assets": reverse ? changed.reverse() : changed });
+        assert.equal((await send(...rows)).summary.applicationAsset!.unchanged, 2);
+        assert.deepEqual(problems(await send(rows[0], { ...rows[1], environment: "Prod" })), [[2, taken]], "both have their id");
+        assert.deepEqual(problems(await send(rows[0], { id: id(78), application: "Shop", asset: "srv", environment: "Prod" })), [[2, taken]], "nor is one added there");
+        assert.deepEqual(problems(await send({ ...rows[0], environment: "Dev" }, { ...rows[1], environment: "Dev" })), [[2, taken]]);
+        assert.deepEqual(await links(), [" old", "Staging old"]);
+        assert.equal((await send({ ...rows[0], environment: "Staging" }, { ...rows[1], environment: "Prod" })).applied, true, "they can change places");
+      }
+    });
+
     it("leaves the link of a connection alone, which stands for whatever was found", async () => {
       await importRecords({ applications: [app("Shop")], assets: [{ name: "srv", assetType: "Server" }] });
       await importLinks({ environment: null, role: "Runs here (staging)" });

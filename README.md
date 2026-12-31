@@ -518,7 +518,7 @@ The card **How it runs** on an application lists, for each environment, the serv
 | Field | When to fill it in |
 | --- | --- |
 | Role | For orientation, e.g. *Application server*. Write *Database* or *Storage* if the asset only keeps data, so that no call leads there. IT assets of the type *Storage* or *Network Device* are left out by themselves |
-| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment; an entry without one counts for that of the IT asset |
+| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment; an entry without one counts for that of the IT asset, and one that a connection has added for the environment in which it found the application |
 | Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. Everybody can read it, so a user name, a password or parameters are refused |
 | In front of it | When a CDN or gateway takes the calls from outside first |
 | Architecture state | For a planned move: *As-Is* for the old place, *To-Be* for the new one |

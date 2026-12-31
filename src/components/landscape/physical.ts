@@ -179,7 +179,7 @@ const PLACE_TITLES = { front: "In front", external: "External services", unknown
 export const titleOf = ({ kind, asset }: Pick<Place, "kind" | "asset">) => (kind === "asset" ? asset!.name : PLACE_TITLES[kind]);
 /** The second line of a place: where it is and what passes requests on there. */
 export const subtitleOf = ({ kind, asset, proxy }: Place) =>
-  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by their vendors (SaaS)", unknown: "No IT asset known in this environment" }[kind];
+  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by their vendors (SaaS)", unknown: "No IT asset known in this environment and architecture state" }[kind];
 
 /** What an edge says without being opened: protocols or the public address, and what to look at. */
 export function edgeLabel({ source, reasons, certain, unencrypted, delta }: PhysicalEdge): string | null {

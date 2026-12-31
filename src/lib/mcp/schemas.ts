@@ -75,7 +75,7 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     application: "Application that runs on the asset",
     asset: "Asset it runs on",
     role: "Role of the asset, e.g. Application server. Write Database or Storage when it only keeps data: such a place answers no calls. For an asset of the type Storage or Network Device that is clear",
-    environment: "Environment of the application there; leave out when it is that of the asset. One link for each environment",
+    environment: "Environment of the application there; leave out when it is that of the asset. One link for each environment. An update without it leaves the link where it is",
     address: "Address under which others reach it there, e.g. https://shop.example.com or db.internal:5432. Without user name, password or parameters",
     entryApplication: "Application in front of it, e.g. a CDN or an API gateway",
     architectureState: "As-Is = runs there today only, To-Be = will run there, Both = stays",

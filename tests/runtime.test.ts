@@ -151,8 +151,19 @@ describe("deployments", () => {
       const added = link("shop", "web", { role: "Runs here (staging)" });
       const [place, ...more] = deployments([added], [items[0], items[2]]);
       assert.deepEqual([text(place), place.role, place.linkId, more.length], ["shop@web Staging", null, added.id, 0]);
-      const both = deployments([added, link("shop", "web", { environment: "Staging", address: "intern.example.com" })], [items[0], items[2]]);
-      assert.deepEqual(both.map(text), ["shop@web Staging"]);
+      const own = link("shop", "web", { environment: "Staging", address: "intern.example.com" });
+      const both = deployments([added, own], [items[0], items[2]]);
+      assert.deepEqual(both.map((d) => [text(d), d.linkId, d.furtherLinkIds]), [["shop@web Staging", own.id, [added.id]]], "and none of the entries is hidden");
+    });
+
+    it("keep the link a connection has added, also next to a planned production", () => {
+      const [added, planned] = [link("shop", "web", { role: "Runs here (staging)" }), link("shop", "web", { environment: "Prod", architectureState: "To-Be", role: "Server" })];
+      for (const order of [[added, planned], [planned, added]]) {
+        const places = deployments(order, [items[0], items[2]]);
+        assert.deepEqual(places.map((d) => [text(d), d.role, d.linkId, d.furtherLinkIds]), [["shop@web Staging", null, added.id, undefined], ["shop@web Prod To-Be", "Server", planned.id, undefined]]);
+      }
+      const several = deployments([added], [items[0], items[2], item("c", "application", "shop", { on: ["s1"], facts: inEnvironment("development") })]);
+      assert.deepEqual(several.map((d) => [d.environment, d.linkId]), [["Staging", added.id], ["Dev", undefined]], "one entry is about one place");
     });
 
     it("stay apart from a staging copy on the same server, also when the entry leaves the environment to the asset", () => {
@@ -242,7 +253,10 @@ describe("the way of an interface", () => {
 
   it("takes a server for data and application for a place of the application", () => {
     for (const role of ["Database", "Database server", "Application database", "Database, Orders", "Database and backups", "Datenbank", "Storage appliance", "DB"]) assert.ok(keepsData({ role }), role);
+    // Whose data it is does not say that the application runs there.
+    for (const role of ["Database for web and mobile app", "Database, web backups", "Storage for documents and web assets", "Primary database (web/app)", "Database + application logs", "Datenbank für Web und App", "Storage of the app"]) assert.ok(keepsData({ role }), role);
     for (const role of [null, "Web server", "Application & database server", "Application server + DB", "Web and database", "Anwendung und Datenbank", "Database, Application server"]) assert.ok(!keepsData({ role }), String(role));
+    for (const role of ["Webserver & DB", "Application servers, database", "Anwendungsserver und Datenbank", "Mobile app + database", "Database for orders, web server", "Application (with its database)"]) assert.ok(!keepsData({ role }), role);
     assert.deepEqual(paths([iface("i", "shop", "erp")], [...at("shop", "web"), ...at("erp", "data", { role: "Application & database server" }), ...at("erp", "new")]), ["Prod: shop@web Prod → erp@data Prod?", "Prod: shop@web Prod → erp@new Prod?"]);
   });
 
@@ -269,6 +283,8 @@ describe("the way of an interface", () => {
     const state = (architectureState: ArchitectureState) => paths([iface("i", "shop", "erp", { architectureState })], [...at("shop", "web"), ...moving]);
     assert.deepEqual([state("As-Is").length, state("To-Be").length], [1, 1]);
     assert.deepEqual(paths([iface("i", "shop", "erp")], [...at("shop", "web"), ...moving.slice(1)]), ["Prod: shop@web Prod → outside [As-Is]?", "Prod: shop@web Prod → erp@new Prod To-Be [To-Be]"], "until then its place is not known");
+    const second = [...at("shop", "web"), ...at("erp", "data"), ...moving.slice(1)];
+    assert.deepEqual(paths([iface("i", "shop", "erp")], second), ["Prod: shop@web Prod → erp@data Prod [As-Is]", "Prod: shop@web Prod → erp@data Prod [To-Be]?", "Prod: shop@web Prod → erp@new Prod To-Be [To-Be]?"], "a second place that is only planned makes the way of today no less certain");
   });
 });
 

@@ -82,7 +82,7 @@ test("dashed lines of the physical view mean what the legend says", async ({ pag
   await expect(line).toBeAttached();
   await line.focus();
   await page.keyboard.press("Enter");
-  await expect(details(page).getByText(/or only in other environments/)).toBeVisible();
+  await expect(details(page).getByText(/or none is known in this environment and architecture state/)).toBeVisible();
 
   await page.goto("/landscape?view=physical&mode=delta&environment=Prod");
   const legend = (text: string) => page.locator("span:has(> svg > line)", { hasText: text }).locator("line");

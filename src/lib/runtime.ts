@@ -1,6 +1,6 @@
 import type { LoadedItem } from "./connections/store";
 import type { ApplicationAsset, Asset, ConnectionItem, Interface } from "./db/schema";
-import type { ArchitectureState, Environment } from "./domain";
+import { ENVIRONMENTS, type ArchitectureState, type Environment } from "./domain";
 import { bareAddress, isWebsite, schemeOf } from "./place-addresses";
 import type { PortfolioModel } from "./risk";
 
@@ -49,7 +49,7 @@ export interface RuntimePath {
   to: Deployment | null;
   /** The landscape in which the interface and both places exist. */
   state: ArchitectureState;
-  /** False when nothing says which place answers: it runs in several there, or only in other environments. */
+  /** False when nothing says which place answers: it runs in several there, or none is known. */
   certain: boolean;
 }
 
@@ -77,22 +77,55 @@ const uniqueAddresses = (addresses: string[]) => addresses.filter((address, i) =
 
 /** Role of the links a connection adds. It says nothing about a place that the place itself does not. */
 export const FOUND_ROLE = "Runs here";
-const isFoundLink = ({ role }: Pick<ApplicationAsset, "role">) => !!role?.startsWith(FOUND_ROLE);
+export const isFoundLink = ({ role }: Pick<ApplicationAsset, "role">) => !!role?.startsWith(FOUND_ROLE);
+
+/** What an entry says about which place it means. */
+export type PlaceEntry = Pick<ApplicationAsset, "applicationId" | "assetId" | "role" | "environment">;
+/** In which environment the connections have found an application on an asset. */
+export type FoundIn = (link: Pick<PlaceEntry, "applicationId" | "assetId">) => Environment | null;
+
+/** Of several environments the one that matters most counts: production before the others. */
+export function foundIn(deployments: Deployment[]): FoundIn {
+  const environments = new Map<string, Environment>();
+  const spot = ({ applicationId, assetId }: Pick<Deployment, "applicationId" | "assetId">) => `${applicationId} ${assetId}`;
+  for (const place of deployments) {
+    const known = environments.get(spot(place));
+    if (place.found && (!known || ENVIRONMENTS.indexOf(place.environment) < ENVIRONMENTS.indexOf(known))) environments.set(spot(place), place.environment);
+  }
+  return (link) => environments.get(spot(link)) ?? null;
+}
 
 /**
- * The environment an entry is about: its own, or else that of the asset. Null for
- * one that a connection has added, which stands for whatever was found there.
+ * The environment an entry is about: its own, or else that of the asset. One that a
+ * connection has added is about the environment in which the application was found
+ * there; null when it is not found any more.
  */
-export const environmentOfLink = (link: Pick<ApplicationAsset, "role" | "environment">, asset: Pick<Asset, "environment"> | undefined): Environment | null =>
-  link.environment ?? (isFoundLink(link) ? null : (asset?.environment ?? "Prod"));
+export const environmentOfLink = (link: PlaceEntry, asset: Pick<Asset, "environment"> | undefined, found: FoundIn): Environment | null =>
+  link.environment ?? (isFoundLink(link) ? found(link) : (asset?.environment ?? "Prod"));
+
+/**
+ * The environment to store with a changed entry that names none. The change must not
+ * move it to another place: one that a connection has added becomes somebody's own
+ * with another role, and would be about the environment of the asset from then on.
+ */
+export function keptEnvironment(before: PlaceEntry, after: PlaceEntry, meaning: (link: PlaceEntry) => Environment | null): Environment | null {
+  if (before.environment || after.environment || before.applicationId !== after.applicationId || before.assetId !== after.assetId) return after.environment;
+  const meant = meaning(before);
+  return meant === meaning(after) ? null : meant;
+}
 
 /** What an entry on this asset is there for. A connection has seen the application itself, on whatever kind of asset. */
 export const servesOf = (link: Pick<ApplicationAsset, "role">, asset: Partial<Pick<Asset, "assetType">> | undefined): Deployment["serves"] =>
   isFoundLink(link) ? undefined : asset?.assetType === "Storage" ? "data" : asset?.assetType === "Network Device" ? "network" : undefined;
 
 const DATA = /data ?base|datenbank|storage|speicher|\bdb\b/i;
+/** The last word says what something is: "Web server" and "Mobile app", but not "Web backups". */
+const APPLICATION = /\b(?:web|(?:web[\s-]?)?(?:app(?:lication)?|anwendung)(?:s|en)?)(?:[\s-]?servers?)?$/i;
+/** Whose data it is, or what for: "Database for web and mobile app", "Database (web/app)". */
+const EXPLANATION = /\([^)]*\)|\b(?:for|of|für)\b[^,;+]*/gi;
 /** "Application & database server" names the application next to the data; "Application database" and "Database, Orders" do not. */
-const isDataRole = (role: string | null) => DATA.test(role ?? "") && !role!.split(/[&+/,]|\b(?:and|und)\b/i).some((part) => /\b(?:app(?!liance)|web|anwendung)/i.test(part) && !DATA.test(part));
+const isDataRole = (role: string | null) =>
+  DATA.test(role ?? "") && !role!.replace(EXPLANATION, "").split(/[&+/,;]|\b(?:and|und)\b/i).some((part) => APPLICATION.test(part.trim()) && !DATA.test(part));
 
 type Purpose = Pick<Deployment, "role" | "serves">;
 /** An asset that only keeps data does not answer calls to the application, and does not make them. */
@@ -141,14 +174,14 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
   }
 
   const assets = new Map(model.assets.map((asset) => [asset.id, asset]));
+  const found = foundIn([...places.values()].flat());
   // The entry that names its environment knows more about it than one that stands for the whole asset.
   const links = model.applicationAssets
     .map((link) => {
       const asset = assets.get(link.assetId);
-      const stated = environmentOfLink(link, asset);
-      return { ...link, own: !!link.environment, stated, environment: stated ?? asset?.environment ?? "Prod", serves: servesOf(link, asset) };
+      return { ...link, named: !!link.environment, environment: environmentOfLink(link, asset, found) ?? asset?.environment ?? "Prod", serves: servesOf(link, asset) };
     })
-    .sort((a, b) => Number(b.own) - Number(a.own));
+    .sort((a, b) => Number(b.named) - Number(a.named));
 
   /** The connection knows the application, but not its server yet. The only entry that fits says which one it is. */
   const takeUnplaced = (link: (typeof links)[number]) => {
@@ -163,26 +196,20 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
   };
 
   for (const link of links) {
-    const { applicationId, assetId, environment, stated, role, serves, architectureState } = link;
-    const here = placesAt(applicationId, assetId);
-    let described = here.filter((d) => d.environment === environment);
-    // Only the link of a connection stands for the application in whatever environments it was found there. What people enter is a place of its own.
-    if (!described.length && !stated && here.some((d) => d.found)) described = here.filter((d) => d.found && !d.linkId);
-    else if (!described.length) described = [takeUnplaced(link) ?? newPlace(applicationId, assetId, environment, false, serves)];
-    for (const place of described) {
-      const first = !place.linkId;
-      // What runs there already is more than planned, even if nobody has said so yet.
-      if (first) place.state = place.found && architectureState === "To-Be" ? "Both" : architectureState;
-      // Two entries about one place: what is in use must not look planned.
-      else if (stated && place.state !== architectureState) place.state = "Both";
-      const said = place.found && isFoundLink(link) ? null : role;
-      // A role that does not say so must not hide that only the database was found there.
-      if (said && (first || !place.role)) place.role = place.role && !isDataRole(role) ? `${place.role}, ${said}` : said;
-      place.entryApplicationId ??= link.entryApplicationId;
-      place.addresses = uniqueAddresses([...(link.address ? [link.address] : []), ...place.addresses]);
-      if (first) place.linkId = link.id;
-      else place.furtherLinkIds = [...(place.furtherLinkIds ?? []), link.id];
-    }
+    const { applicationId, assetId, environment, named, role, serves, architectureState } = link;
+    const place = placesAt(applicationId, assetId).find((d) => d.environment === environment) ?? takeUnplaced(link) ?? newPlace(applicationId, assetId, environment, false, serves);
+    const first = !place.linkId;
+    // What runs there already is more than planned, even if nobody has said so yet.
+    if (first) place.state = place.found && architectureState === "To-Be" ? "Both" : architectureState;
+    // Two entries about one place: what is in use must not look planned. The link of a connection says nothing about that.
+    else if (place.state !== architectureState && (named || !isFoundLink(link))) place.state = "Both";
+    const said = place.found && isFoundLink(link) ? null : role;
+    // A role that does not say so must not hide that only the database was found there.
+    if (said && (first || !place.role)) place.role = place.role && !isDataRole(role) ? `${place.role}, ${said}` : said;
+    place.entryApplicationId ??= link.entryApplicationId;
+    place.addresses = uniqueAddresses([...(link.address ? [link.address] : []), ...place.addresses]);
+    if (first) place.linkId = link.id;
+    else place.furtherLinkIds = [...(place.furtherLinkIds ?? []), link.id];
   }
   return [...places.values()].flat();
 }
@@ -239,9 +266,9 @@ export function pathsOf(
         const certain = !others.length && (!!place || !placed.has(answering));
         for (const a of from) {
           for (const b of to) {
-            const key = [a, b].map((d) => (d ? `on ${d.assetId}` : "")).join(" ");
-            const known = paths.get(key);
-            paths.set(key, { interfaceId, environment, from: a, viaApplicationId, to: b, state: known ? "Both" : landscape, certain: certain && (known?.certain ?? true) });
+            // A second place that is only planned makes the way of today no less certain, so the two landscapes share a path only when they say the same.
+            const key = [certain, ...[a, b].map((d) => (d ? `on ${d.assetId}` : ""))].join(" ");
+            paths.set(key, { interfaceId, environment, from: a, viaApplicationId, to: b, state: paths.has(key) ? "Both" : landscape, certain });
           }
         }
       }

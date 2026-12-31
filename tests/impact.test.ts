@@ -161,6 +161,7 @@ describe("impact analysis", () => {
     assert.deepEqual(lost("dev", runs("A", "dev", added), place("A", "dev", "Prod"), place("B", "dev", "Dev")), ["A1"]);
     assert.deepEqual(lost("prod", runs("A", "prod"), place("A", "prod", "Staging")), ["A1"], "what people enter stands for the asset");
     assert.deepEqual(lost("prod", runs("A", "prod", { ...added, environment: "Dev" }), place("A", "prod", "Prod")), ["A1?"], "or for what they say");
+    assert.deepEqual(lost("prod", runs("A", "prod", added), place("A", "prod", "Staging"), { ...place("A", "prod", "Prod"), found: false, state: "To-Be" }), ["A1?"], "what somebody plans there was not found");
   });
 
   it("counts a planned or outgoing place only in its landscape", () => {
@@ -180,6 +181,7 @@ describe("impact analysis", () => {
       const devices: ImpactModel["assets"] = [{ id: "nas", name: "nas", environment: "Prod", assetType: "Storage" }, { id: "fw", name: "fw", environment: "Prod", assetType: "Network Device" }];
       const model: ImpactModel = { ...landscape([], { A: {}, E: {} }), assets: [...PROD_AND_DEV!, ...devices], applicationAssets: [runs("A", "prod", E), runs("A", "nas", { role: "File share" }), runs("A", "fw", { role: "Load balancer" })] };
       assert.deepEqual(affected(model, app("E")), ["A1"], "nor is it reached on a storage or network device");
+      for (const device of ["nas", "fw"]) assert.deepEqual(affected({ ...model, applicationAssets: [runs("A", device, E)] }, app("E")), ["A1"], `${device} is the only place, so it is where calls lead`);
     });
 
     it("only may take it along when it is reached another way, or not in production", () => {

@@ -7,7 +7,7 @@ import { applicationAssets, applications, applicationTechnologies, assets, audit
 import { findRelease, guessProduct } from "../eol-lookup";
 import { fieldLabel } from "../history-labels";
 import { techLabel } from "../risk";
-import { environmentOf, environmentOfLink, FOUND_ROLE } from "../runtime";
+import { environmentOf, environmentOfLink, FOUND_ROLE, type PlaceEntry } from "../runtime";
 import { crossRules } from "../validation";
 import type { LoadedItem } from "./store";
 import type { FoundTechnology } from "./types";
@@ -105,9 +105,11 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const applicationNames = new Map((await tx.select({ id: applications.id, name: applications.name }).from(applications)).map((a) => [a.id, a.name]));
   const assetById = new Map((await tx.select().from(assets)).map((a) => [a.id, a]));
   const catalog: Entry[] = await tx.select().from(technologies).orderBy(asc(technologies.name), asc(technologies.version), asc(technologies.id));
+  // The link of a connection is about whatever was found there, so it counts for every environment.
+  const environmentFor = (link: PlaceEntry) => environmentOfLink(link, assetById.get(link.assetId), () => null);
   const existing = [
     ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId, planned: false, environment: null })),
-    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId, planned: link.architectureState === "To-Be", environment: environmentOfLink(link, assetById.get(link.assetId)) })),
+    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId, planned: link.architectureState === "To-Be", environment: environmentFor(link) })),
   ];
   const linked = new Set(existing.map(({ collection, applicationId, targetId }) => pairKey(collection, applicationId, targetId)));
 

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { findDependents, type Dependent } from "./api/dependents";
 import { ApiError } from "./api/errors";
 import { nounOf } from "./api/nouns";
-import { isLinkedTwice } from "./api/records";
+import { settlePlace } from "./api/records";
 import { REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import { fieldChanges, recordName, withChanges, type Change } from "./changes";
@@ -340,9 +340,10 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
       const [issue] = Object.values(crossRules[key](values));
       if (issue) return `its values are not allowed (${issue})`;
       const { table } = RESOURCES[key];
-      const [after] = (await tx.insert(table).values(values).onConflictDoNothing().returning()) as Row[];
       // Nobody could link a record that was gone, so only a link restored on its own can meet its successor.
-      if (!after || (!cascaded && key === "applicationAsset" && (await isLinkedTwice(tx, after)))) return recordName(key, row) ? `another ${nounOf(key)} is called "${recordName(key, row)}" now. Rename that one first` : "the same link was added again";
+      const place = !cascaded && key === "applicationAsset" ? await settlePlace(tx, values) : null;
+      const [after] = place?.taken ? [] : ((await tx.insert(table).values({ ...values, ...(place && { environment: place.environment }) }).onConflictDoNothing().returning()) as Row[]);
+      if (!after) return recordName(key, row) ? `another ${nounOf(key)} is called "${recordName(key, row)}" now. Rename that one first` : "the same link was added again";
       known.set(String(after.id), { key, name: recordName(key, after), exists: true });
       changes.push({ action: "restore", key, after, ...(cascaded ? { cascaded } : {}) } satisfies Change);
       report.restored[RESOURCES[key].slug] = (report.restored[RESOURCES[key].slug] ?? 0) + 1;

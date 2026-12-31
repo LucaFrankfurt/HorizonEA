@@ -13,7 +13,7 @@ const KEY = "a long random text for the tests";
 const { getDb } = await import("../src/lib/db/client");
 const { clearDatabase } = await import("../src/lib/db/collections");
 const schema = await import("../src/lib/db/schema");
-const { createRecord, deleteRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
+const { createRecord, deleteRecord, listRecords, toApiError, updateRecord } = await import("../src/lib/api/records");
 const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { exportSnapshot, importData, readCollections } = await import("../src/lib/import-export");
 const { withChanges } = await import("../src/lib/changes");
@@ -712,6 +712,93 @@ describe("connections", () => {
         show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / production" }, runsOn: ["s"] }), item("z", "z"));
         await read(id);
         assert.deepEqual(await impact(), [["Shop", true]]);
+      });
+
+      describe("next to a staging copy that the connection has linked on a production server", () => {
+        const copy = async () => {
+          const { id, shop, host } = await setUp();
+          show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+          await read(id);
+          await apply(id);
+          const [{ id: link }] = await records("applicationAsset");
+          return { id, link, place: { applicationId: shop, assetId: host } };
+        };
+        const enter = async (data: Json) => String((await createRecord(db, "applicationAsset", data, ana)).id);
+        /** Every place with its entries. */
+        const places = async () => {
+          const model = await loadModelFrom(db);
+          return (await loadDeployments(model, db)).map((d) => [d.environment, d.state, d.role, d.linkId, ...(d.furtherLinkIds ?? [])]).sort();
+        };
+        const lost = async (assetId: string, state: string) => ((await (await getImpact(new NextRequest(`http://localhost/api/impact?assetId=${assetId}&state=${state}`))).json()) as { affected: Json[] }).affected.map((a) => [a.name, a.certain]);
+        const taken = refused(409, /already linked to this IT asset in this environment/);
+
+        it("are a place of their own, whether they name the environment or leave it to the asset", async () => {
+          for (const environment of ["Prod", null]) {
+            await clearDatabase(db);
+            await db.delete(schema.connections);
+            const { link, place } = await copy();
+            const planned = await enter({ ...place, environment, architectureState: "To-Be", role: "Server" });
+            assert.deepEqual(await places(), [["Prod", "To-Be", "Server", planned], ["Staging", "Both", null, link]]);
+            assert.deepEqual([await lost(place.assetId, "As-Is"), await lost(place.assetId, "To-Be")], [[["Shop", false]], [["Shop", true]]], "only the staging copy runs there today");
+            await assert.rejects(enter({ ...place, environment }), taken);
+          }
+        });
+
+        it("are refused when nothing says any more that the entry is about the staging copy", async () => {
+          const { id, link, place } = await copy();
+          await deleteConnection(db, id);
+          assert.deepEqual(await places(), [["Prod", "Both", "Runs here (staging)", link]]);
+          await assert.rejects(enter(place), (error) => taken(toApiError(error)));
+        });
+
+        it("are refused for the staging copy, which has an entry already", async () => {
+          const { link, place } = await copy();
+          await assert.rejects(enter({ ...place, environment: "Staging" }), taken);
+          const lab = await enter({ ...place, environment: "Dev" });
+          await assert.rejects(updateRecord(db, "applicationAsset", lab, { environment: "Staging" }, ana), taken);
+          await updateRecord(db, "applicationAsset", lab, { environment: null }, ana);
+          assert.deepEqual(await places(), [["Prod", "Both", null, lab], ["Staging", "Both", null, link]]);
+        });
+
+        it("come back when they are restored", async () => {
+          const { id, link, place } = await copy();
+          await deleteRecord(db, "applicationAsset", link, ana);
+          const general = await enter(place);
+          await deleteRecord(db, "applicationAsset", general, ana);
+          await apply(id);
+          const { entries } = await listHistory(db, parseHistoryQuery([["record", general], ["action", "delete"]]));
+          await restoreRecord(db, entries[0].id, ana);
+          assert.deepEqual((await places()).map(([environment, , , linkId]) => [environment, linkId === general]), [["Prod", true], ["Staging", false]]);
+        });
+
+        it("leave it a staging copy when somebody changes the role", async () => {
+          const { link, place } = await copy();
+          await updateRecord(db, "applicationAsset", link, { address: "staging.example.com" }, ana);
+          assert.deepEqual((await stored()).map((l) => l.environment), [null], "nothing is stored as long as the connection knows it");
+          await updateRecord(db, "applicationAsset", link, { role: "Application server" }, ana);
+          assert.deepEqual([await places(), await lost(place.assetId, "As-Is")], [[["Staging", "Both", "Application server", link]], [["Shop", false]]]);
+        });
+
+        it("mean the asset when somebody says so", async () => {
+          const { link } = await copy();
+          await updateRecord(db, "applicationAsset", link, { role: "Application server", environment: null }, ana);
+          assert.deepEqual(await places(), [["Prod", "Both", "Application server", link], ["Staging", "Both", null, undefined]]);
+        });
+
+        it("leave it a staging copy when an import changes the role", async () => {
+          const { link, place } = await copy();
+          const importLinks = (...rows: Json[]) => importData(db, readCollections({ "application-assets": rows }), { mode: "merge" }, ana);
+          assert.equal((await importLinks({ ...place, id: link, environment: "", role: "Runs here (staging)" })).summary.applicationAsset!.unchanged, 1);
+          const prod = await enter({ ...place, environment: "Prod" });
+          assert.deepEqual((await importLinks({ ...place, id: link, environment: "", role: "Application server" })).errors, [], "it does not meet the entry for production");
+          assert.deepEqual(await places(), [["Prod", "Both", null, prod], ["Staging", "Both", "Application server", link]]);
+        });
+
+        it("change its entry when an import names the staging copy", async () => {
+          const { link, place } = await copy();
+          await importData(db, readCollections({ "application-assets": [{ ...place, environment: "Staging", role: "Preview" }] }), { mode: "merge" }, ana);
+          assert.deepEqual(await places(), [["Staging", "Both", "Preview", link]]);
+        });
       });
 
       it("say when only a database runs there", async () => {
