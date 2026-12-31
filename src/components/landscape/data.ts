@@ -2,6 +2,7 @@ import type { LoadedModel } from "@/lib/data/portfolio";
 import type { ApplicationAsset, ApplicationTechnology, Asset, DataObject, Interface, InterfaceDataObject, Technology } from "@/lib/db/schema";
 import type { DeltaStatus } from "@/lib/delta";
 import type { ArchitectureState } from "@/lib/domain";
+import { withFoundEnvironments } from "@/lib/impact";
 import { eolStatus, techLabel, type EolStatus, type RiskLevel } from "@/lib/risk";
 import type { Deployment } from "@/lib/runtime";
 
@@ -36,7 +37,6 @@ export interface LandscapeData {
   technologies: MapTech[];
   assets: MapAsset[];
   applicationTechnologies: Pick<ApplicationTechnology, "applicationId" | "technologyId">[];
-  /** The environment is that of the asset where the link has none. */
   applicationAssets: Pick<ApplicationAsset, "id" | "applicationId" | "assetId" | "role" | "environment" | "entryApplicationId" | "architectureState">[];
   dataObjects: MapDataObject[];
   interfaceDataObjects: Pick<InterfaceDataObject, "id" | "interfaceId" | "dataObjectId" | "direction">[];
@@ -50,7 +50,6 @@ const pick = <T, K extends keyof T>(rows: T[], ...keys: K[]) => rows.map((row) =
 export function landscapeData(model: LoadedModel, deployments: Deployment[]): LandscapeData {
   const domainSizes = new Map<string, number>();
   for (const { businessDomain } of model.applications) domainSizes.set(businessDomain, (domainSizes.get(businessDomain) ?? 0) + 1);
-  const environments = new Map(model.assets.map((asset) => [asset.id, asset.environment]));
   return {
     apps: pick(model.applications, "id", "name", "businessDomain", "criticality", "lifecycleStatus", "architectureState", "hostingModel").map((app) => {
       const { level, score, findings } = model.risks.get(app.id)!;
@@ -60,7 +59,7 @@ export function landscapeData(model: LoadedModel, deployments: Deployment[]): La
     technologies: model.technologies.map((t) => ({ id: t.id, label: techLabel(t), standardizationStatus: t.standardizationStatus, eol: eolStatus(t.eolDate, model.today, t.extendedSupportEndDate) })),
     assets: pick(model.assets, "id", "name", "assetType", "environment", "location"),
     applicationTechnologies: pick(model.applicationTechnologies, "applicationId", "technologyId"),
-    applicationAssets: pick(model.applicationAssets, "id", "applicationId", "assetId", "role", "environment", "entryApplicationId", "architectureState").map((link) => ({ ...link, environment: link.environment ?? environments.get(link.assetId)! })),
+    applicationAssets: pick(withFoundEnvironments(model, deployments).applicationAssets, "id", "applicationId", "assetId", "role", "environment", "entryApplicationId", "architectureState"),
     dataObjects: pick(model.dataObjects, "id", "name", "classification", "personalData"),
     interfaceDataObjects: pick(model.interfaceDataObjects, "id", "interfaceId", "dataObjectId", "direction"),
     deployments,

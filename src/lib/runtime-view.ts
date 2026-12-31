@@ -1,6 +1,6 @@
 import { ENVIRONMENTS, type ArchitectureState, type Environment } from "./domain";
 import type { PortfolioModel } from "./risk";
-import { calledAt, keepsData, pathsOf, type Deployment } from "./runtime";
+import { calledAt, pathsOf, runsApplication, type Deployment } from "./runtime";
 
 /**
  * Where things run, with names instead of ids: for the page of an application
@@ -15,7 +15,7 @@ interface Named {
 export interface Place extends Omit<Deployment, "applicationId" | "assetId" | "entryApplicationId" | "linkId"> {
   application: Named;
   /** Null when a connection knows the application but not its server. */
-  asset: (Named & { assetType: string; location: string | null }) | null;
+  asset: (Named & { assetType: string; environment: Environment; location: string | null }) | null;
   /** Application in front of it. */
   entry: Named | null;
   linkId: string | null;
@@ -34,7 +34,7 @@ export interface OtherEnd {
   places: (Place & { calledAt: string[] })[];
   /** The other end answers: of several places it is only one of them. */
   answers: boolean;
-  /** Environments in which it does run, when this one is not among them. */
+  /** Other environments in which it does run in the landscape of the interface, when nothing is known about this one. */
   elsewhere: Environment[];
 }
 
@@ -50,7 +50,7 @@ const joined = (states: ArchitectureState[]): ArchitectureState => (states.every
 
 /** What answers calls comes first, then what is there today, then the name. */
 const byImportance = (a: Place, b: Place) =>
-  Number(keepsData(a)) - Number(keepsData(b)) || Number(a.state === "To-Be") - Number(b.state === "To-Be") || (a.asset?.name ?? "").localeCompare(b.asset?.name ?? "");
+  Number(runsApplication(b)) - Number(runsApplication(a)) || Number(a.state === "To-Be") - Number(b.state === "To-Be") || (a.asset?.name ?? "").localeCompare(b.asset?.name ?? "");
 
 function placeReader({ applications, assets }: Model) {
   const appById = new Map(applications.map((a) => [a.id, a]));
@@ -65,7 +65,7 @@ function placeReader({ applications, assets }: Model) {
     return {
       ...rest,
       application: { id: app.id, name: app.name },
-      asset: asset ? { id: asset.id, name: asset.name, assetType: asset.assetType, location: asset.location } : null,
+      asset: asset ? { id: asset.id, name: asset.name, assetType: asset.assetType, environment: asset.environment, location: asset.location } : null,
       entry: entry && { id: entry.id, name: entry.name },
       linkId: linkId ?? null,
     };
@@ -88,6 +88,7 @@ export function runtimeOf(model: Model, deployments: Deployment[], applicationId
       const partner = application(outbound ? iface.targetApplicationId : iface.sourceApplicationId)!;
       const taken = paths.filter((path) => path.interfaceId === iface.id && path.environment === environment && (outbound ? path.from : path.to));
       if (!taken.length) return [];
+      const inLandscape = (state: ArchitectureState) => [state, iface.architectureState].includes("Both") || state === iface.architectureState;
       // Seen from one end it does not matter which of its own places the path starts at.
       const places = new Map<Deployment, ArchitectureState[]>();
       for (const path of taken) {
@@ -104,7 +105,7 @@ export function runtimeOf(model: Model, deployments: Deployment[], applicationId
           via: application(iface.viaApplicationId),
           places: [...places].map(([there, states]) => ({ ...place(there), state: joined(states), calledAt: calledAt(iface, { from: outbound ? null : there, to: outbound ? there : null }) })).sort(byImportance),
           answers: outbound !== (iface.integrationPattern === "Database Integration"),
-          elsewhere: places.size ? [] : ENVIRONMENTS.filter((e) => deployments.some((d) => d.applicationId === partner.id && d.environment === e)),
+          elsewhere: places.size ? [] : ENVIRONMENTS.filter((e) => e !== environment && deployments.some((d) => d.applicationId === partner.id && d.environment === e && inLandscape(d.state))),
         },
       ];
     }),
@@ -119,3 +120,6 @@ export function placesOn(model: Model, deployments: Deployment[], assetId: strin
     .map(place)
     .sort((a, b) => ENVIRONMENTS.indexOf(a.environment) - ENVIRONMENTS.indexOf(b.environment) || a.application.name.localeCompare(b.application.name));
 }
+
+/** Ids of the applications on an asset. A connection may have found some that nobody has linked yet. */
+export const applicationsOn = (deployments: Deployment[], assetId: string) => new Set(deployments.filter((d) => d.assetId === assetId).map((d) => d.applicationId));

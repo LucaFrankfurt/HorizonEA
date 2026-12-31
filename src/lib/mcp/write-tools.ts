@@ -132,7 +132,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Import records",
       description:
-        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
+        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
       inputSchema: z.strictObject({
         data: z
           .strictObject(Object.fromEntries(SLUGS.map((slug) => [slug, z.array(z.record(z.string(), z.unknown())).optional()])))

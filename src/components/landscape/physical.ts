@@ -2,7 +2,7 @@ import { isUnencrypted } from "@/lib/data-flows";
 import { visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
 import { ENVIRONMENTS, type Environment } from "@/lib/domain";
 import { isPublic, schemeOf, shortAddress } from "@/lib/place-addresses";
-import { calledAt, keepsData, pathsOf, type Deployment } from "@/lib/runtime";
+import { calledAt, callable, keepsData, pathsOf, runsApplication, type Deployment } from "@/lib/runtime";
 import { DELTA_SIGN } from "./colors";
 import type { LandscapeData, MapApp, MapAsset, MapInterface } from "./data";
 import { shorten } from "./layout";
@@ -36,6 +36,8 @@ export interface Place {
 export type Reason = { delta: DeltaStatus; unencrypted: boolean; certain: boolean } & (
   | { kind: "interface"; interface: MapInterface; protocol: string | null; addresses: string[] }
   | { kind: "address"; applicationId: string; address: string }
+  /** The application in front of another one that has no known address. */
+  | { kind: "entry" }
   | { kind: "storage" }
 );
 
@@ -88,13 +90,14 @@ function partOf(data: LandscapeData, mode: Exclude<ViewMode, "delta">, environme
     runs.set(runId(d), { id: runId(d), place: d.assetId ?? "unknown", app: apps.get(d.applicationId)!, deployment, stores: false });
   }
   // Where nothing else of the application runs, "Database" says what it is and not where it keeps its data.
-  const answering = new Set([...runs.values()].filter((run) => !keepsData(run.deployment!)).map((run) => run.app.id));
+  const answering = new Set([...runs.values()].filter((run) => runsApplication(run.deployment!)).map((run) => run.app.id));
   for (const run of runs.values()) run.stores = keepsData(run.deployment!) && answering.has(run.app.id);
   const inFront = new Set(deployments.flatMap((d) => (d.entryApplicationId && apps.has(d.entryApplicationId) ? [d.entryApplicationId] : [])));
   /** Where an application answers. One without a known place still has to appear at the end of a line. */
   const runsOf = (applicationId: string): Omit<Run, "delta">[] => {
-    const own = [...runs.values()].filter((run) => run.app.id === applicationId && run.deployment && !run.stores);
-    if (own.length) return own;
+    const own = [...runs.values()].filter((run) => run.app.id === applicationId && run.deployment);
+    const places = callable(own.map((run) => run.deployment!));
+    if (own.length) return own.filter((run) => places.includes(run.deployment!));
     const app = apps.get(applicationId)!;
     const place = inFront.has(applicationId) ? "front" : app.hostingModel === "SaaS" ? "external" : "unknown";
     const run = { id: `${applicationId}@${place}`, place, app, deployment: null, stores: false };
@@ -105,7 +108,7 @@ function partOf(data: LandscapeData, mode: Exclude<ViewMode, "delta">, environme
   const reasons: Part["reasons"] = new Map();
   const add = (source: string, target: string, key: string, reason: Unchanged<Reason>) => source !== target && reasons.set(`${source}>${target} ${key}`, { source, target, reason });
 
-  for (const { interfaceId, from, to, viaApplicationId, certain, state } of pathsOf({ interfaces: [...interfaces.values()] }, deployments)) {
+  for (const { interfaceId, from, to, viaApplicationId, certain, state } of pathsOf({ interfaces: [...interfaces.values()] }, deployments, new Set(data.deployments.map((d) => d.applicationId)))) {
     if (!visibleInMode(state, mode)) continue;
     const carrier = interfaces.get(interfaceId)!;
     const [source] = from ? [runs.get(runId(from))!] : runsOf(carrier.sourceApplicationId);
@@ -133,6 +136,7 @@ function partOf(data: LandscapeData, mode: Exclude<ViewMode, "delta">, environme
       for (const entry of entries) add(entry.id, run.id, address, reason);
       if (isPublic(address)) for (const target of entries.length ? entries.map((entry) => entry.id) : [run.place]) add(INTERNET, target, `${run.app.id} ${address}`, reason);
     }
+    if (!addresses.length) for (const entry of entries) add(entry.id, run.id, "entry", { kind: "entry", unencrypted: false, certain: true });
     if (run.stores) for (const user of runsOf(run.app.id)) add(user.id, run.id, "storage", { kind: "storage", unencrypted: false, certain: true });
   }
   return { runs, reasons };
@@ -175,7 +179,7 @@ const PLACE_TITLES = { front: "In front", external: "External services", unknown
 export const titleOf = ({ kind, asset }: Pick<Place, "kind" | "asset">) => (kind === "asset" ? asset!.name : PLACE_TITLES[kind]);
 /** The second line of a place: where it is and what passes requests on there. */
 export const subtitleOf = ({ kind, asset, proxy }: Place) =>
-  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by their vendors (SaaS)", unknown: "Not linked to an IT asset yet" }[kind];
+  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by their vendors (SaaS)", unknown: "No IT asset known in this environment" }[kind];
 
 /** What an edge says without being opened: protocols or the public address, and what to look at. */
 export function edgeLabel({ source, reasons, certain, unencrypted, delta }: PhysicalEdge): string | null {

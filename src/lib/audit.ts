@@ -1,9 +1,10 @@
-import { and, count, desc, eq, getTableColumns, gt, gte, ilike, inArray, lt, lte, max, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNull, lt, lte, max, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { QueryBuilder, type PgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { findDependents, type Dependent } from "./api/dependents";
 import { ApiError } from "./api/errors";
 import { nounOf } from "./api/nouns";
+import { isLinkedTwice } from "./api/records";
 import { REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import { fieldChanges, recordName, withChanges, type Change } from "./changes";
@@ -16,6 +17,8 @@ import { crossRules, zodIssues } from "./validation";
 
 type Row = Record<string, unknown>;
 const KEYS = Object.keys(RESOURCES) as ResourceKey[];
+/** Leaves out collections that only a newer version knows. After a rollback their entries are still there. */
+const READABLE = or(isNull(auditLog.collection), inArray(auditLog.collection, KEYS));
 
 // ---------------------------------------------------------------------------
 // Reading
@@ -71,6 +74,7 @@ function about(id: string) {
 function conditions(query: HistoryQuery): SQL | undefined {
   const { collection, record, change, person, action, q, from, to, cascaded } = query;
   return and(
+    READABLE,
     collection ? eq(auditLog.collection, resourceBySlug(collection)!.key) : undefined,
     record ? (collection ? eq(auditLog.recordId, record) : about(record)) : undefined,
     change ? eq(auditLog.changeId, change) : undefined,
@@ -205,7 +209,7 @@ async function present(db: Database, rows: AuditEntry[]): Promise<HistoryEntry[]
       .select({ id: causes.id, action: auditLog.action, collection: auditLog.collection, name: auditLog.recordName })
       .from(causes)
       .innerJoin(auditLog, eq(auditLog.id, causes.cause))
-      .where(and(inArray(causes.id, ids), eq(causes.cascaded, true))),
+      .where(and(READABLE, inArray(causes.id, ids), eq(causes.cascaded, true))),
     db
       .with(causes)
       .select({ cause: causes.cause, total: count() })
@@ -307,7 +311,7 @@ async function recordedDependents(tx: Database, { changeId }: AuditEntry, root: 
 export async function restoreRecord(db: Database, entryId: number, by: Principal): Promise<RestoreReport> {
   return withChanges(db, by, async (tx, changes) => {
     // Locked, so that a second person restoring the same record waits and then sees that it is back.
-    const [entry] = await tx.select().from(auditLog).where(eq(auditLog.id, entryId)).for("update");
+    const [entry] = await tx.select().from(auditLog).where(and(READABLE, eq(auditLog.id, entryId))).for("update");
     if (!entry) throw new ApiError(404, "There is no such entry in the history");
     if (entry.action !== "delete" || !entry.before) throw new ApiError(422, "Only deleted records can be restored");
     const root = { key: entry.collection as ResourceKey, row: entry.before };
@@ -337,7 +341,8 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
       if (issue) return `its values are not allowed (${issue})`;
       const { table } = RESOURCES[key];
       const [after] = (await tx.insert(table).values(values).onConflictDoNothing().returning()) as Row[];
-      if (!after) return recordName(key, row) ? `another ${nounOf(key)} is called "${recordName(key, row)}" now. Rename that one first` : "the same link was added again";
+      // Nobody could link a record that was gone, so only a link restored on its own can meet its successor.
+      if (!after || (!cascaded && key === "applicationAsset" && (await isLinkedTwice(tx, after)))) return recordName(key, row) ? `another ${nounOf(key)} is called "${recordName(key, row)}" now. Rename that one first` : "the same link was added again";
       known.set(String(after.id), { key, name: recordName(key, after), exists: true });
       changes.push({ action: "restore", key, after, ...(cascaded ? { cascaded } : {}) } satisfies Change);
       report.restored[RESOURCES[key].slug] = (report.restored[RESOURCES[key].slug] ?? 0) + 1;

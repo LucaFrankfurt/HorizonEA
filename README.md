@@ -467,7 +467,7 @@ Integrity rules are enforced in the database (unique names, foreign keys with ca
 | Technology on extended support only, or EOL within 6 months | high |
 | Technology EOL within 12 months, or a *Sunset* standard | medium |
 | *Containment* standard, or no EOL date recorded | low |
-| Hosting asset past / near end of support; asset OS inherits all technology rules | as above |
+| Hosting asset past / near end of support; asset OS inherits all technology rules. A planned move (*To-Be*) does not count yet, neither here nor in the EOL lists | as above |
 | Planned EOL date passed while still Active / Phase-Out | high |
 | Phase-Out without an open initiative covering it | medium |
 | Current interface to a *Retired* application / to a *Phase-Out* application | high / low |
@@ -517,8 +517,9 @@ The card **How it runs** on an application lists, for each environment, the serv
 
 | Field | When to fill it in |
 | --- | --- |
-| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment |
-| Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. No passwords |
+| Role | For orientation, e.g. *Application server*. Write *Database* or *Storage* if the asset only keeps data, so that no call leads there. IT assets of the type *Storage* or *Network Device* are left out by themselves |
+| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment; an entry without one counts for that of the IT asset |
+| Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. Everybody can read it, so a user name, a password or parameters are refused |
 | In front of it | When a CDN or gateway takes the calls from outside first |
 | Architecture state | For a planned move: *As-Is* for the old place, *To-Be* for the new one |
 
@@ -564,7 +565,7 @@ Bidirectional interfaces make both sides depend on each other. Besides its inter
 | An application in front of it, such as a CDN | yes if every place in production is reached through it, otherwise *possibly* |
 | A message broker or gateway that passes an interface on | like the interface: whoever depends on it |
 
-The environment is the one entered for the application on that asset, or else that of the asset. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
+The environment is the one entered for the application on that asset, or else that of the asset. For a link that a connection has added, it is the one in which the application was found there. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
 
 ### Completing an initiative
 
@@ -695,7 +696,7 @@ Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the
 - **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks, connections or the change history; use `pg_dump` for those.
 - **CSV per collection** (`GET /api/export/:collection?format=csv`): one row per record with `id` columns **and** readable reference columns, e.g. `sourceApplicationId, sourceApplication`.
 - **Import** (`POST /api/import`, or the Import / Export page), up to 20 MB as a file or JSON body:
-  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; application and IT asset: also the environment, and a file without that column means the only link between the two; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
+  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; application and IT asset: also the environment, where an empty cell means that of the IT asset, and a file without that column means the only link between the two; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
   - `replace` – deletes all data first, then imports; a snapshot is restored including its created and updated times. Needs the role `admin`, `ALLOW_REPLACE_IMPORT` and `confirmDelete=<number of records that get deleted>`. A dry run reports this number as `deletes`; the page asks for confirmation.
   - References may be given as ids **or** readable names (`sourceApplication=SAP ECC 6.0`, `technology=PostgreSQL 17`); enum values are matched case-insensitively (`tier1`, `on premises`); dates accept `YYYY-MM-DD` and `DD.MM.YYYY`.
   - **All-or-nothing**: if any row has a problem nothing is written and the response (HTTP 422) lists every problem per row. CSV rows are numbered as in a spreadsheet, with the header in row 1. Use `dryRun=true` to validate only: it finds everything the import would run into.

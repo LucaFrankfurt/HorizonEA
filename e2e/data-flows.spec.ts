@@ -66,7 +66,7 @@ test("the page of an interface shows how it runs in the chosen architecture stat
   await page.goto(`/interfaces/${id.lookup}?mode=as-is`);
   await expect(page.getByText("Nobody has said yet where E2E Shop and E2E Billing run.")).toBeVisible();
 
-  await runs("E2E Billing", "e2e-old", { address: "https://billing.e2e.example", entryApplicationId: id["E2E Mailing"], architectureState: "As-Is" });
+  const old = await runs("E2E Billing", "e2e-old", { address: "https://billing.e2e.example", entryApplicationId: id["E2E Mailing"], architectureState: "As-Is" });
   await runs("E2E Billing", "e2e-new", { architectureState: "To-Be" });
   await page.reload();
   const prod = page.getByRole("region", { name: "Prod" });
@@ -81,7 +81,7 @@ test("the page of an interface shows how it runs in the chosen architecture stat
   await page.getByRole("radio", { name: /To-Be/ }).click();
 
   await runs("E2E Billing", "e2e-old", { environment: "Staging" });
-  await runs("E2E Billing", "e2e-old", { environment: "Prod" });
+  expect((await request.patch(`/api/application-assets/${old}`, { data: { architectureState: "Both" } })).ok()).toBe(true); // it stays after all
   await page.reload();
   await expect(prod.getByText("E2E Billing runs in 2 places here.")).toBeVisible();
   await expect(prod.getByText("Possible", { exact: true })).toHaveCount(2);

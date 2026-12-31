@@ -34,7 +34,7 @@ import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
-import { impactByLandscape } from "@/lib/impact";
+import { impactByLandscape, withFoundEnvironments } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 import { runtimeOf } from "@/lib/runtime-view";
 
@@ -70,7 +70,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
     .filter((l) => l.applicationId === app.id)
     .map((l) => ({ link: l, tech: techById.get(l.technologyId)! }))
     .sort((a, b) => a.tech.category.localeCompare(b.tech.category));
-  const runtime = runtimeOf(model, await loadDeployments(model), app.id);
+  const deployments = await loadDeployments(model);
+  const runtime = runtimeOf(model, deployments, app.id);
   const usedAssets = new Set(runtime.flatMap((r) => r.places.map((place) => place.asset?.id)));
   const assetFacts: AssetFacts = Object.fromEntries(
     model.assets
@@ -200,7 +201,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
             <RuntimeHint applicationId={app.id} saas={app.hostingModel === "SaaS"} assets={assetOpts} applications={appOpts} />
           )}
 
-          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(model, { type: "application", id: app.id })} />
+          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(withFoundEnvironments(model, deployments), { type: "application", id: app.id })} />
         </div>
 
         <div className="flex flex-col gap-4">

@@ -11,7 +11,7 @@ import { interfaceDelta, TRANSFORMING_STRATEGIES, visibleInMode } from "../delta
 import type { InterfaceEvidence } from "../observed";
 import { eolStatus, techLabel } from "../risk";
 import { pathsOf, type Deployment } from "../runtime";
-import { placesOn, runtimeOf, type Place } from "../runtime-view";
+import { applicationsOn, placesOn, runtimeOf, type Place } from "../runtime-view";
 import { applicationCostView, initiativeCostView, portfolioCostView } from "./cost-views";
 import { labelOf, rowsOf } from "./lookup";
 
@@ -77,8 +77,9 @@ export function applicationSummary(model: LoadedModel, app: Application) {
   };
 }
 
-/** Where an application runs, for either end of the link. `linkId` is null for what only a connection knows. */
-const placeView = ({ environment, role, addresses, proxy, entry, state, found }: Place) => ({
+/** Where an application runs, for either end of the link. `linkId` is null for what only a connection knows; more than one entry about a place is the exception. */
+const placeView = ({ furtherLinkIds, environment, role, addresses, proxy, entry, state, found }: Place) => ({
+  ...(furtherLinkIds && { furtherLinkIds }),
   environment,
   role,
   addresses,
@@ -201,7 +202,8 @@ function initiativesTouching(model: LoadedModel, matches: (item: LoadedModel["in
 /** Applications that use a technology directly or through the platform of an asset they run on. */
 function applicationsUsing(model: LoadedModel, technologyId: string) {
   const usage = new Map<string, string[]>();
-  const add = (applicationId: string, via: string) => usage.set(applicationId, [...(usage.get(applicationId) ?? []), via]);
+  // On the same asset in several environments is still one reason.
+  const add = (applicationId: string, via: string) => usage.set(applicationId, [...new Set([...(usage.get(applicationId) ?? []), via])]);
   for (const link of model.applicationTechnologies) if (link.technologyId === technologyId) add(link.applicationId, link.usage ?? "direct use");
   const hosts = new Map(model.assets.filter((a) => a.operatingSystemId === technologyId).map((a) => [a.id, a.name]));
   for (const link of model.applicationAssets) if (hosts.has(link.assetId)) add(link.applicationId, `platform of ${hosts.get(link.assetId)}`);
@@ -244,7 +246,7 @@ export function technologyDetail(model: LoadedModel, tech: Technology) {
   };
 }
 
-export function assetSummary(model: LoadedModel, asset: Asset) {
+export function assetSummary(model: LoadedModel, asset: Asset, deployments: Deployment[]) {
   const platform = asset.operatingSystemId ? model.technologies.find((t) => t.id === asset.operatingSystemId) : undefined;
   return {
     id: asset.id,
@@ -257,7 +259,7 @@ export function assetSummary(model: LoadedModel, asset: Asset) {
     operatingSystemEolStatus: platform ? technologyEol(platform, model.today) : null,
     eolDate: asset.eolDate,
     eolStatus: eolStatus(asset.eolDate, model.today),
-    applicationCount: new Set(model.applicationAssets.filter((l) => l.assetId === asset.id).map((l) => l.applicationId)).size,
+    applicationCount: applicationsOn(deployments, asset.id).size,
   };
 }
 
@@ -265,7 +267,7 @@ export function assetDetail(model: LoadedModel, asset: Asset, deployments: Deplo
   const applications = byId(model.applications);
   return {
     ...recordView(model, "asset", asset),
-    ...assetSummary(model, asset),
+    ...assetSummary(model, asset, deployments),
     applications: placesOn(model, deployments, asset.id).map((place) => {
       const app = applications.get(place.application.id)!;
       return { linkId: place.linkId, id: app.id, name: app.name, criticality: app.criticality, lifecycleStatus: app.lifecycleStatus, ...placeView(place) };

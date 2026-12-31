@@ -3,9 +3,10 @@ import { ApiError, errorResponse, json } from "@/lib/api/crud";
 import { idParameter, parseParameters } from "@/lib/api/query";
 import { RESOURCES } from "@/lib/api/resources";
 import { authorize } from "@/lib/auth/request";
+import { loadDeployments } from "@/lib/data/flows";
 import { loadModelFrom } from "@/lib/data/portfolio";
 import { getDb } from "@/lib/db/client";
-import { IMPACT_STARTS, impactReport, LANDSCAPES } from "@/lib/impact";
+import { IMPACT_STARTS, impactReport, LANDSCAPES, withFoundEnvironments } from "@/lib/impact";
 import { rowsOf } from "@/lib/mcp/lookup";
 import { looseEnum } from "@/lib/validation";
 
@@ -24,10 +25,11 @@ export async function GET(req: NextRequest) {
     });
     const [type, ...others] = IMPACT_STARTS.filter((start) => query[`${start}Id`]);
     if (!type || others.length) throw new ApiError(400, "Give exactly one of applicationId, assetId and technologyId");
-    const model = await loadModelFrom(await getDb());
+    const db = await getDb();
+    const model = await loadModelFrom(db);
     const id = query[`${type}Id`]!.toLowerCase();
     if (!rowsOf(model, type).some((row) => row.id === id)) throw new ApiError(404, `${RESOURCES[type].label}: record not found`);
-    return json(impactReport(model, { type, id }, query.state));
+    return json(impactReport(withFoundEnvironments(model, await loadDeployments(model, db)), { type, id }, query.state));
   } catch (error) {
     return errorResponse(error);
   }

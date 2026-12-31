@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { NextRequest } from "next/server";
 import { INTEGRATION_PATTERNS, type ArchitectureState, type IntegrationPattern } from "../src/lib/domain";
-import { analyzeImpact, impactByLandscape, impactInView, type ImpactModel, type ImpactStart, type Landscape } from "../src/lib/impact";
+import { analyzeImpact, impactByLandscape, impactInView, withFoundEnvironments, type ImpactModel, type ImpactStart, type Landscape } from "../src/lib/impact";
+import type { Deployment } from "../src/lib/runtime";
 
 process.env.PGLITE_DATA_DIR = "memory://";
 process.env.SEED_DEMO_DATA = "true";
@@ -151,6 +152,17 @@ describe("impact analysis", () => {
     assert.deepEqual(lost("prod", runs("A", "prod", { environment: "Staging" }), runs("A", "prod", { id: "p", environment: "Prod" })), ["A1"], "it is there in production as well");
   });
 
+  it("takes the environment in which a connection has found the application, not that of the asset", () => {
+    const place = (applicationId: string, assetId: string, environment: Deployment["environment"]): Deployment => ({ applicationId, assetId, environment, state: "Both", role: null, addresses: [], entryApplicationId: null, proxy: null, found: true });
+    const lost = (assetId: string, link: Hosting, ...found: Deployment[]) => affected(withFoundEnvironments({ ...landscape([], { A: {} }), assets: PROD_AND_DEV, applicationAssets: [link] }, found), { type: "asset", id: assetId });
+    const added = { role: "Runs here (staging)" };
+    assert.deepEqual(lost("prod", runs("A", "prod", added), place("A", "prod", "Staging")), ["A1?"], "only the staging copy runs on this production server");
+    assert.deepEqual(lost("prod", runs("A", "prod", added), place("A", "prod", "Staging"), place("A", "prod", "Prod")), ["A1"], "production came later, and the link stays as it is");
+    assert.deepEqual(lost("dev", runs("A", "dev", added), place("A", "dev", "Prod"), place("B", "dev", "Dev")), ["A1"]);
+    assert.deepEqual(lost("prod", runs("A", "prod"), place("A", "prod", "Staging")), ["A1"], "what people enter stands for the asset");
+    assert.deepEqual(lost("prod", runs("A", "prod", { ...added, environment: "Dev" }), place("A", "prod", "Prod")), ["A1?"], "or for what they say");
+  });
+
   it("counts a planned or outgoing place only in its landscape", () => {
     const model: ImpactModel = { ...landscape([], { A: {}, B: {} }), assets: PROD_AND_DEV, applicationAssets: [runs("A", "prod", { architectureState: "As-Is" }), runs("B", "prod", { architectureState: "To-Be" })] };
     assert.deepEqual([affected(model, { type: "asset", id: "prod" }, "As-Is"), affected(model, { type: "asset", id: "prod" }, "To-Be")], [["A1"], ["B1"]]);
@@ -164,6 +176,10 @@ describe("impact analysis", () => {
       assert.deepEqual(behind(runs("A", "prod", E)), ["A1", "C2"]);
       assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2", E), runs("A", "dev")), ["A1", "C2"], "what is not production does not matter");
       assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2", { role: "Database server" })), ["A1", "C2"], "nobody calls the database from outside");
+      assert.deepEqual(behind(runs("A", "prod", { ...E, role: "Application & database server" })), ["A1", "C2"], "the application is there as well");
+      const devices: ImpactModel["assets"] = [{ id: "nas", name: "nas", environment: "Prod", assetType: "Storage" }, { id: "fw", name: "fw", environment: "Prod", assetType: "Network Device" }];
+      const model: ImpactModel = { ...landscape([], { A: {}, E: {} }), assets: [...PROD_AND_DEV!, ...devices], applicationAssets: [runs("A", "prod", E), runs("A", "nas", { role: "File share" }), runs("A", "fw", { role: "Load balancer" })] };
+      assert.deepEqual(affected(model, app("E")), ["A1"], "nor is it reached on a storage or network device");
     });
 
     it("only may take it along when it is reached another way, or not in production", () => {

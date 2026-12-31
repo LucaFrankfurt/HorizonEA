@@ -271,6 +271,34 @@ describe("change history", () => {
     assert.deepEqual(names.sort(), ["WMS · srv", "WMS · srv · Staging"], "what stands in front does not name the place");
   });
 
+  it("does not bring back an entry whose place has a new one", async () => {
+    const [wms, asset] = [await app("WMS"), await create("asset", { name: "srv", assetType: "Server" })];
+    const old = await create("applicationAsset", { applicationId: wms, assetId: asset, role: "old" });
+    await deleteRecord(db, "applicationAsset", old, ana);
+    const next = await create("applicationAsset", { applicationId: wms, assetId: asset, environment: "Prod" });
+    await assert.rejects(restoreRecord(db, (await deletion(old)).id, ana), /the same link was added again/);
+    assert.deepEqual((await db.select().from(schema.applicationAssets)).map((link) => link.id), [next]);
+    await updateRecord(db, "applicationAsset", next, { environment: "Staging" }, ana);
+    assert.deepEqual((await restoreRecord(db, (await deletion(old)).id, ana)).restored, { "application-assets": 1 });
+  });
+
+  it("leaves out what only a newer version knows, so that the history still opens after a rollback", async () => {
+    const wms = await app("WMS");
+    const row = { id: crypto.randomUUID(), name: "Later" };
+    const later = { actorName: "Ana", source: "ui", collection: "laterThing", recordId: row.id, recordName: row.name };
+    const changeId = crypto.randomUUID();
+    const [, removed] = await db.insert(schema.auditLog).values([{ ...later, changeId: crypto.randomUUID(), action: "create", after: row }, { ...later, changeId, action: "delete", before: row }]).returning();
+    // It can also be the cause of a change to a record that this version knows.
+    await db.insert(schema.auditLog).values({ actorName: "Ana", source: "ui", changeId, action: "update", collection: "application", recordId: wms, recordName: "WMS", before: { id: wms, name: "WMS", owner: "Bo" }, after: { id: wms, name: "WMS" }, cascaded: true });
+    await withChanges(db, ana, async (_, changes) => void changes.push({ action: "clear", key: null, counts: {} }));
+
+    const page = await listHistory(db, parseHistoryQuery([]));
+    assert.deepEqual([page.entries.map((e) => [e.action, e.collection, e.name]), page.total], [[["clear", null, null], ["update", "applications", "WMS"], ["create", "applications", "WMS"]], 3]);
+    assert.equal(page.entries[1].partOf, undefined);
+    assert.equal((await history({ record: wms })).length, 2);
+    await assert.rejects(restoreRecord(db, removed.id, ana), /no such entry/);
+  });
+
   it("leaves out links on deeper levels as well, and brings them back with what they belong to", async () => {
     const { wms, erp, crm, article, orders, stock, links } = await flows();
     const broker = await app("Broker");

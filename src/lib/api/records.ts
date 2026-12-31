@@ -1,13 +1,14 @@
-import { eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
-import { capabilities } from "../db/schema";
+import { applicationAssets, assets, capabilities, type ApplicationAsset } from "../db/schema";
 import type { Principal } from "../auth/principal";
 import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
+import { environmentOfLink } from "../runtime";
 import { crossRules, parsePartial, zodIssues } from "../validation";
 import { findDependents } from "./dependents";
-import { ApiError } from "./errors";
+import { ApiError, LINKED_THERE } from "./errors";
 import { parseListQuery } from "./query";
 import { REFERENCES, RESOURCES, type ResourceDef, type ResourceKey } from "./resources";
 
@@ -77,16 +78,36 @@ async function assertNoCycle(tx: Database, id: string, parentId: string) {
   if (wouldCycle(rows, id, parentId)) throw new ApiError(422, "Validation failed", { parentId: "A capability cannot be placed below itself" });
 }
 
+/**
+ * Whether another entry is about the same application on the same asset in the same
+ * environment. The unique indexes only compare what is stored, and an entry without
+ * an environment means that of the asset. An update only counts when it moves the
+ * entry: after a change of the asset, both of two that meet can still be edited.
+ */
+export async function isLinkedTwice(tx: Database, link: Row, before?: Row): Promise<boolean> {
+  const { id, applicationId, assetId } = link as ApplicationAsset;
+  const [asset] = await tx.select().from(assets).where(eq(assets.id, assetId));
+  const own = environmentOfLink(link as ApplicationAsset, asset);
+  if (!own || (before?.applicationId === applicationId && before.assetId === assetId && environmentOfLink(before as ApplicationAsset, asset) === own)) return false;
+  const links = await tx.select().from(applicationAssets).where(and(eq(applicationAssets.applicationId, applicationId), eq(applicationAssets.assetId, assetId)));
+  return links.some((other) => other.id !== id && environmentOfLink(other, asset) === own);
+}
+
 export interface WriteOptions {
   /** Only write when the stored record has one of these revisions (`If-Match`). */
   revisions?: number[];
 }
 
-export const createRecord = (db: Database, key: ResourceKey, input: Row, by: Principal): Promise<Row> => withChanges(db, by, (tx, changes) => createIn(tx, changes, key, input));
+export const createRecord = (db: Database, key: ResourceKey, input: Row, by: Principal): Promise<Row> =>
+  withChanges(db, by, (tx, changes) => createIn(tx, changes, key, input), {
+    // Two people could otherwise enter the same place at the same time.
+    exclusive: key === "applicationAsset",
+  });
 
 /** `createRecord` as one step of a larger change. */
 export async function createIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, input: Row): Promise<Row> {
   const [after] = (await tx.insert(table(key)).values(validateRecord(RESOURCES[key], input)).returning()) as Row[];
+  if (key === "applicationAsset" && (await isLinkedTwice(tx, after))) throw new ApiError(409, LINKED_THERE);
   changes.push({ action: "create", key, after });
   return after;
 }
@@ -94,8 +115,8 @@ export async function createIn(tx: Database, changes: (Change | RepositoryChange
 /** Partial update: fields that are not in `input` keep their value. An update that changes nothing is not a change. */
 export const updateRecord = (db: Database, key: ResourceKey, id: string, input: Row, by: Principal, options: WriteOptions = {}): Promise<Row> =>
   withChanges(db, by, (tx, changes) => updateIn(tx, changes, key, id, input, options), {
-    // Two people moving capabilities at the same time could otherwise close a circle together.
-    exclusive: key === "capability" && input.parentId !== undefined,
+    // Two people moving capabilities at the same time could otherwise close a circle together, or move two entries to the same place.
+    exclusive: key === "applicationAsset" || (key === "capability" && input.parentId !== undefined),
   });
 
 /** `updateRecord` as one step of a larger change. */
@@ -107,6 +128,7 @@ export async function updateIn(tx: Database, changes: (Change | RepositoryChange
   if (!changedFields(key, before, { ...before, ...data }).length) return before;
   if (key === "capability" && data.parentId) await assertNoCycle(tx, String(before.id), String(data.parentId));
   const [after] = (await tx.update(table(key)).set(data).where(eq(table(key).id, id)).returning()) as Row[];
+  if (key === "applicationAsset" && (await isLinkedTwice(tx, after, before))) throw new ApiError(409, LINKED_THERE);
   changes.push({ action: "update", key, before, after });
   return after;
 }

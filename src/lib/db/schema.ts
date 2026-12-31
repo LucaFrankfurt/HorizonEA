@@ -229,7 +229,8 @@ export const applicationAssets = pgTable(
     ...recordColumns,
   },
   (t) => [
-    // Two indexes, because PostgreSQL 14 takes every null for a different value.
+    // Two indexes, because PostgreSQL 14 takes every null for a different value. That null means the
+    // environment of the asset is checked by `isLinkedTwice` and by the import.
     uniqueIndex("application_assets_uq").on(t.applicationId, t.assetId).where(sql`${t.environment} is null`),
     uniqueIndex("application_assets_environment_uq").on(t.applicationId, t.assetId, t.environment).where(sql`${t.environment} is not null`),
     index("application_assets_asset_idx").on(t.assetId),

@@ -13,7 +13,7 @@ import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, platformOptions } from "@/lib/data/options";
-import { impactByLandscape } from "@/lib/impact";
+import { impactByLandscape, withFoundEnvironments } from "@/lib/impact";
 import { ENVIRONMENTS } from "@/lib/domain";
 import { assessAsset, eolStatus, techLabel } from "@/lib/risk";
 import { placesOn } from "@/lib/runtime-view";
@@ -36,9 +36,10 @@ export default async function AssetDetailPage({ params }: Props) {
   const os = asset.operatingSystemId ? model.technologies.find((t) => t.id === asset.operatingSystemId) : undefined;
   const findings = assessAsset(asset, os, today);
   const appsById = new Map(model.applications.map((a) => [a.id, a]));
-  const hosted = placesOn(model, await loadDeployments(model), asset.id);
+  const deployments = await loadDeployments(model);
+  const hosted = placesOn(model, deployments, asset.id);
   const proxy = hosted.find((place) => place.proxy)?.proxy;
-  const linkById = new Map(model.applicationAssets.map((l) => [l.id, l]));
+  const links = model.applicationAssets.filter((l) => l.assetId === asset.id);
   const appOpts = applicationOptions(model.applications);
   const locations = [...new Set(model.assets.map((a) => a.location).filter(Boolean) as string[])].sort();
   const owners = [...new Set(model.assets.map((a) => a.owner).filter(Boolean) as string[])].sort();
@@ -154,7 +155,7 @@ export default async function AssetDetailPage({ params }: Props) {
                                   <PlaceRoute place={place} />
                                   <p className="text-xs text-muted-foreground">{[place.role ?? app.businessDomain, placeSource(place)].join(" · ")}</p>
                                 </div>
-                                <PlaceActions place={place} link={linkById.get(place.linkId ?? "")} applications={appOpts} />
+                                <PlaceActions place={place} links={links} applications={appOpts} />
                               </li>
                             );
                           })}
@@ -165,7 +166,7 @@ export default async function AssetDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
-          <ImpactCard noun="IT asset" impact={impactByLandscape(model, { type: "asset", id: asset.id })} />
+          <ImpactCard noun="IT asset" impact={impactByLandscape(withFoundEnvironments(model, deployments), { type: "asset", id: asset.id })} />
         </div>
       </div>
       <RecordHistory id={asset.id} />
