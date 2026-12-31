@@ -1,5 +1,5 @@
 import type { INTEGRATION_PATTERNS } from "../domain";
-import type { ObservedFlow } from "../observed";
+import { callsWithinDay, type ObservedFlow } from "../observed";
 import { EVIDENCE, type Evidence } from "./types";
 
 /**
@@ -59,7 +59,6 @@ export interface CallsView {
   unknown: UnknownCall[];
 }
 
-const sum = (flows: ObservedFlow[]) => (flows.some(({ calls }) => calls !== null) ? flows.reduce((all, { calls }) => all + (calls ?? 0), 0) : null);
 const last = (flows: ObservedFlow[]) => flows.map(({ lastSeenAt }) => lastSeenAt).reduce((a, b) => (a > b ? a : b));
 const byCalls = <T extends { calls: number | null }>(nameOf: (entry: T) => string) => (a: T, b: T) => (b.calls ?? 0) - (a.calls ?? 0) || nameOf(a).localeCompare(nameOf(b));
 
@@ -80,7 +79,7 @@ export function callsIn(flows: ObservedFlow[], nameOf: (id: string) => string, c
         .map(({ id, from, to, evidence, protocol, detail, calls, lastSeenAt }): CallEvidence => ({ id, from: from.name, to: to.name, evidence, protocol, detail, calls, lastSeenAt }))
         .sort((a, b) => EVIDENCE.indexOf(a.evidence) - EVIDENCE.indexOf(b.evidence) || byCalls<CallEvidence>(({ from, to }) => `${from} ${to}`)(a, b));
       const protocols = new Set(group.flatMap(({ protocol }) => protocol?.split(", ") ?? []));
-      return [{ id: own.id, from: end(own.from), to: end(own.to), protocol: [...protocols].sort().join(", ") || null, calls: sum(group), lastSeenAt: last(group), found }];
+      return [{ id: own.id, from: end(own.from), to: end(own.to), protocol: [...protocols].sort().join(", ") || null, calls: callsWithinDay(group), lastSeenAt: last(group), found }];
     })
     .sort(byCalls((call) => `${call.from.name} ${call.to.name}`));
 }
@@ -91,7 +90,7 @@ export const unknownIn = (flows: ObservedFlow[], nameOf: (id: string) => string,
       itemId: group[0].to.itemId,
       name: group[0].to.name,
       callers: [...new Set(group.map(({ from }) => nameOf(from.record!.id)))].sort(),
-      calls: sum(group),
+      calls: callsWithinDay(group),
       lastSeenAt: last(group),
     }))
     .sort(byCalls((entry) => entry.name));

@@ -71,9 +71,9 @@ export function DataObjectBadge({ object }: { object: { id: string; name: string
 /** How an interface compares with what the connections have seen. */
 export const OBSERVED_META: Record<InterfaceStatus, { label: string; tone: Tone; description: string }> = {
   seen: { label: "Seen", tone: "green", description: "calls were recorded within the last 30 days" },
-  configured: { label: "Configured", tone: "blue", description: "an address for it is set, but no call was recorded" },
-  "not seen": { label: "Not seen", tone: "amber", description: "the caller is watched, but none of its calls fits; a hint and no proof, because the call may be rare" },
-  "not checked": { label: "Not checked", tone: "gray", description: "nothing that could have seen it is connected" },
+  configured: { label: "Configured", tone: "blue", description: "an address for it is set, but no call was recorded within the last 30 days" },
+  "not seen": { label: "Not seen", tone: "amber", description: "the caller is watched, but none of its calls within the last 30 days fits; a hint and no proof, because the call may be rare" },
+  "not checked": { label: "Not checked", tone: "gray", description: "nothing that could have seen it is connected, or it is only planned" },
 };
 
 export function ObservedBadge({ status, calls }: { status: InterfaceStatus; calls: number | null }) {
