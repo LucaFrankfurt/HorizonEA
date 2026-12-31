@@ -125,6 +125,14 @@ describe("documented and observed calls", () => {
     assert.deepEqual([pairs(found.undocumented), pairs(found.unknown)], [["billing-web shop.example.com"], []], "what is configured is there until it is removed");
   });
 
+  it("compares very many calls without delay, also when nobody has said what their ends are", () => {
+    const items = [...ITEMS, ...Array.from({ length: 200 }, (_, i) => [item(`job-${i}`, "telemetry", null), item(`h${i}.example.com`, "host", null)]).flat()];
+    const flows = Array.from({ length: 40_000 }, (_, i) => flow(`job-${i % 200}`, `h${Math.floor(i / 200)}.example.com`));
+    const started = performance.now();
+    compare([], [...flows, flow("shop-web", "billing.example.com")], { items });
+    assert.ok(performance.now() - started < 1500);
+  });
+
   it("applies a decision to ignore to everything between the two records, but not to the way back", () => {
     const flows = [
       flow("shop-web", "billing.example.com", { ignored: true, lastSeenAt: daysAgo(50) }),

@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, not, notInArray, or, sql } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { connectionFlows, connectionItems } from "../db/schema";
 import type { ReadSnapshot } from "./read";
@@ -10,7 +10,8 @@ const RECENTLY = sql`now() - interval '30 days'`;
 /** So many hosts that nobody has decided about stay in addition to those of the last read. Some applications call a new one every hour. */
 const MAX_OLDER = 200;
 
-const INSERT_ROWS = 1000;
+/** In parts, because one statement takes 65,535 values and a source can have very many services. */
+export const inParts = <T>(rows: T[], size = 1000): T[][] => Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
 
 /** Items that are still there although a read did not list them: services listed or decided about lately, and hosts that were called lately or are still configured. */
 export const isExpected = sql`(case ${connectionItems.kind}
@@ -19,7 +20,7 @@ export const isExpected = sql`(case ${connectionItems.kind}
   else false end)`;
 
 /** Stores who calls whom. What was decided about a call stays, and so does the date of a call that the traces do not show at the moment. */
-export async function storeFlows(tx: Database, connectionId: string, { flows, unread = [] }: Pick<ReadSnapshot, "flows" | "unread">) {
+export async function storeFlows(tx: Database, connectionId: string, { flows, unread = [], locked = {} }: Pick<ReadSnapshot, "flows" | "unread" | "locked">) {
   const own = eq(connectionItems.connectionId, connectionId);
   if (!flows) {
     await tx.delete(connectionItems).where(and(own, eq(connectionItems.kind, "host"))); // their calls go with them
@@ -34,27 +35,28 @@ export async function storeFlows(tx: Database, connectionId: string, { flows, un
     const [fromItemId, toItemId] = [ids.get(from), ids.get(to)];
     if (fromItemId && toItemId) rows.set(`${from} ${to} ${evidence}`, { connectionId, fromItemId, toItemId, evidence, protocol, detail, calls });
   }
-  const values = [...rows.values()];
-  const found: string[] = [];
-  for (let i = 0; i < values.length; i += INSERT_ROWS) {
-    const saved = await tx
+  for (const values of inParts([...rows.values()])) {
+    await tx
       .insert(connectionFlows)
-      .values(values.slice(i, i + INSERT_ROWS))
+      .values(values)
       .onConflictDoUpdate({
         target: [connectionFlows.fromItemId, connectionFlows.toItemId, connectionFlows.evidence],
         set: { protocol: sql`excluded.protocol`, detail: sql`excluded.detail`, calls: sql`excluded.calls`, lastSeenAt: sql`now()` },
-      })
-      .returning({ id: connectionFlows.id });
-    found.push(...saved.map(({ id }) => id));
+      });
   }
 
-  // A setting is there or it is not. What could not be read is not gone.
+  // A setting is there or it is not. What could not be read is not gone: all of a caller, or what was found in a variable that is locked by now.
   await tx.delete(connectionFlows).where(
     and(
       eq(connectionFlows.connectionId, connectionId),
       eq(connectionFlows.evidence, "configuration"),
-      notInArray(connectionFlows.id, found),
+      lt(connectionFlows.lastSeenAt, sql`now()`), // written above are those of now: the time does not go on within a transaction
       notInArray(connectionFlows.fromItemId, unread.flatMap((externalId) => ids.get(externalId) ?? [])),
+      ...Object.entries(locked).flatMap(([externalId, variables]) => {
+        const id = ids.get(externalId);
+        const inLocked = or(...variables.map((name) => sql`${name} = any(string_to_array(${connectionFlows.detail}, ', '))`));
+        return id ? [not(and(eq(connectionFlows.fromItemId, id), inLocked)!)] : [];
+      }),
     ),
   );
 }

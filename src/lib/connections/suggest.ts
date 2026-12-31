@@ -72,7 +72,8 @@ export function suggester(
   /** Address → ids of what is known to answer there. Containers are called by the id of their Coolify resource. */
   const known = index(
     [
-      ...linked.map((item) => ({ id: item.recordId!, hosts: item.kind === "host" ? [item.name] : item.kind === "server" ? [] : [item.externalId, ...domainsOf(item.snapshot)] })),
+      // What is gone has given its domains away. Its id stays its own, and an address stays what somebody has said about it.
+      ...linked.map((item) => ({ id: item.recordId!, hosts: item.kind === "host" ? [item.name] : item.kind === "server" ? [] : [item.externalId, ...(item.missingSince ? [] : domainsOf(item.snapshot))] })),
       ...places.flatMap(({ applicationId, address }) => (address ? [{ id: applicationId, hosts: [hostOf(address)] }] : [])),
     ],
     // Of two copies that take turns, "blue.shop.example.com" and "green.…", the one that answers has the address without the colour.

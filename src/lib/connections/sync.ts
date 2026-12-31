@@ -6,11 +6,11 @@ import type { Principal } from "../auth/principal";
 import { withChanges } from "../changes";
 import type { Database } from "../db/client";
 import { readConsistently } from "../db/collections";
-import { applicationAssets, applications, assets, connectionItems, connectionLinks, connections, type Connection, type ConnectionItem } from "../db/schema";
+import { applicationAssets, applications, assets, connectionFlows, connectionItems, connectionLinks, connections, type Connection, type ConnectionItem } from "../db/schema";
 import { environmentOf } from "../runtime";
 import { unseal } from "../secret-box";
 import { zodIssues } from "../validation";
-import { dropOldHosts, isExpected, storeFlows } from "./flow-store";
+import { dropOldHosts, inParts, isExpected, storeFlows } from "./flow-store";
 import { planSync, publicPlan, type PlannedChange } from "./plan";
 import { readSource } from "./read";
 import { byId, getConnection, loadItems, notFound, type ConnectionDetails, type ConnectionView, type ItemView, type LoadedItem } from "./store";
@@ -50,12 +50,11 @@ async function ask({ id, kind, url, token, repositories, readAddresses }: Connec
   const secret = unseal(token, id);
   const clean = (text: string) => text.replaceAll(secret, "…").slice(0, 300);
   try {
-    const { items, problems, flows, unread } = await read(kind, { url, token: secret, repositories, ...(readAddresses && { readAddresses }) });
+    const { items, problems, ...calls } = await read(kind, { url, token: secret, repositories, ...(readAddresses && { readAddresses }) });
     const found = new Map(items.map((item) => [item.externalId, item]));
     return {
       found,
-      flows,
-      unread,
+      ...calls,
       problems: problems.map(({ externalId, message }) => {
         const name = found.get(externalId)?.name ?? (externalId.includes("/") ? externalId : ""); // a Coolify id says nothing to people
         return { externalId, message: clean(message.toLowerCase().includes(name.toLowerCase()) ? message : `${name}: ${message}`) };
@@ -83,18 +82,18 @@ async function finishRead(db: Database, connection: Connection, read: Reader) {
       );
       if (!found.size && gone.length) throw new ApiError(502, "The source lists nothing at all any more, so everything was left as it is");
 
-      if (found.size) {
+      for (const items of inParts([...found.values()])) {
         await tx
           .insert(connectionItems)
-          .values([...found.values()].map(({ kind, externalId, name, ...snapshot }) => ({ connectionId, kind, externalId, name, snapshot })))
+          .values(items.map(({ kind, externalId, name, ...snapshot }) => ({ connectionId, kind, externalId, name, snapshot })))
           .onConflictDoUpdate({
             target: [connectionItems.connectionId, connectionItems.externalId],
             set: { kind: sql`excluded.kind`, name: sql`excluded.name`, snapshot: sql`excluded.snapshot`, missingSince: null },
           });
       }
       await storeFlows(tx, connectionId, calls);
-      if (gone.length) await tx.update(connectionItems).set({ missingSince: sql`now()` }).where(and(inArray(connectionItems.id, gone.map((item) => item.id)), not(isExpected)));
-      await dropOldHosts(tx, connectionId, [...found.keys()]);
+      for (const items of inParts(gone)) await tx.update(connectionItems).set({ missingSince: sql`now()` }).where(and(inArray(connectionItems.id, items.map((item) => item.id)), not(isExpected)));
+      await dropOldHosts(tx, connectionId, [...found.values()].flatMap(({ kind, externalId }) => (kind === "host" ? [externalId] : [])));
       await tx.update(connections).set({ lastReadAt: sql`now()`, problems: problems.map((p) => p.message) }).where(thisRead);
     });
   } catch (error) {
@@ -223,6 +222,8 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
     const records = await namedRecords(tx);
     /** Several items may stand for the same new record. */
     const created = new Map<string, string>();
+    /** Items that stand for something else than before. */
+    const moved: string[] = [];
     for (const [index, { itemId, decision, recordId, create }] of parsed.data.entries()) {
       const item = items.get(itemId);
       const refuse = (field: string, message: string) => new ApiError(422, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
@@ -247,7 +248,10 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
         created.set(key, target);
       }
       await tx.update(connectionItems).set({ decision, recordId: target ?? null, recordCollection: item.kind === "host" && target ? collection : null }).where(eq(connectionItems.id, itemId));
+      if (item.recordId && item.recordId !== target) moved.push(itemId);
     }
+    // Which calls are ignored was said about the records they were between.
+    if (moved.length) await tx.update(connectionFlows).set({ ignored: false }).where(or(inArray(connectionFlows.fromItemId, moved), inArray(connectionFlows.toItemId, moved)));
   });
   return connectionDetails(db, id);
 }

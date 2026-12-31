@@ -96,7 +96,11 @@ export function compareFlows(
 
   const pairOf = ({ from, to }: ObservedFlow) => keyOf([from.record?.id, to.record?.id]);
   const between = new Map<string, ObservedFlow[]>();
-  for (const flow of observed) between.set(pairOf(flow), [...(between.get(pairOf(flow)) ?? []), flow]);
+  for (const flow of observed) {
+    const same = between.get(pairOf(flow));
+    if (same) same.push(flow); // no copy: with very many traces, thousands of ends nobody has linked yet share a key
+    else between.set(pairOf(flow), [flow]);
+  }
   const isRecent = (flow: ObservedFlow) => now.getTime() - flow.lastSeenAt.getTime() <= RECENT;
   /** Applications whose calls would show up, had there been any. */
   const watched = new Set(items.filter((item) => item.kind === "telemetry" && item.decision === "linked" && !item.missingSince).map((item) => item.recordId));
