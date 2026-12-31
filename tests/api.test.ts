@@ -106,6 +106,14 @@ describe("REST API", () => {
       const res = await call(RESOURCES[key].slug, "POST", { body: sample });
       assert.equal(res.status, 409, `${key}: ${res.text}`);
     }
+    // One entry for each environment; the message has to say so, because the form shows it.
+    const link = { applicationId: ids.application, assetId: ids.asset, environment: "Staging" };
+    const added = await call("application-assets", "POST", { body: link });
+    assert.equal(added.status, 201);
+    const again = await call("application-assets", "POST", { body: link });
+    assert.equal(again.status, 409);
+    assert.match(again.json.error, /already linked to this IT asset in this environment/);
+    await call("application-assets/[id]", "DELETE", { params: { id: added.json.id } });
   });
 
   it("filters lists and searches by name", async () => {

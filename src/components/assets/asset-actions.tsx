@@ -54,23 +54,3 @@ export function AssetHeaderActions({ asset, platforms, locations, owners }: List
     </>
   );
 }
-
-export function AddHostedApplication({ assetId, applications }: { assetId: string; applications: Option[] }) {
-  return (
-    <EntityFormDialog
-      trigger={
-        <Button variant="ghost" size="sm">
-          <Plus /> Add
-        </Button>
-      }
-      title="Add hosted application"
-      fields={[
-        { name: "applicationId", label: "Application", type: "select", options: applications, required: true, full: true },
-        { name: "role", label: "Role", placeholder: "e.g. Application server", full: true },
-      ]}
-      endpoint="/api/application-assets"
-      extra={{ assetId }}
-      submitLabel="Add deployment"
-    />
-  );
-}

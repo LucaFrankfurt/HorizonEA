@@ -135,6 +135,30 @@ describe("MCP server", () => {
       assert.ok(tech.applications.some((a: Json) => a.id === app.id && a.linkId === app.technologies[0].linkId));
     });
 
+    it("says where an application runs and where the other end of its interfaces is", async () => {
+      const db = await getDb();
+      const make = async (key: "application" | "asset" | "interface" | "applicationAsset", data: Json) => String((await createRecord(db, key, data, SYSTEM)).id);
+      const [shop, billing, cdn, broker] = await Promise.all(["Place Shop", "Place Billing", "Place CDN", "Place Broker"].map((name) => make("application", { name, businessDomain: "Test" })));
+      const [web, data] = [await make("asset", { name: "place-web", assetType: "Server", location: "Falkenstein" }), await make("asset", { name: "place-data", assetType: "Server" })];
+      const linkId = await make("applicationAsset", { applicationId: shop, assetId: web, address: "https://shop.example.com", entryApplicationId: cdn, role: "Application server" });
+      await make("applicationAsset", { applicationId: shop, assetId: web, environment: "Staging" });
+      await make("applicationAsset", { applicationId: billing, assetId: data, architectureState: "As-Is", address: "billing.internal:8080" });
+      await make("interface", { name: "Place flow", sourceApplicationId: shop, targetApplicationId: billing, viaApplicationId: broker });
+      const app = await call(client, "get_application", { application: "Place Shop" });
+      assert.deepEqual(app.assets, [
+        { linkId, id: web, name: "place-web", assetType: "Server", location: "Falkenstein", eolDate: null, environment: "Prod", role: "Application server", addresses: ["https://shop.example.com"], proxy: null, entryApplication: "Place CDN", architectureState: "Both", source: "entered" },
+        { ...app.assets[1], environment: "Staging", role: null, addresses: [], entryApplication: null },
+      ]);
+      assert.equal(app.interfaces[0].viaApplication, "Place Broker");
+      assert.deepEqual(app.interfaces[0].partnerRunsOn, [{ environment: "Prod", asset: "place-data", addresses: ["billing.internal:8080"], architectureState: "As-Is" }]);
+      const host = await call(client, "get_asset", { asset: "place-web" });
+      assert.deepEqual([host.applicationCount, host.applications.map((a: Json) => [a.name, a.environment, a.addresses])], [1, [["Place Shop", "Prod", ["https://shop.example.com"]], ["Place Shop", "Staging", []]]], "one application in two environments");
+      const { items } = await call(client, "analyze_impact", { application: "Place CDN" });
+      assert.deepEqual(items.map((a: Json) => [a.name, a.certain, (a.path as Json[])[0].via]), [["Place Shop", true, "entry"]]);
+      for (const id of [shop, billing, cdn, broker]) await call(client, "delete_record", { collection: "applications", record: id, confirm: true });
+      for (const id of [web, data]) await call(client, "delete_record", { collection: "assets", record: id, confirm: true });
+    });
+
     it("analyses the impact of an application, asset or technology by name", async () => {
       const sap = await call(client, "analyze_impact", { application: "SAP ECC 6.0", limit: 5 });
       assert.deepEqual([sap.start.name, sap.state, sap.total, sap.returned, sap.nextOffset], ["SAP ECC 6.0", "As-Is", 12, 5, 5]);

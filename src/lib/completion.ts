@@ -119,7 +119,7 @@ export function planCompletion(model: LoadedModel, initiativeId: string): Comple
   for (const asset of model.assets) {
     const from = asset.operatingSystemId;
     if (!from || !successors.has(from)) continue;
-    const hosted = model.applicationAssets.filter((l) => l.assetId === asset.id && applications.get(l.applicationId)?.lifecycleStatus !== "Retired").map((l) => l.applicationId);
+    const hosted = [...new Set(model.applicationAssets.filter((l) => l.assetId === asset.id && applications.get(l.applicationId)?.lifecycleStatus !== "Retired").map((l) => l.applicationId))];
     if (appItems.length && !hosted.some(inScope)) continue;
     const [to, ...alternatives] = successors.get(from)!;
     const others = hosted.filter((id) => !inScope(id)).map((id) => applications.get(id)!.name);

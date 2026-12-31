@@ -235,8 +235,10 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
           findings.push({ ...f, kind: "technology", refId: tech.id, refName: techLabel(tech) });
         }
       }
-      for (const link of model.applicationAssets.filter((l) => l.applicationId === app.id)) {
-        const asset = assetById.get(link.assetId);
+      // An application can be on an asset in several environments, and a planned move is no risk of today.
+      const links = model.applicationAssets.filter((l) => l.applicationId === app.id && (l.architectureState !== "To-Be" || app.architectureState === "To-Be"));
+      for (const assetId of new Set(links.map((l) => l.assetId))) {
+        const asset = assetById.get(assetId);
         if (!asset) continue;
         for (const f of assetFindings.get(asset.id) ?? []) {
           findings.push({ ...f, kind: "asset", refId: asset.id, refName: asset.name });

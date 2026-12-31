@@ -2,7 +2,7 @@ import { completable, ProtocolError, ProtocolErrorCode, type GetPromptResult, ty
 import { z } from "zod";
 import type { Application } from "../db/schema";
 import { MIGRATION_STRATEGIES, STRATEGY_DESCRIPTIONS } from "../domain";
-import { errorText, loadContextModel, type McpContext } from "./context";
+import { errorText, loadContextDeployments, loadContextModel, type McpContext } from "./context";
 import { findRecord } from "./lookup";
 import { completeName, recordUri } from "./resources";
 import { applicationDetail } from "./views";
@@ -69,7 +69,7 @@ Answer with a table (what, date, affected applications, covered by, action), the
             role: "user",
             content: {
               type: "resource",
-              resource: { uri: recordUri("application", app.id), mimeType: "application/json", text: JSON.stringify(applicationDetail(m, app), null, 2) },
+              resource: { uri: recordUri("application", app.id), mimeType: "application/json", text: JSON.stringify(applicationDetail(m, app, await loadContextDeployments(ctx, m)), null, 2) },
             },
           },
           user(

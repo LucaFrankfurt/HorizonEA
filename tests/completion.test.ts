@@ -115,6 +115,7 @@ describe("completing an initiative", () => {
     for (const [applicationId, technologyId] of [[shop, v1], [shop, v2], [other, v1]]) await make("applicationTechnology", { applicationId, technologyId });
     const host = await make("asset", { name: "shared-host", assetType: "Server", operatingSystemId: v1 });
     for (const applicationId of [shop, other]) await make("applicationAsset", { applicationId, assetId: host });
+    await make("applicationAsset", { applicationId: other, assetId: host, environment: "Staging" });
     const id = await make("initiative", { name: "Shop upgrade", strategy: "Replatform" });
     await make("initiativeItem", { initiativeId: id, kind: "Application", sourceApplicationId: shop, targetApplicationId: shop });
     await make("initiativeItem", { initiativeId: id, kind: "Technology", sourceTechnologyId: v1, targetTechnologyId: v2 });

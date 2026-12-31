@@ -13,6 +13,7 @@ import { EditInterface } from "./application-actions";
 export interface InterfaceRow extends Interface {
   partnerId: string;
   partnerName: string;
+  viaName: string | null;
   outbound: boolean;
 }
 
@@ -50,6 +51,7 @@ export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; ap
                       <span className="truncate text-xs text-muted-foreground">
                         {r.name} · {r.integrationPattern}
                         {r.protocol ? ` · ${r.protocol}` : ""}
+                        {r.viaName ? ` · passed on by ${r.viaName}` : ""}
                         {r.dataFlow ? ` · ${r.dataFlow}` : ""}
                       </span>
                     </span>

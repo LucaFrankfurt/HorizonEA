@@ -8,24 +8,28 @@ process.env.PGLITE_DATA_DIR = "memory://";
 process.env.SEED_DEMO_DATA = "true";
 delete process.env.DATABASE_URL;
 
-type Link = [source: string, target: string, pattern?: IntegrationPattern, options?: { both?: boolean; state?: ArchitectureState }];
+type Link = [source: string, target: string, pattern?: IntegrationPattern, options?: { both?: boolean; state?: ArchitectureState; via?: string }];
 
 /** Applications are named by a letter and exist in both states unless `overrides` says otherwise. */
 function landscape(links: Link[], overrides: Record<string, Partial<ImpactModel["applications"][number]>> = {}): ImpactModel {
   const names = [...new Set([...links.flatMap(([a, b]) => [a, b]), ...Object.keys(overrides)])];
   return {
     applications: names.map((name) => ({ id: name, name, businessDomain: "X", criticality: "Tier 2", lifecycleStatus: "Active", architectureState: "Both", ...overrides[name] })),
-    interfaces: links.map(([source, target, integrationPattern = "Synchronous API", { both, state } = {}], i) => ({
+    interfaces: links.map(([source, target, integrationPattern = "Synchronous API", { both, state, via } = {}], i) => ({
       id: `i${i}`,
       name: `${source}-${target}`,
       sourceApplicationId: source,
       targetApplicationId: target,
+      viaApplicationId: via ?? null,
       integrationPattern,
       direction: both ? "Bidirectional" : "Unidirectional",
       architectureState: state ?? "Both",
     })),
   };
 }
+type Hosting = NonNullable<ImpactModel["applicationAssets"]>[number];
+const runs = (applicationId: string, assetId: string, more: Partial<Hosting> = {}): Hosting => ({ id: `${applicationId}@${assetId}`, applicationId, assetId, role: null, environment: null, entryApplicationId: null, architectureState: "Both", ...more });
+const PROD_AND_DEV: ImpactModel["assets"] = [{ id: "prod", name: "prod", environment: "Prod", operatingSystemId: "linux" }, { id: "dev", name: "dev", environment: "Dev", operatingSystemId: "linux" }];
 const app = (id: string): ImpactStart => ({ type: "application", id });
 /** "B1" = B at distance 1; a question mark for what is not certain. */
 const affected = (model: ImpactModel, start: ImpactStart, state: Landscape = "As-Is") => analyzeImpact(model, start, state).map((a) => `${a.name}${a.distance}${a.certain ? "" : "?"}`);
@@ -110,14 +114,8 @@ describe("impact analysis", () => {
   it("starts from assets, technologies and platforms", () => {
     const model: ImpactModel = {
       ...landscape([["C", "A"], ["D", "B"]]),
-      assets: [
-        { id: "prod", name: "prod", environment: "Prod", operatingSystemId: "linux" },
-        { id: "dev", name: "dev", environment: "Dev", operatingSystemId: "linux" },
-      ],
-      applicationAssets: [
-        { id: "h1", applicationId: "A", assetId: "prod", role: "Database" },
-        { id: "h2", applicationId: "B", assetId: "dev", role: null },
-      ],
+      assets: PROD_AND_DEV,
+      applicationAssets: [runs("A", "prod", { id: "h1", role: "Database" }), runs("B", "dev", { id: "h2" })],
       applicationTechnologies: [{ id: "u1", applicationId: "D", technologyId: "linux", usage: "Runtime" }],
     };
     assert.deepEqual(affected(model, { type: "asset", id: "prod" }), ["A1", "C2"]);
@@ -130,6 +128,58 @@ describe("impact analysis", () => {
       ["interface", "i0", "C-A", "application", "C"],
     ]);
     assert.deepEqual(affected(model, { type: "technology", id: "unused" }), []);
+  });
+
+  it("breaks an interface for whoever depends on it when what passes it on goes away", () => {
+    const via = { via: "V" };
+    const model = landscape([["B", "A", "Synchronous API", via], ["P", "Q", "Event Streaming", via], ["O", "R", "Database Integration", via], ["X", "Y", "File Transfer", { ...via, both: true }], ["C", "B"], ["M", "N"]], { V: {} });
+    assert.deepEqual(affected(model, app("V")), ["B1", "Q1", "R1", "X1", "Y1", "O1?", "C2"], "the called application and the sender go on");
+    const [direct] = analyzeImpact(model, app("V"), "As-Is");
+    assert.deepEqual([direct.path[0].via, direct.path[0].id, direct.path[0].name], ["interface", "i0", "B-A"]);
+    assert.deepEqual(affected(model, app("A")), ["B1", "C2"], "the ends depend on each other as before");
+    // A broker on a server: the server takes the interfaces with it.
+    assert.deepEqual(affected({ ...model, assets: PROD_AND_DEV, applicationAssets: [runs("V", "prod")] }, { type: "asset", id: "prod" }).slice(0, 2), ["V1", "B2"]);
+    const planned = landscape([["B", "A", "Synchronous API", via]], { V: { architectureState: "To-Be" } });
+    assert.deepEqual([affected(planned, app("V"), "As-Is"), affected(planned, app("V"), "To-Be")], [[], ["B1"]]);
+  });
+
+  it("takes the environment of the link before that of the asset", () => {
+    const model = (...applicationAssets: Hosting[]): ImpactModel => ({ ...landscape([], { A: {}, B: {} }), assets: PROD_AND_DEV, applicationAssets });
+    const lost = (id: string, ...links: Hosting[]) => affected(model(...links), { type: "asset", id });
+    assert.deepEqual(lost("prod", runs("A", "prod", { environment: "Staging" })), ["A1?"], "a staging copy on a production server");
+    assert.deepEqual(lost("dev", runs("A", "dev", { environment: "Prod" })), ["A1"]);
+    assert.deepEqual(lost("prod", runs("A", "prod", { environment: "Staging" }), runs("A", "prod", { id: "p", environment: "Prod" })), ["A1"], "it is there in production as well");
+  });
+
+  it("counts a planned or outgoing place only in its landscape", () => {
+    const model: ImpactModel = { ...landscape([], { A: {}, B: {} }), assets: PROD_AND_DEV, applicationAssets: [runs("A", "prod", { architectureState: "As-Is" }), runs("B", "prod", { architectureState: "To-Be" })] };
+    assert.deepEqual([affected(model, { type: "asset", id: "prod" }, "As-Is"), affected(model, { type: "asset", id: "prod" }, "To-Be")], [["A1"], ["B1"]]);
+  });
+
+  describe("an application in front of another one", () => {
+    const behind = (...applicationAssets: Hosting[]) => affected({ ...landscape([["C", "A"]], { E: {}, F: {} }), assets: [...PROD_AND_DEV!, { id: "prod2", name: "prod2", environment: "Prod", operatingSystemId: null }], applicationAssets }, app("E"));
+    const E = { entryApplicationId: "E" };
+
+    it("takes it along when every place in production is reached through it", () => {
+      assert.deepEqual(behind(runs("A", "prod", E)), ["A1", "C2"]);
+      assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2", E), runs("A", "dev")), ["A1", "C2"], "what is not production does not matter");
+      assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2", { role: "Database server" })), ["A1", "C2"], "nobody calls the database from outside");
+    });
+
+    it("only may take it along when it is reached another way, or not in production", () => {
+      assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2")), ["A1?", "C2?"]);
+      assert.deepEqual(behind(runs("A", "prod", E), runs("A", "prod2", { entryApplicationId: "F" })), ["A1?", "C2?"]);
+      assert.deepEqual(behind(runs("A", "prod"), runs("A", "dev", E)), ["A1?", "C2?"]);
+      assert.deepEqual(behind(runs("A", "prod", { ...E, environment: "Staging" })), ["A1?", "C2?"]);
+      assert.deepEqual(behind(runs("A", "prod")), []);
+    });
+
+    it("is decided in each landscape", () => {
+      const model: ImpactModel = { ...landscape([], { A: {}, E: {} }), assets: PROD_AND_DEV, applicationAssets: [runs("A", "prod", { ...E, architectureState: "As-Is" }), runs("A", "dev", { environment: "Prod", architectureState: "To-Be" })] };
+      const [step] = analyzeImpact(model, app("E"), "As-Is")[0].path;
+      assert.deepEqual([step.via, step.id, step.certain], ["entry", "A@prod", true]);
+      assert.deepEqual(affected(model, app("E"), "To-Be"), []);
+    });
   });
 
   it("stays fast in a large landscape", () => {

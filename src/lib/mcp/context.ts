@@ -1,6 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { toApiError } from "../api/errors";
 import type { Principal } from "../auth/principal";
+import { loadDeployments } from "../data/flows";
 import { loadModelFrom, type LoadedModel } from "../data/portfolio";
 import { REFERENCES } from "../api/resources";
 import type { Database } from "../db/client";
@@ -23,6 +24,15 @@ export interface McpContext {
 export async function loadContextModel(ctx: McpContext): Promise<LoadedModel> {
   try {
     return await loadModelFrom(await ctx.getDb());
+  } catch (error) {
+    throw toApiError(error);
+  }
+}
+
+/** Where the applications run. Converts failures for the same reason. */
+export async function loadContextDeployments(ctx: McpContext, model: LoadedModel) {
+  try {
+    return await loadDeployments(model, await ctx.getDb());
   } catch (error) {
     throw toApiError(error);
   }

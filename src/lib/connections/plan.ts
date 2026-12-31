@@ -7,6 +7,7 @@ import { applicationAssets, applications, applicationTechnologies, assets, audit
 import { findRelease, guessProduct } from "../eol-lookup";
 import { fieldLabel } from "../history-labels";
 import { techLabel } from "../risk";
+import { FOUND_ROLE } from "../runtime";
 import { crossRules } from "../validation";
 import type { LoadedItem } from "./store";
 import type { FoundTechnology } from "./types";
@@ -86,7 +87,8 @@ const pairKey = (collection: LinkCollection, applicationId: string, targetId: st
 const environmentsOf = (item: LoadedItem) => item.snapshot.facts.Project?.split(" / ").slice(1).slice(-1) ?? [];
 /** Short and without versions, so that it stays true. */
 const usageOf = (sources: string[]) => `Found in ${[...new Set(sources)].slice(0, 3).join(", ")}`.slice(0, 200);
-const roleOf = (environments: string[]) => `Runs here${environments.length ? ` (${[...new Set(environments)].join(", ")})` : ""}`.slice(0, 200);
+/** Says when only a database runs there, because nobody calls that from outside (see `keepsData`). */
+const roleOf = (environments: string[], items: LoadedItem[]) => `${FOUND_ROLE}${items.every((item) => item.kind === "database") ? " as a database" : ""}${environments.length ? ` (${[...new Set(environments)].join(", ")})` : ""}`.slice(0, 200);
 
 /**
  * Compares what a connection has found with the repository and says what has to
@@ -104,8 +106,8 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
   const assetById = new Map((await tx.select().from(assets)).map((a) => [a.id, a]));
   const catalog: Entry[] = await tx.select().from(technologies).orderBy(asc(technologies.name), asc(technologies.version), asc(technologies.id));
   const existing = [
-    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId })),
-    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId })),
+    ...(await tx.select().from(applicationTechnologies)).map((link) => ({ id: link.id, collection: "applicationTechnology" as const, applicationId: link.applicationId, targetId: link.technologyId, planned: false })),
+    ...(await tx.select().from(applicationAssets)).map((link) => ({ id: link.id, collection: "applicationAsset" as const, applicationId: link.applicationId, targetId: link.assetId, planned: link.architectureState === "To-Be" })),
   ];
   const linked = new Set(existing.map(({ collection, applicationId, targetId }) => pairKey(collection, applicationId, targetId)));
 
@@ -228,13 +230,17 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     .where(and(eq(auditLog.action, "update"), inArray(auditLog.collection, ["applicationTechnology", "applicationAsset"]), inArray(auditLog.recordId, tx.select({ id: connectionLinks.recordId }).from(connectionLinks))));
   for (const { id } of edited) owners.delete(id!);
 
+  // An application can be linked to an asset several times, once for each environment. Any of
+  // these links counts as the one the source justifies, so that none is added next to it.
   const itemById = new Map(items.map((item) => [item.id, item]));
+  const current = new Set(existing.filter((link) => !link.planned).map((link) => pairKey(link.collection, link.applicationId, link.targetId)));
   const claimed: ConnectionLink[] = [];
   const released: ConnectionLink[] = [];
   for (const { id, collection, applicationId, targetId } of existing) {
     const key = pairKey(collection, applicationId, targetId);
     const justifying = wanted.get(key)?.items.map((item) => item.id) ?? [];
-    wanted.delete(key);
+    const here = justifying.find((itemId) => isOwn(itemById.get(itemId)));
+    if (here && !current.has(key)) notes.push({ itemId: here, text: `${applicationNames.get(applicationId)} is recorded on ${targetName(targetId)} as planned (To-Be), but the source reports that it already runs there` });
     const holding = owners.get(id);
     if (!holding) continue;
     const added = justifying.filter((itemId) => !holding.includes(itemId));
@@ -243,10 +249,11 @@ export async function planSync(tx: Database, connectionId: string, items: Loaded
     released.push(...dropped.map((itemId) => ({ itemId, collection, recordId: id })));
     if (dropped.length === holding.length + added.length) unlinks.push({ action: "unlink", key: collection, recordId: id, set: null, itemId: dropped[0], text: phrase(collection, applicationId, targetId, false) });
   }
-  for (const { collection, applicationId, targetId, items: justifying, details } of wanted.values()) {
+  for (const [key, { collection, applicationId, targetId, items: justifying, details }] of wanted) {
+    if (linked.has(key)) continue;
     const own = justifying.find(isOwn);
     if (!own) continue;
-    const set = collection === "applicationTechnology" ? { applicationId, technologyId: targetId, usage: usageOf(details) } : { applicationId, assetId: targetId, role: roleOf(details) };
+    const set = collection === "applicationTechnology" ? { applicationId, technologyId: targetId, usage: usageOf(details) } : { applicationId, assetId: targetId, role: roleOf(details, justifying) };
     links.push({ action: "link", key: collection, recordId: null, set, owners: justifying.map((item) => item.id), itemId: own.id, text: phrase(collection, applicationId, targetId, true) });
   }
 
