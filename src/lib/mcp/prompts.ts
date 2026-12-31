@@ -78,7 +78,7 @@ Answer with a table (what, date, affected applications, covered by, action), the
 Recommend one of these strategies and justify it with facts from the record:
 ${MIGRATION_STRATEGIES.map((s) => `- ${s}: ${STRATEGY_DESCRIPTIONS[s]}`).join("\n")}
 
-Cover the risk findings, the technologies and assets that drive them, the interfaces that would be affected, and whether an existing initiative already addresses this. Close with the next three steps. State which information is missing for a confident decision. Do not change any data unless I ask for it.`,
+Cover the risk findings, the technologies and assets that drive them, the interfaces that would be affected and how confidential the data on them is, and whether an existing initiative already addresses this. Close with the next three steps. State which information is missing for a confident decision. Do not change any data unless I ask for it.`,
           ),
         ],
       };

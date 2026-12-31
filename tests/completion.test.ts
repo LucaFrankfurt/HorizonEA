@@ -68,13 +68,16 @@ describe("completing an initiative", () => {
   });
 
   it("records what dropped interfaces take along, so that each can be restored in full", async () => {
-    const { initiative, steps: before } = await load("Legacy CRM Replacement");
+    const { model, initiative, steps: before } = await load("Legacy CRM Replacement");
     const dropped = before.flatMap((s) => (s.group === "Interfaces" && !s.changes[0].set ? [s.changes[0].recordId!] : []));
     assert.ok(dropped.length > 1);
-    const customer = await make("dataObject", { name: "Customer", leadingApplicationId: (await app("Siebel CRM")).id });
-    const links = await Promise.all(dropped.map((interfaceId) => make("interfaceDataObject", { interfaceId, dataObjectId: customer })));
-    assert.equal((await complete(initiative.id, before.map((s) => s.id))).status, 409, "the preview did not say that data objects are affected");
+    const contract = await make("dataObject", { name: "Contract", leadingApplicationId: (await app("Siebel CRM")).id });
+    const links = await Promise.all(dropped.map((interfaceId) => make("interfaceDataObject", { interfaceId, dataObjectId: contract })));
+    assert.equal((await complete(initiative.id, before.map((s) => s.id))).status, 409, "the preview did not say that this data object is affected");
     const { steps } = await load("Legacy CRM Replacement");
+    /** Next to what the demo landscape says already. */
+    const carried = dropped.map((id) => 1 + model.interfaceDataObjects.filter((link) => link.interfaceId === id).length);
+    assert.ok(carried.some((count) => count > 1));
     assert.equal((await complete(initiative.id, steps.map((s) => s.id))).status, 200);
 
     const history = async (filter: [string, string][]) => (await listHistory(db, parseHistoryQuery(filter))).entries;
@@ -83,8 +86,8 @@ describe("completing an initiative", () => {
     for (const [i, id] of dropped.entries()) {
       const [entry] = await history([["record", id], ["collection", "interfaces"], ["action", "delete"]]);
       const [link] = await history([["record", links[i]], ["collection", "interface-data-objects"], ["action", "delete"]]);
-      assert.deepEqual([entry.changeId, entry.linked, link.changeId, link.partOf?.name], [changed.changeId, 1, changed.changeId, entry.name]);
-      assert.deepEqual((await restoreRecord(db, entry.id, SYSTEM)).restored, { interfaces: 1, "interface-data-objects": 1 });
+      assert.deepEqual([entry.changeId, entry.linked, link.changeId, link.partOf?.name], [changed.changeId, carried[i], changed.changeId, entry.name]);
+      assert.deepEqual((await restoreRecord(db, entry.id, SYSTEM)).restored, { interfaces: 1, "interface-data-objects": carried[i] });
     }
   });
 
@@ -194,7 +197,7 @@ describe("completing an initiative", () => {
     assert.equal(steps.find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, undefined);
     assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Siebel CRM is also being changed by CRM archive");
     const cautious = planCompletion(await loadModelFrom(db), initiative.id).filter((s) => s.caution);
-    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "IT assets", "Interfaces", "Run costs"], "what depends on it is not ticked either");
+    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "IT assets", "Interfaces", "Data objects", "Run costs"], "what depends on it is not ticked either");
   });
 
   it("changes nothing when the landscape has moved on or a step fails", async () => {

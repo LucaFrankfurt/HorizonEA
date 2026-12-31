@@ -143,6 +143,7 @@ export const seedCosts: Record<string, SeedCost[]> = {
     ["Subscription", 130_000],
     ["Operations", 90_000],
   ],
+  "Content Delivery Network": [["Subscription", 48_000]],
   "ServiceNow ITSM": [
     ["Subscription", 380_000],
     ["Operations", 110_000],

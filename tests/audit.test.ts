@@ -145,7 +145,7 @@ describe("change history", () => {
 
     const entries = await history();
     assert.deepEqual(entries.map((e) => [e.action, e.collection]), [["import", null], ["seed", null], ["clear", null], ["delete", "applications"], ["create", "applications"]]);
-    assert.deepEqual([entries[0].source, entries[0].counts, entries[1].counts?.applications], ["import", { applications: 1 }, 30]);
+    assert.deepEqual([entries[0].source, entries[0].counts, entries[1].counts?.applications], ["import", { applications: 1 }, 31]);
     await restoreRecord(db, entries[3].id, ana);
     assert.equal((await db.select().from(schema.applications).where(eq(schema.applications.id, wms))).length, 1, "still restorable afterwards");
   });
@@ -328,7 +328,7 @@ describe("change history", () => {
   it("records everything the database deletes or unlinks, announces it before and can undo it", async () => {
     await seedDatabase(db, { reset: true });
     const { interfaces, applications } = await loadModelFrom(db);
-    const objects = await Promise.all(["Order", "Invoice"].map((name, i) => create("dataObject", { name, leadingApplicationId: applications[i].id })));
+    const objects = await Promise.all(["Contract", "Price list"].map((name, i) => create("dataObject", { name, leadingApplicationId: applications[i].id })));
     await db.insert(schema.interfaceDataObjects).values(interfaces.flatMap(({ id }, i) => objects.slice(i % 2).map((dataObjectId) => ({ interfaceId: id, dataObjectId }))));
     await updateRecord(db, "interface", interfaces[0].id, { viaApplicationId: applications.find((a) => ![interfaces[0].sourceApplicationId, interfaces[0].targetApplicationId].includes(a.id))!.id }, ana);
 

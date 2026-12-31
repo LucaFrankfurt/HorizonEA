@@ -7,7 +7,7 @@ import { registerReadTools } from "./read-tools";
 import { registerResources } from "./resources";
 import { registerWriteTools } from "./write-tools";
 
-const INSTRUCTIONS = `HorizonEA is an enterprise architecture repository: applications, technologies with end-of-life dates, IT assets, interfaces, and the initiatives that move the landscape from As-Is to To-Be.
+const INSTRUCTIONS = `HorizonEA is an enterprise architecture repository: applications, technologies with end-of-life dates, IT assets, interfaces with the data they carry, and the initiatives that move the landscape from As-Is to To-Be.
 
 Start with get_portfolio_summary for the overview or search when you look for something specific. List tools return compact rows with total and nextOffset; get tools return one record with everything linked to it. Records can be addressed by name or id. Risk, EOL status and delta are computed by HorizonEA: quote them instead of deriving your own. The resource horizon://data-model explains every field and rule.`;
 

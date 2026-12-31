@@ -172,7 +172,16 @@ export interface SeedApplication {
   plannedEolDate?: string;
   hostingModel: HostingModel;
   tech?: [string, string][]; // [technology key, usage]
-  assets?: [string, string][]; // [asset name, role]
+  assets?: [string, string, SeedPlace?][]; // [asset name, role, what no connection knows]
+}
+
+/** Without them it runs in the environment of the asset, in the current and the target landscape. */
+export interface SeedPlace {
+  environment?: Environment;
+  address?: string;
+  /** Application in front of it. */
+  entry?: string;
+  architectureState?: ArchitectureState;
 }
 
 export const seedApplications: SeedApplication[] = [
@@ -185,22 +194,22 @@ export const seedApplications: SeedApplication[] = [
   // Finance & Controlling
   { name: "SAP ECC 6.0", description: "Core ERP: finance, controlling, procurement and order-to-cash.", businessDomain: "Finance & Controlling", criticality: "Tier 1", owner: "SAP Competence Center", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2008-01-01", plannedEolDate: "2027-12-31", hostingModel: "On-Premises", tech: [["netweaver75", "Application platform"], ["ora19", "Database"]], assets: [["FRA1-SAP-APP01", "Application server"], ["FRA1-SAP-DB01", "Database server"]] },
   { name: "SAP S/4HANA Cloud", description: "Target ERP (RISE with SAP, private cloud edition).", businessDomain: "Finance & Controlling", criticality: "Tier 1", owner: "SAP Competence Center", lifecycleStatus: "Planned", architectureState: "To-Be", goLiveDate: "2027-10-01", hostingModel: "Cloud", assets: [["azure-prod-westeurope", "Managed by SAP"]] },
-  { name: "Billing & Invoicing", description: "Freight rating, billing runs and invoice generation.", businessDomain: "Finance & Controlling", criticality: "Tier 1", owner: "Finance IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2014-06-01", hostingModel: "On-Premises", tech: [["java11", "Application runtime"], ["sb27", "Application framework"], ["ora19", "Database"]], assets: [["FRA1-ESX-CL01", "Application tier"], ["FRA1-ORA-RAC01", "Database"]] },
+  { name: "Billing & Invoicing", description: "Freight rating, billing runs and invoice generation.", businessDomain: "Finance & Controlling", criticality: "Tier 1", owner: "Finance IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2014-06-01", hostingModel: "On-Premises", tech: [["java11", "Application runtime"], ["sb27", "Application framework"], ["ora19", "Database"]], assets: [["FRA1-ESX-CL01", "Application tier", { address: "https://billing.logistics.internal" }], ["FRA1-ORA-RAC01", "Database"], ["FRA1-ESX-CL01", "Staging copy", { environment: "Staging", address: "https://billing.staging.logistics.internal" }]] },
   { name: "Treasury Management", description: "Cash management, bank connectivity and payment factory (SaaS).", businessDomain: "Finance & Controlling", criticality: "Tier 2", owner: "Treasury IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2020-01-15", hostingModel: "SaaS" },
 
   // Supply Chain & Logistics
   { name: "FreightMaster TMS", description: "Mainframe transport management: shipment planning, carrier tendering and freight orders (COBOL/CICS).", businessDomain: "Supply Chain & Logistics", criticality: "Tier 1", owner: "Logistics IT", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "1998-10-01", plannedEolDate: "2028-03-31", hostingModel: "On-Premises", tech: [["cobol", "Business logic"], ["zos25", "Operating system"]], assets: [["FRA1-ZMF-01", "Mainframe LPAR"]] },
   { name: "TransportHub", description: "Cloud-native transport management platform built as event-driven microservices.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 1", owner: "Logistics IT", lifecycleStatus: "Planned", architectureState: "To-Be", goLiveDate: "2027-11-01", hostingModel: "Cloud", tech: [["java21", "Service runtime"], ["sb40", "Service framework"], ["pg17", "Database"], ["kafka", "Event backbone"], ["k8s135", "Container platform"]], assets: [["EKS-PROD-02", "Production cluster"], ["EKS-DEV-01", "Development cluster"]] },
-  { name: "Warehouse Management System", description: "Warehouse operations: inbound, putaway, picking, packing and stock control.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 1", owner: "Logistics IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2017-05-01", hostingModel: "On-Premises", tech: [["net8", "Application runtime"], ["mssql16", "Database"]], assets: [["FRA1-WIN-APP05", "Application server"], ["FRA1-WIN-SQL02", "Database"]] },
+  { name: "Warehouse Management System", description: "Warehouse operations: inbound, putaway, picking, packing and stock control.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 1", owner: "Logistics IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2017-05-01", hostingModel: "On-Premises", tech: [["net8", "Application runtime"], ["mssql16", "Database"]], assets: [["FRA1-WIN-APP05", "Application server", { address: "http://wms.logistics.internal", architectureState: "As-Is" }], ["FRA1-WIN-APP07", "Application server", { address: "https://wms.logistics.internal", architectureState: "To-Be" }], ["FRA1-WIN-SQL02", "Database"]] },
   { name: "Fleet Management", description: "Vehicle tracking, maintenance planning and telematics.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 2", owner: "Logistics IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2021-03-01", hostingModel: "Cloud", tech: [["py38", "Service runtime"], ["pg13", "Database"], ["k8s134", "Container platform"]], assets: [["EKS-PROD-01", "Production cluster"]] },
   { name: "Route Optimization Engine", description: "Dynamic route planning based on orders, traffic and fleet capacity.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 2", owner: "Logistics IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2023-09-01", hostingModel: "Cloud", tech: [["py312", "Optimisation services"], ["k8s134", "Container platform"]], assets: [["EKS-PROD-01", "Production cluster"]] },
-  { name: "Supplier Portal", description: "Carrier & supplier self-service for tenders, purchase orders and invoices.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 2", owner: "Procurement IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2016-08-01", hostingModel: "Hybrid", tech: [["java17", "Application runtime"], ["tomcat85", "Servlet container"], ["pg13", "Database"]], assets: [["FRA1-UBU-APP11", "Application server"]] },
+  { name: "Supplier Portal", description: "Carrier & supplier self-service for tenders, purchase orders and invoices.", businessDomain: "Supply Chain & Logistics", criticality: "Tier 2", owner: "Procurement IT", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2016-08-01", hostingModel: "Hybrid", tech: [["java17", "Application runtime"], ["tomcat85", "Servlet container"], ["pg13", "Database"]], assets: [["FRA1-UBU-APP11", "Application server", { address: "https://suppliers.logistics.example" }]] },
 
   // Digital Channels
-  { name: "Customer Portal", description: "B2B customer self-service: bookings, quotes, documents and invoices.", businessDomain: "Digital Channels", criticality: "Tier 1", owner: "Digital Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2020-11-01", hostingModel: "Cloud", tech: [["node20", "Backend for frontend"], ["react19", "Web frontend"], ["pg17", "Database"]], assets: [["EKS-PROD-01", "Production cluster"]] },
-  { name: "Track & Trace Portal", description: "Public shipment tracking website.", businessDomain: "Digital Channels", criticality: "Tier 2", owner: "Digital Team", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2013-05-01", plannedEolDate: "2027-03-31", hostingModel: "On-Premises", tech: [["angularjs", "Web frontend"], ["php74", "Backend"], ["mongo44", "Tracking cache"]], assets: [["FRA1-DMZ-WEB01", "Web server"]] },
+  { name: "Customer Portal", description: "B2B customer self-service: bookings, quotes, documents and invoices.", businessDomain: "Digital Channels", criticality: "Tier 1", owner: "Digital Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2020-11-01", hostingModel: "Cloud", tech: [["node20", "Backend for frontend"], ["react19", "Web frontend"], ["pg17", "Database"]], assets: [["EKS-PROD-01", "Production cluster", { address: "https://portal.logistics.example", entry: "Content Delivery Network" }], ["aws-nonprod-eu-central-1", "Staging copy", { address: "https://portal.staging.logistics.example" }]] },
+  { name: "Track & Trace Portal", description: "Public shipment tracking website.", businessDomain: "Digital Channels", criticality: "Tier 2", owner: "Digital Team", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2013-05-01", plannedEolDate: "2027-03-31", hostingModel: "On-Premises", tech: [["angularjs", "Web frontend"], ["php74", "Backend"], ["mongo44", "Tracking cache"]], assets: [["FRA1-DMZ-WEB01", "Web server", { address: "http://tracking.logistics.example" }]] },
   { name: "Mobile Driver App", description: "Driver app for proof of delivery, barcode scanning and route guidance.", businessDomain: "Digital Channels", criticality: "Tier 2", owner: "Digital Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2022-02-01", hostingModel: "Cloud", tech: [["node22", "Backend for frontend"], ["react19", "Mobile UI (React Native)"]], assets: [["EKS-PROD-01", "Production cluster"]] },
-  { name: "Corporate Website", description: "Marketing website, newsroom and careers portal.", businessDomain: "Digital Channels", criticality: "Tier 3", owner: "Marketing", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2019-09-01", hostingModel: "Cloud", tech: [["node22", "Rendering"], ["react19", "Frontend"]], assets: [["aws-prod-eu-central-1", "Static hosting & CDN"]] },
+  { name: "Corporate Website", description: "Marketing website, newsroom and careers portal.", businessDomain: "Digital Channels", criticality: "Tier 3", owner: "Marketing", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2019-09-01", hostingModel: "Cloud", tech: [["node22", "Rendering"], ["react19", "Frontend"]], assets: [["aws-prod-eu-central-1", "Static hosting", { address: "https://www.logistics.example", entry: "Content Delivery Network" }]] },
 
   // Human Resources
   { name: "PeopleSoft HCM", description: "HR core: employee records, organisation management and time.", businessDomain: "Human Resources", criticality: "Tier 2", owner: "HR IT", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2011-01-01", plannedEolDate: "2027-12-31", hostingModel: "On-Premises", tech: [["ora19", "Database"], ["weblogic12", "Application server"], ["java8", "Application runtime"]], assets: [["FRA1-ORA-RAC01", "Database"], ["FRA1-ESX-CL01", "Application tier"]] },
@@ -213,9 +222,10 @@ export const seedApplications: SeedApplication[] = [
   { name: "Power BI", description: "Self-service reporting and management dashboards.", businessDomain: "Data & Analytics", criticality: "Tier 3", owner: "Data & Analytics Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2019-03-01", hostingModel: "SaaS" },
 
   // Integration & Platform
-  { name: "Integration Hub (BizTalk)", description: "Central ESB for EDI, IDoc and file-based integrations.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Integration Team", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2017-03-01", plannedEolDate: "2027-06-30", hostingModel: "On-Premises", tech: [["biztalk2016", "Integration engine"], ["mssql16", "Message box database"], ["netfx461", "Custom adapters"]], assets: [["FRA1-BTS-01", "BizTalk node"], ["FRA1-WIN-SQL02", "Message box"]] },
+  { name: "Integration Hub (BizTalk)", description: "Central ESB for EDI, IDoc and file-based integrations.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Integration Team", lifecycleStatus: "Phase-Out", architectureState: "As-Is", goLiveDate: "2017-03-01", plannedEolDate: "2027-06-30", hostingModel: "On-Premises", tech: [["biztalk2016", "Integration engine"], ["mssql16", "Message box database"], ["netfx461", "Custom adapters"]], assets: [["FRA1-BTS-01", "BizTalk node"], ["FRA1-WIN-SQL02", "Message box database"]] },
   { name: "Event Streaming Platform", description: "Kafka-based event backbone for real-time, decoupled integration.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Integration Team", lifecycleStatus: "Planned", architectureState: "To-Be", goLiveDate: "2027-03-01", hostingModel: "Cloud", tech: [["kafka", "Event broker"], ["k8s135", "Container platform"]], assets: [["EKS-PROD-02", "Production cluster"]] },
-  { name: "API Gateway", description: "Central API management, security policies and rate limiting.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Cloud Platform Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2021-06-01", hostingModel: "Cloud", tech: [["kong", "API gateway"], ["k8s134", "Container platform"]], assets: [["EKS-PROD-01", "Production cluster"]] },
+  { name: "API Gateway", description: "Central API management, security policies and rate limiting.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Cloud Platform Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2021-06-01", hostingModel: "Cloud", tech: [["kong", "API gateway"], ["k8s134", "Container platform"]], assets: [["EKS-PROD-01", "Production cluster", { address: "https://api.logistics.example" }], ["aws-nonprod-eu-central-1", "Staging copy", { address: "https://api.staging.logistics.example" }]] },
+  { name: "Content Delivery Network", description: "CDN and web application firewall in front of the public websites.", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Cloud Platform Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2020-11-01", hostingModel: "SaaS" },
   { name: "Identity Provider", description: "Workforce and partner identity, single sign-on and MFA (Microsoft Entra ID).", businessDomain: "Integration & Platform", criticality: "Tier 1", owner: "Security Team", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2018-01-01", hostingModel: "SaaS" },
   { name: "ServiceNow ITSM", description: "IT service management, CMDB and change management.", businessDomain: "Integration & Platform", criticality: "Tier 2", owner: "IT Service Management", lifecycleStatus: "Active", architectureState: "Both", goLiveDate: "2019-01-01", hostingModel: "SaaS" },
 
@@ -232,6 +242,8 @@ export interface SeedInterface {
   integrationPattern: IntegrationPattern;
   direction?: InterfaceDirection;
   architectureState: ArchitectureState;
+  /** Application that passes the data on. */
+  via?: string;
 }
 
 const I = (
@@ -243,56 +255,60 @@ const I = (
   integrationPattern: IntegrationPattern,
   architectureState: ArchitectureState,
   direction: InterfaceDirection = "Unidirectional",
-): SeedInterface => ({ name, source, target, dataFlow, protocol, integrationPattern, architectureState, direction });
+  via?: string,
+): SeedInterface => ({ name, source, target, dataFlow, protocol, integrationPattern, architectureState, direction, via });
 
-/** Source and target follow the integration pattern: caller → called, or sender → receiver (see `../impact`). */
+/**
+ * Source and target follow the integration pattern: caller → called, or sender → receiver (see `../impact`).
+ * The words for the data name the data objects of `seed-data-objects.ts`, with details in brackets.
+ */
 export const seedInterfaces: SeedInterface[] = [
   // Current state
-  I("Customer master sync", "Siebel CRM", "SAP ECC 6.0", "Accounts, contacts, credit limits", "SOAP/HTTPS", "Synchronous API", "As-Is", "Bidirectional"),
-  I("Sales orders (IDoc)", "SAP ECC 6.0", "Integration Hub (BizTalk)", "Sales orders, deliveries", "IDoc / RFC", "Asynchronous Messaging", "As-Is"),
+  I("Customer master sync", "Siebel CRM", "SAP ECC 6.0", "Customers (accounts, contacts, credit limits)", "SOAP/HTTPS", "Synchronous API", "As-Is", "Bidirectional"),
+  I("Sales orders (IDoc)", "SAP ECC 6.0", "Integration Hub (BizTalk)", "Sales orders (with deliveries)", "IDoc / RFC", "Asynchronous Messaging", "As-Is"),
   I("Freight orders", "Integration Hub (BizTalk)", "FreightMaster TMS", "Transport orders", "IBM MQ", "Asynchronous Messaging", "As-Is"),
-  I("Shipment status file", "FreightMaster TMS", "Track & Trace Portal", "Shipment milestones", "SFTP (CSV, every 15 min)", "File Transfer", "As-Is"),
-  I("Stock levels", "Warehouse Management System", "Integration Hub (BizTalk)", "Goods receipts, stock levels", "File share (XML)", "File Transfer", "As-Is"),
-  I("Inventory postings", "Integration Hub (BizTalk)", "SAP ECC 6.0", "Goods movements", "IDoc", "Asynchronous Messaging", "As-Is"),
-  I("Payroll journal", "Payroll Engine", "SAP ECC 6.0", "Payroll GL postings", "SFTP (CSV)", "File Transfer", "As-Is"),
-  I("Employee master", "PeopleSoft HCM", "Payroll Engine", "Employee master data, absences", "Oracle DB link", "Database Integration", "As-Is"),
-  I("Joiner/Mover/Leaver feed", "PeopleSoft HCM", "Identity Provider", "Identity lifecycle events", "CSV via SFTP", "File Transfer", "As-Is"),
-  I("Finance actuals", "SAP ECC 6.0", "Enterprise Data Warehouse", "GL actuals, cost centres", "SSIS / ODBC", "ETL / Batch", "As-Is"),
+  I("Shipment status file", "FreightMaster TMS", "Track & Trace Portal", "Shipment status (milestones)", "SFTP (CSV, every 15 min)", "File Transfer", "As-Is"),
+  I("Stock levels", "Warehouse Management System", "Integration Hub (BizTalk)", "Stock levels (with goods receipts)", "File share (XML)", "File Transfer", "As-Is"),
+  I("Inventory postings", "Integration Hub (BizTalk)", "SAP ECC 6.0", "Stock levels (goods movements)", "IDoc", "Asynchronous Messaging", "As-Is"),
+  I("Payroll journal", "Payroll Engine", "SAP ECC 6.0", "Financial postings (payroll totals)", "SFTP (CSV)", "File Transfer", "As-Is"),
+  I("Employee master", "PeopleSoft HCM", "Payroll Engine", "Employees (master data, absences)", "Oracle DB link", "Database Integration", "As-Is"),
+  I("Joiner/Mover/Leaver feed", "PeopleSoft HCM", "Identity Provider", "Employees (who joins, moves or leaves)", "CSV via SFTP", "File Transfer", "As-Is"),
+  I("Finance actuals", "SAP ECC 6.0", "Enterprise Data Warehouse", "Financial postings (actuals by cost centre)", "SSIS / ODBC", "ETL / Batch", "As-Is"),
   I("Pipeline extract", "Siebel CRM", "Enterprise Data Warehouse", "Opportunities, quotes", "SSIS / ODBC", "ETL / Batch", "As-Is"),
-  I("AR postings", "Billing & Invoicing", "SAP ECC 6.0", "Invoices, AR open items", "SOAP/HTTPS", "Synchronous API", "As-Is"),
-  I("Customer 360 lookup", "Customer Service Hub", "Siebel CRM", "Account and contract details", "SOAP/HTTPS", "Synchronous API", "As-Is"),
-  I("Reporting datasets", "Enterprise Data Warehouse", "Power BI", "Curated reporting marts", "DirectQuery (TDS)", "Database Integration", "As-Is"),
-  I("Bank statements & payments", "Treasury Management", "SAP ECC 6.0", "Payment files, bank statements", "SFTP (camt.053 / pain.001)", "File Transfer", "As-Is", "Bidirectional"),
+  I("AR postings", "Billing & Invoicing", "SAP ECC 6.0", "Invoices (with open items)", "SOAP/HTTPS", "Synchronous API", "As-Is"),
+  I("Customer 360 lookup", "Customer Service Hub", "Siebel CRM", "Customers (accounts, contracts)", "SOAP/HTTPS", "Synchronous API", "As-Is"),
+  I("Reporting datasets", "Enterprise Data Warehouse", "Power BI", "Financial postings (curated reports)", "DirectQuery (TDS)", "Database Integration", "As-Is"),
+  I("Bank statements & payments", "Treasury Management", "SAP ECC 6.0", "Payments (payment files, bank statements)", "SFTP (camt.053 / pain.001)", "File Transfer", "As-Is", "Bidirectional"),
   I("Carrier invoices (EDI)", "Supplier Portal", "Integration Hub (BizTalk)", "Carrier invoices", "AS2 / EDIFACT", "File Transfer", "As-Is"),
-  I("Fleet positions batch", "Fleet Management", "FreightMaster TMS", "Vehicle positions, ETAs", "SFTP batch (hourly)", "File Transfer", "As-Is"),
+  I("Fleet positions batch", "Fleet Management", "FreightMaster TMS", "Vehicle positions (with ETAs)", "SFTP batch (hourly)", "File Transfer", "As-Is", "Unidirectional", "Integration Hub (BizTalk)"),
   I("Intranet news feed", "Corporate Website", "Legacy Intranet", "Press releases", "RSS", "Synchronous API", "As-Is"),
 
   // Unchanged in both states
-  I("Customer APIs", "Customer Portal", "API Gateway", "Bookings, quotes, documents", "REST/HTTPS", "Synchronous API", "Both"),
-  I("Invoice API", "API Gateway", "Billing & Invoicing", "Invoices, credit notes", "REST/HTTPS", "Synchronous API", "Both"),
-  I("Driver APIs", "Mobile Driver App", "API Gateway", "Proof of delivery, scans", "REST/HTTPS", "Synchronous API", "Both"),
-  I("Fleet APIs", "API Gateway", "Fleet Management", "Vehicle status", "REST/HTTPS", "Synchronous API", "Both"),
+  I("Customer APIs", "Customer Portal", "API Gateway", "Sales orders (bookings), invoices, quotes", "REST/HTTPS", "Synchronous API", "Both"),
+  I("Invoice API", "API Gateway", "Billing & Invoicing", "Invoices (with credit notes)", "REST/HTTPS", "Synchronous API", "Both"),
+  I("Driver APIs", "Mobile Driver App", "API Gateway", "Proof of delivery (with scans), transport orders", "REST/HTTPS", "Synchronous API", "Both"),
+  I("Fleet APIs", "API Gateway", "Fleet Management", "Vehicle positions (with status)", "REST/HTTPS", "Synchronous API", "Both"),
   I("Route plans", "Route Optimization Engine", "Fleet Management", "Optimised routes", "gRPC", "Synchronous API", "Both"),
   I("Workforce SSO", "ServiceNow ITSM", "Identity Provider", "SAML assertions", "SAML 2.0", "Synchronous API", "Both"),
   I("Customer SSO", "Customer Portal", "Identity Provider", "OIDC tokens", "OpenID Connect", "Synchronous API", "Both"),
 
   // Target state
-  I("Customer & order events", "Salesforce Sales Cloud", "Event Streaming Platform", "Accounts, orders", "Kafka (Avro)", "Event Streaming", "To-Be"),
+  I("Customer & order events", "Salesforce Sales Cloud", "Event Streaming Platform", "Customers, sales orders", "Kafka (Avro)", "Event Streaming", "To-Be"),
   I("Order events to ERP", "Event Streaming Platform", "SAP S/4HANA Cloud", "Sales orders", "Kafka Connect / OData", "Event Streaming", "To-Be"),
-  I("Financial events", "SAP S/4HANA Cloud", "Event Streaming Platform", "Credit status, invoices", "SAP Event Mesh → Kafka", "Event Streaming", "To-Be"),
+  I("Financial events", "SAP S/4HANA Cloud", "Event Streaming Platform", "Customers (credit status), invoices", "SAP Event Mesh → Kafka", "Event Streaming", "To-Be"),
   I("Shipment orders", "Event Streaming Platform", "TransportHub", "Transport orders", "Kafka (Avro)", "Event Streaming", "To-Be"),
-  I("Shipment status events", "TransportHub", "Event Streaming Platform", "Shipment milestones", "Kafka (Avro)", "Event Streaming", "To-Be"),
-  I("Live tracking updates", "Event Streaming Platform", "Customer Portal", "Live tracking", "Kafka → WebSocket", "Event Streaming", "To-Be"),
-  I("Inventory events", "Warehouse Management System", "Event Streaming Platform", "Stock movements", "Kafka (Avro)", "Event Streaming", "To-Be"),
-  I("Fleet telemetry events", "Fleet Management", "Event Streaming Platform", "Vehicle positions, ETAs", "Kafka (Avro)", "Event Streaming", "To-Be"),
-  I("Identity provisioning", "Workday HCM", "Identity Provider", "Joiner/mover/leaver", "SCIM 2.0", "Synchronous API", "To-Be"),
-  I("Payroll postings", "Workday HCM", "SAP S/4HANA Cloud", "Payroll GL postings", "Workday Studio / SFTP", "File Transfer", "To-Be"),
-  I("Finance data products", "SAP S/4HANA Cloud", "Lakehouse Analytics Platform", "Finance data", "SAP Datasphere replication", "ETL / Batch", "To-Be"),
-  I("CRM data products", "Salesforce Sales Cloud", "Lakehouse Analytics Platform", "Pipeline, accounts", "Change data capture", "ETL / Batch", "To-Be"),
-  I("Semantic models", "Lakehouse Analytics Platform", "Power BI", "Gold-layer datasets", "SQL endpoint", "Database Integration", "To-Be"),
-  I("Customer 360", "Salesforce Service Cloud", "Salesforce Sales Cloud", "Accounts, cases", "Salesforce platform", "Synchronous API", "To-Be", "Bidirectional"),
-  I("AR postings (S/4)", "Billing & Invoicing", "SAP S/4HANA Cloud", "Invoices, AR items", "OData/HTTPS", "Synchronous API", "To-Be"),
-  I("Bank statements & payments (S/4)", "Treasury Management", "SAP S/4HANA Cloud", "Payment files, bank statements", "SFTP (camt.053 / pain.001)", "File Transfer", "To-Be", "Bidirectional"),
+  I("Shipment status events", "TransportHub", "Event Streaming Platform", "Shipment status (milestones)", "Kafka (Avro)", "Event Streaming", "To-Be"),
+  I("Live tracking updates", "Event Streaming Platform", "Customer Portal", "Shipment status (live)", "Kafka → WebSocket", "Event Streaming", "To-Be"),
+  I("Inventory events", "Warehouse Management System", "Event Streaming Platform", "Stock levels (movements)", "Kafka (Avro)", "Event Streaming", "To-Be"),
+  I("Fleet telemetry events", "Fleet Management", "Event Streaming Platform", "Vehicle positions (with ETAs)", "Kafka (Avro)", "Event Streaming", "To-Be"),
+  I("Identity provisioning", "Workday HCM", "Identity Provider", "Employees (who joins, moves or leaves)", "SCIM 2.0", "Synchronous API", "To-Be"),
+  I("Payroll postings", "Workday HCM", "SAP S/4HANA Cloud", "Financial postings (payroll totals)", "Workday Studio / SFTP", "File Transfer", "To-Be"),
+  I("Finance data products", "SAP S/4HANA Cloud", "Lakehouse Analytics Platform", "Financial postings", "SAP Datasphere replication", "ETL / Batch", "To-Be"),
+  I("CRM data products", "Salesforce Sales Cloud", "Lakehouse Analytics Platform", "Customers (accounts), opportunities", "Change data capture", "ETL / Batch", "To-Be"),
+  I("Semantic models", "Lakehouse Analytics Platform", "Power BI", "Financial postings (gold layer)", "SQL endpoint", "Database Integration", "To-Be"),
+  I("Customer 360", "Salesforce Service Cloud", "Salesforce Sales Cloud", "Customers (accounts), cases", "Salesforce platform", "Synchronous API", "To-Be", "Bidirectional"),
+  I("AR postings (S/4)", "Billing & Invoicing", "SAP S/4HANA Cloud", "Invoices (with open items)", "OData/HTTPS", "Synchronous API", "To-Be"),
+  I("Bank statements & payments (S/4)", "Treasury Management", "SAP S/4HANA Cloud", "Payments (payment files, bank statements)", "SFTP (camt.053 / pain.001)", "File Transfer", "To-Be", "Bidirectional"),
   I("Carrier invoices (API)", "Supplier Portal", "API Gateway", "Carrier invoices", "REST/HTTPS", "Synchronous API", "To-Be"),
 ];
 
