@@ -11,6 +11,8 @@ const CRITICALITY_TONE: Record<string, Tone> = { "Tier 1": "violet", "Tier 2": "
 const LIFECYCLE_TONE: Record<string, Tone> = { Planned: "blue", Active: "green", "Phase-Out": "amber", Retired: "gray" };
 const STATE_TONE: Record<string, Tone> = { "As-Is": "gray", "To-Be": "violet", Both: "teal" };
 const STANDARD_TONE: Record<string, Tone> = { Approved: "green", Containment: "yellow", Sunset: "orange", Prohibited: "red" };
+/** For badges, and for whatever else stands for data of this class, e.g. a line on the map. Always together with the word. */
+export const CLASSIFICATION_TONE: Record<DataClassification, Tone> = { Public: "green", Internal: "blue", Confidential: "orange", Restricted: "red" };
 const INITIATIVE_TONE: Record<string, Tone> = { Backlog: "gray", "In Progress": "blue", Blocked: "red", Completed: "green" };
 const PHASE_TONE: Record<string, Tone> = { Planned: "gray", "In Progress": "blue", Completed: "green" };
 const STRATEGY_TONE: Record<string, Tone> = {
@@ -22,8 +24,6 @@ const STRATEGY_TONE: Record<string, Tone> = {
   Retain: "gray",
 };
 const RISK_LEVEL_TONE: Record<string, Tone> = { Low: "green", Medium: "amber", High: "red" };
-/** For badges, and for whatever else stands for data of this class, e.g. a line on the map. Always together with the word. */
-export const CLASSIFICATION_TONE: Record<DataClassification, Tone> = { Public: "green", Internal: "blue", Confidential: "orange", Restricted: "red" };
 
 export const CriticalityBadge = ({ value }: { value: string }) => <Badge tone={CRITICALITY_TONE[value]}>{value}</Badge>;
 export const LifecycleBadge = ({ value }: { value: string }) => <Badge tone={LIFECYCLE_TONE[value]}>{value}</Badge>;

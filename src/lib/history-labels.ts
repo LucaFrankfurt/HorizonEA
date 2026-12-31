@@ -22,8 +22,12 @@ export const isInHistory = (url: string) =>
 
 export const SOURCE_LABELS: Record<string, string> = { ui: "web app", api: "REST API", mcp: "MCP", import: "import", connection: "connection", system: "system" };
 
+/** Fields whose name says less than what the forms call them. */
+const FORM_LABELS: Record<string, string> = { viaApplicationId: "Passed on by", entryApplicationId: "In front of it" };
+
 /** Readable field name, e.g. "plannedEolDate" → "Planned EOL date", "sourceApplicationId" → "Source application". */
 export function fieldLabel(field: string): string {
+  if (field in FORM_LABELS) return FORM_LABELS[field];
   const words = field
     .replace(/Id$/, "")
     .replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)

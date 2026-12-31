@@ -10,6 +10,8 @@ const PAGES: [path: string, heading: string][] = [
   ["/assets", "IT Assets"],
   ["/capabilities", "Capabilities"],
   ["/landscape", "Landscape Map"],
+  ["/landscape?view=logical", "Landscape Map"],
+  ["/landscape?view=physical", "Landscape Map"],
   ["/transformations", "Transformations"],
   ["/transformations/roadmap", "Transformations"],
   ["/import-export", "Import / Export"],

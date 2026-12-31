@@ -61,8 +61,8 @@ describe("logical data flows", () => {
 
 describe("protocols", () => {
   it("are unencrypted only when they plainly say so", () => {
-    for (const open of ["http", "HTTP", "SOAP/HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws"]) assert.equal(isUnencrypted(open), true, open);
-    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC"]) assert.equal(isUnencrypted(other), false, String(other));
+    for (const open of ["http", "HTTP", "SOAP/HTTP", "HTTP/JSON", "SOAP over HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws"]) assert.equal(isUnencrypted(open), true, open);
+    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "FTP with SSL", "JDBC", "IBM MQ", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC"]) assert.equal(isUnencrypted(other), false, String(other));
   });
 });
 

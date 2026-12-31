@@ -1,5 +1,5 @@
 import type { LoadedItem } from "./connections/store";
-import type { ConnectionItem } from "./db/schema";
+import type { ConnectionItem, Interface } from "./db/schema";
 import type { ArchitectureState, Environment } from "./domain";
 import type { PortfolioModel } from "./risk";
 
@@ -153,7 +153,10 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
  * does. The current and the target landscape are worked out on their own, so a
  * planned move never makes the present place uncertain.
  */
-export function pathsOf(model: Pick<PortfolioModel, "interfaces">, deployments: Deployment[]): RuntimePath[] {
+export function pathsOf(
+  model: { interfaces: Pick<Interface, "id" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "architectureState">[] },
+  deployments: Deployment[],
+): RuntimePath[] {
   const byApplication = new Map<string, Deployment[]>();
   for (const deployment of deployments) {
     const known = byApplication.get(deployment.applicationId);

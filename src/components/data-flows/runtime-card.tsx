@@ -41,8 +41,7 @@ export function RuntimeCard({
 }) {
   const { mode } = useViewMode();
   const landscape = landscapeOf(iface, mode);
-  // Each landscape on its own: an application that moves does not run in two places.
-  const paths = (landscape === "delta" ? (["as-is", "to-be"] as const) : [landscape]).flatMap((one) => pathsOf({ interfaces: [iface] }, deployments.filter((d) => visibleInMode(d.state, one))));
+  const paths = pathsOf({ interfaces: [iface] }, deployments).filter((path) => visibleInMode(path.state, landscape));
   const environments = ENVIRONMENTS.filter((environment) => paths.some((path) => path.environment === environment));
   const ends = [iface.sourceApplicationId, iface.targetApplicationId].map((id) => ({ id, ...applications[id] }));
   const [source, target] = ends;

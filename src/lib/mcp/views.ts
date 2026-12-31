@@ -278,7 +278,7 @@ export const interfaceView = (model: LoadedModel, iface: Interface) => ({
   delta: interfaceDelta(iface),
 });
 
-/** How an interface runs, in the landscapes it exists in. A path that is the same in both is listed once. */
+/** How an interface runs. A planned move is a path of its own, with the architectureState To-Be. */
 function runtimePaths(model: LoadedModel, iface: Interface, deployments: Deployment[]) {
   const applications = byId(model.applications);
   const assets = byId(model.assets);
@@ -295,16 +295,14 @@ function runtimePaths(model: LoadedModel, iface: Interface, deployments: Deploym
       entryApplication: nameOf(deployment?.entryApplicationId ?? null),
     };
   };
-  const found = new Map<string, { architectureState: string }>();
-  for (const [mode, state] of [["as-is", "As-Is"], ["to-be", "To-Be"]] as const) {
-    if (!visibleInMode(iface.architectureState, mode)) continue;
-    for (const { environment, certain, from, viaApplicationId, to } of pathsOf({ interfaces: [iface] }, deployments.filter((d) => visibleInMode(d.state, mode)))) {
-      const path = { environment, certain, from: place(iface.sourceApplicationId, from), viaApplication: nameOf(viaApplicationId), to: place(iface.targetApplicationId, to) };
-      const key = JSON.stringify(path);
-      found.set(key, { architectureState: found.has(key) ? "Both" : state, ...path });
-    }
-  }
-  return [...found.values()];
+  return pathsOf({ interfaces: [iface] }, deployments).map(({ state, environment, certain, from, viaApplicationId, to }) => ({
+    architectureState: state,
+    environment,
+    certain,
+    from: place(iface.sourceApplicationId, from),
+    viaApplication: nameOf(viaApplicationId),
+    to: place(iface.targetApplicationId, to),
+  }));
 }
 
 export function interfaceDetail(model: LoadedModel, iface: Interface, deployments: Deployment[], evidence: InterfaceEvidence, connectionNames: Map<string, string>) {
