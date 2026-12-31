@@ -1,4 +1,4 @@
-import { and, count, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNull, lt, lte, max, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, getTableColumns, gt, gte, ilike, inArray, isNull, lt, lte, max, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { QueryBuilder, type PgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { findDependents, type Dependent } from "./api/dependents";
@@ -7,10 +7,10 @@ import { nounOf } from "./api/nouns";
 import { settlePlace } from "./api/records";
 import { REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
-import { fieldChanges, recordName, withChanges, type Change } from "./changes";
+import { fieldChanges, recordName, withChanges, type Change, type RepositoryChange } from "./changes";
 import { isISODate } from "./dates";
 import type { Database } from "./db/client";
-import { auditLog, type AuditEntry } from "./db/schema";
+import { auditLog, flowSteps, type AuditEntry, type FlowStep } from "./db/schema";
 import { AUDIT_ACTIONS, fieldLabel, type AuditAction } from "./history-labels";
 import { resourceBySlug } from "./import-export";
 import { crossRules, zodIssues } from "./validation";
@@ -292,6 +292,38 @@ async function isAtOrAbove(tx: Database, id: string, capability: string) {
   return false;
 }
 
+/**
+ * Leaves a restored step its old place in the flow. When all others there were
+ * added or moved after the entry `since`, with which it was deleted, they came
+ * after it: they and everything behind them move on by one. One that has been
+ * there all along happened at the same time, and still does.
+ */
+async function makeRoom(tx: Database, changes: (Change | RepositoryChange)[], { id, flowId, position }: FlowStep, since: number) {
+  const behind = await tx.select().from(flowSteps).where(and(eq(flowSteps.flowId, flowId), gte(flowSteps.position, position), ne(flowSteps.id, id))).orderBy(flowSteps.position, flowSteps.id);
+  const there = behind.filter((step) => step.position === position);
+  if (!there.length) return;
+  const came = (
+    await tx
+      .selectDistinctOn([auditLog.recordId], { action: auditLog.action, before: auditLog.before })
+      .from(auditLog)
+      .where(
+        and(
+          gt(auditLog.id, since),
+          eq(auditLog.collection, "flowStep"),
+          inArray(auditLog.recordId, there.map(({ id }) => id)),
+          inArray(auditLog.action, ["create", "update"]),
+          sql`(${auditLog.before} ->> 'flowId', ${auditLog.before} ->> 'position') is distinct from (${auditLog.after} ->> 'flowId', ${auditLog.after} ->> 'position')`,
+        ),
+      )
+      .orderBy(auditLog.recordId, auditLog.id)
+  ).filter(({ before }) => !before || before.flowId !== flowId || before.position !== position);
+  if (came.length < there.length) return;
+  for (const before of behind) {
+    const [after] = await tx.update(flowSteps).set({ position: before.position + 1 }).where(eq(flowSteps.id, before.id)).returning();
+    changes.push({ action: "update", key: "flowStep", before, after, cascaded: true });
+  }
+}
+
 /** What the deletion of a record took along, as the change it was part of recorded it. */
 async function recordedDependents(tx: Database, { changeId }: AuditEntry, root: Dependent) {
   const entries = await tx.select().from(auditLog).where(and(eq(auditLog.changeId, changeId), eq(auditLog.cascaded, true))).orderBy(auditLog.id);
@@ -346,6 +378,7 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
       if (!after) return recordName(key, row) ? `another ${nounOf(key)} is called "${recordName(key, row)}" now. Rename that one first` : "the same link was added again";
       known.set(String(after.id), { key, name: recordName(key, after), exists: true });
       changes.push({ action: "restore", key, after, ...(cascaded ? { cascaded } : {}) } satisfies Change);
+      if (key === "flowStep") await makeRoom(tx, changes, after as unknown as FlowStep, entry.id);
       report.restored[RESOURCES[key].slug] = (report.restored[RESOURCES[key].slug] ?? 0) + 1;
     }
 
@@ -356,7 +389,9 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
     const problem = newer ? "it was restored and deleted again later. Use the newest entry of its history" : await bringBack(root, false);
     if (problem) throw new ApiError(409, `The ${inWords(root.key, name)} cannot be restored: ${problem}.`);
 
-    for (const record of deleted) {
+    // The steps of flows in their order, so that each finds its old place among the others.
+    const placeOf = ({ key, row }: Dependent) => (key === "flowStep" ? Number(row.position) : Number.MIN_SAFE_INTEGER);
+    for (const record of deleted.sort((a, b) => placeOf(a) - placeOf(b))) {
       const reason = await bringBack(record, true);
       if (reason) leaveOut(record.key, record.row.id, titleOf(record.key, record.row, known), reason);
     }

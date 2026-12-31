@@ -17,12 +17,14 @@ import { useUrlFlag, useUrlState } from "@/components/url-state";
 import { highestClass, type CarriedObject } from "@/lib/data-flows";
 import type { Interface } from "@/lib/db/schema";
 import { interfaceDelta, visibleInMode } from "@/lib/delta";
-import { DATA_CLASSIFICATIONS } from "@/lib/domain";
+import { DATA_CLASSIFICATIONS, type ArchitectureState } from "@/lib/domain";
 import type { InterfaceStatus } from "@/lib/observed";
 
 export interface InterfaceTableRow extends Interface {
   sourceName: string;
   targetName: string;
+  /** Architecture states of source and target. */
+  endStates: ArchitectureState[];
   objects: CarriedObject[];
   status: InterfaceStatus;
   /** Within 24 hours, as of the last read. */
@@ -58,7 +60,8 @@ export function InterfacesTable({ rows, applications, dataObjects }: { rows: Int
   const [personal, setPersonal] = useUrlFlag("personal");
 
   const connected = useMemo(() => [...new Set(rows.flatMap((r) => [r.sourceName, r.targetName]))].sort((a, b) => a.localeCompare(b)), [rows]);
-  const inMode = useMemo(() => rows.filter((r) => visibleInMode(r.architectureState, mode)), [rows, mode]);
+  // Without one of its ends it does not exist yet, or no longer, whatever its own state says.
+  const inMode = useMemo(() => rows.filter((r) => [r.architectureState, ...r.endStates].every((state) => visibleInMode(state, mode))), [rows, mode]);
   const filtered = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inMode.filter((r) => {

@@ -226,12 +226,47 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       errors: [409, 415, 422],
     },
   },
+  "/api/data-objects/{id}/flow": {
+    post: {
+      tag: RESOURCES.flow.label,
+      summary: "Create a flow from the way of a data object",
+      description: "All or nothing. Adds one step for every interface that carries the data object, from its leading application to everyone who gets it, as a start to put in order. 422 when no interface carries it.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson({
+        type: "object",
+        properties: {
+          name: text("Unique name of the flow"),
+          description: { type: ["string", "null"] },
+          trigger: { type: ["string", "null"], description: "What starts it" },
+          owner: { type: ["string", "null"] },
+          state: text("Only the interfaces of this landscape; all by default", { enum: ["As-Is", "To-Be"] }),
+        },
+        required: ["name"],
+      }),
+      status: 201,
+      returns: asJson(ref("Flow")),
+      errors: [404, 409, 415, 422],
+    },
+  },
+  "/api/flows/{id}/order": {
+    post: {
+      tag: RESOURCES.flowStep.label,
+      summary: "Put the steps of a flow in order",
+      description: "All or nothing. Name every step of the flow exactly once; steps in the same inner list happen at the same time. Their positions become 1, 2, 3 and so on. 409 when these are not the steps the flow has.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson(object({ steps: { ...listOf({ ...listOf(uuid), minItems: 1 }), description: 'Ids of the steps, e.g. [["a"], ["b", "c"], ["d"]]' } })),
+      returns: asJson(listOf(ref("FlowStep"))),
+      errors: [404, 409, 415, 422],
+    },
+  },
   "/api/impact": {
     get: {
       tag: "Analysis",
       summary: "What is affected when something goes away",
       description:
-        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones.",
+        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones. `flows` names the flows that stop because one of their steps needs the start or an affected application.",
       role: "viewer",
       query: {
         applicationId: { ...uuid, description: "Start at this application" },
@@ -590,20 +625,25 @@ interface Property {
   field: Field;
   value: JsonSchema;
   nullable: boolean;
+  /** Has to be sent for a new record. */
+  required: boolean;
   default?: unknown;
   description?: string;
 }
 
 function propertiesOf(key: ResourceKey): Property[] {
-  const input = z.toJSONSchema(RESOURCES[key].schema, { io: "output" }).properties as Record<string, JsonSchema>;
+  const { properties: input, required: filled } = z.toJSONSchema(RESOURCES[key].schema, { io: "output" }) as { properties: Record<string, JsonSchema>; required: string[] };
   return fieldsOf(key).map((field) => {
     const reference = REFERENCES[key]?.find((r) => r.field === field.name);
     const description = field.readOnly ? READ_ONLY[field.name] : FIELD_DESCRIPTIONS[key][reference?.label ?? field.name];
+    const nullable = !field.column.notNull;
+    const fallback = input[field.name]?.default;
     return {
       field,
       value: valueSchema(field, input),
-      nullable: !field.column.notNull,
-      default: input[field.name]?.default,
+      nullable,
+      required: !nullable && fallback === undefined && filled.includes(field.name),
+      default: fallback,
       description: reference ? `${description} (id)` : description,
     };
   });
@@ -619,7 +659,7 @@ const describe = ({ value, nullable, description }: Property, more: JsonSchema =
 function recordSchemas(key: ResourceKey): Record<string, JsonSchema> {
   const all = propertiesOf(key);
   const input = all.filter(({ field }) => !field.readOnly);
-  const required = input.filter((p) => !p.nullable && p.default === undefined).map((p) => p.field.name);
+  const required = input.filter((p) => p.required).map((p) => p.field.name);
   const noun = nounOf(key);
   return {
     [schemaName(key)]: object(Object.fromEntries(all.map((p) => [p.field.name, describe(p, p.field.readOnly ? { readOnly: true } : {})])), `Stored ${noun}`),
@@ -834,7 +874,19 @@ const SCHEMAS: Record<string, JsonSchema> = {
     start: thing(["application", "asset", "technology"]),
     state: named(["As-Is", "To-Be"]),
     inState: { type: "boolean", description: "false when the application does not exist in this landscape, so nothing depends on it" },
-    total: { type: "integer" },
+    flows: {
+      ...listOf(
+        object({
+          id: uuid,
+          name: { type: "string" },
+          certain: { type: "boolean", description: "false when the step only may stop" },
+          step: object({ id: uuid, number: { type: "string", description: "`3`, or `3a` and `3b` for steps at the same time" }, name: { type: "string" } }, "The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start"),
+          application: object({ id: uuid, name: { type: "string" } }, "What the step needs: the start itself, or an application that is affected"),
+        }),
+      ),
+      description: "Flows that stop, those that stop for certain first",
+    },
+    total: { type: "integer", description: "Number of affected applications" },
     affected: listOf(
       object({
         id: uuid,

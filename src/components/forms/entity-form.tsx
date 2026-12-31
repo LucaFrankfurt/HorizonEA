@@ -42,7 +42,7 @@ export interface FieldDef {
   visible?: (values: Record<string, string>) => boolean;
 }
 
-type Values = Record<string, string>;
+export type Values = Record<string, string>;
 
 function toValues(fields: FieldDef[], initialObj?: object): Values {
   const initial = initialObj as Record<string, unknown> | undefined;
@@ -178,7 +178,8 @@ export function EntityFormDialog({
   trigger,
   title,
   description,
-  fields,
+  fields: given,
+  derive = (values) => values,
   endpoint,
   recordId,
   initial,
@@ -190,7 +191,10 @@ export function EntityFormDialog({
   trigger: React.ReactNode;
   title: string;
   description?: string;
-  fields: FieldDef[];
+  /** As a function when choices or help texts depend on other fields. The names of the fields are always the same. */
+  fields: FieldDef[] | ((values: Values) => FieldDef[]);
+  /** Fills in what follows from a change. Without `before`, the values are those of a record that has just been loaded. */
+  derive?: (values: Values, before?: Values) => Values;
   endpoint: string;
   recordId?: string;
   initial?: object;
@@ -203,7 +207,9 @@ export function EntityFormDialog({
   const refresh = useRefresh();
   const canEdit = useHasRole("editor");
   const [open, setOpen] = useState(false);
-  const [values, setValues] = useState<Values>(() => toValues(fields, initial));
+  const load = (record?: object) => derive(toValues(typeof given === "function" ? given({}) : given, record));
+  const [values, setValues] = useState<Values>(() => load(initial));
+  const fields = typeof given === "function" ? given(values) : given;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   /** The stored record the form started from; replaced when a conflict brings a newer one. */
@@ -215,7 +221,7 @@ export function EntityFormDialog({
   function onOpenChange(next: boolean) {
     if (next) {
       const latest = revisionOf(saved) > revisionOf(initial) ? saved : initial;
-      setValues(toValues(fields, latest));
+      setValues(load(latest));
       setBase(latest);
       setErrors({});
       setConflict(false);
@@ -225,8 +231,8 @@ export function EntityFormDialog({
 
   /** Someone else saved first: keep what was edited here, take over the rest, and point out fields both changed. */
   function rebase(current: Record<string, unknown>) {
-    const before = toValues(fields, base);
-    const theirs = toValues(fields, current);
+    const before = load(base);
+    const theirs = load(current);
     const edited = fields.filter((f) => values[f.name] !== before[f.name]);
     setValues({ ...theirs, ...Object.fromEntries(edited.map((f) => [f.name, values[f.name]])) });
     const label = (f: FieldDef) => f.options?.find((o) => o.value === theirs[f.name])?.label ?? theirs[f.name];
@@ -254,7 +260,7 @@ export function EntityFormDialog({
     setErrors({});
     try {
       const payload: Record<string, unknown> = { ...extra };
-      const stored = recordId ? toValues(fields, base) : undefined;
+      const stored = recordId ? load(base) : undefined;
       for (const f of fields) {
         // An update sends only what was changed here.
         if (stored && stored[f.name] === values[f.name] && (!f.visible || f.visible(values))) continue;
@@ -302,7 +308,7 @@ export function EntityFormDialog({
               fields={fields}
               values={values}
               errors={errors}
-              onChange={(name, value) => setValues((v) => ({ ...v, [name]: value }))}
+              onChange={(name, value) => setValues((v) => derive({ ...v, [name]: value }, v))}
             />
             {errors._ && <p className="mt-3 text-sm text-destructive">{errors._}</p>}
           </DialogBody>

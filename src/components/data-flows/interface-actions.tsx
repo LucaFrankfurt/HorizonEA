@@ -13,8 +13,10 @@ import { useRefresh } from "@/components/url-state";
 import { api, RequestError } from "@/lib/client-api";
 import type { Interface, InterfaceDataObject } from "@/lib/db/schema";
 import type { DataDirection } from "@/lib/domain";
+import { lostSteps } from "@/lib/flow-view";
 
-export function InterfaceHeaderActions({ iface, applications }: { iface: Interface; applications: Option[] }) {
+/** `steps`: how many steps of flows go over it. */
+export function InterfaceHeaderActions({ iface, applications, steps }: { iface: Interface; applications: Option[]; steps: number }) {
   return (
     <>
       <EntityFormDialog
@@ -34,7 +36,7 @@ export function InterfaceHeaderActions({ iface, applications }: { iface: Interfa
         url={`/api/interfaces/${iface.id}`}
         name={`interface "${iface.name}"`}
         redirectTo="/interfaces"
-        consequence="Its links to data objects are removed as well. The data objects and the two applications stay."
+        consequence={`Its links to data objects are removed as well.${lostSteps(steps, "over it")} The data objects and the two applications stay.`}
       />
     </>
   );
@@ -46,24 +48,18 @@ export interface Ends {
   target: string;
 }
 
-const linkFields = ({ source, target }: Ends): FieldDef[] => {
+const DIRECTION_HELP = "Think of the data, not of the call: who asks for something gets it from the other side";
+
+export function directionField({ source, target }: Ends, help = DIRECTION_HELP): FieldDef {
   const directions: Record<DataDirection, string> = {
     "Source to target": `${target} gets it from ${source}`,
     "Target to source": `${source} gets it from ${target}`,
     "Both ways": "Both send it and get it",
   };
-  return [
-    {
-      name: "direction",
-      label: "Which way does it go?",
-      type: "select",
-      options: Object.entries(directions).map(([value, label]) => ({ value, label })),
-      full: true,
-      help: "Think of the data, not of the call: who asks for something gets it from the other side",
-    },
-    { name: "notes", label: "Notes", full: true, placeholder: "e.g. only customers with an open order" },
-  ];
-};
+  return { name: "direction", label: "Which way does it go?", type: "select", options: Object.entries(directions).map(([value, label]) => ({ value, label })), full: true, help };
+}
+
+const linkFields = (ends: Ends): FieldDef[] => [directionField(ends), { name: "notes", label: "Notes", full: true, placeholder: "e.g. only customers with an open order" }];
 
 const NEW = "new";
 

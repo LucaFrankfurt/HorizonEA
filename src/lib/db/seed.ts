@@ -4,6 +4,7 @@ import * as s from "./schema";
 import { seedCapabilities, type SeedCapability } from "./seed-capabilities";
 import { seedCosts } from "./seed-costs";
 import { seedDataObjects } from "./seed-data-objects";
+import { seedFlows } from "./seed-flows";
 import { seedApplications, seedAssets, seedInitiatives, seedInterfaces, seedTechnologies } from "./seed-data";
 
 export async function seedDatabase(db: Database, options: { reset?: boolean } = {}) {
@@ -121,7 +122,12 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
         })),
       )
       .returning({ id: s.interfaces.id, name: s.interfaces.name });
-    const interfaceId = new Map(interfaceRows.map((i) => [i.name, i.id]));
+    const interfaceIds = new Map(interfaceRows.map((i) => [i.name, i.id]));
+    const iface = (name: string) => {
+      const id = interfaceIds.get(name);
+      if (!id) throw new Error(`Seed: unknown interface ${name}`);
+      return id;
+    };
 
     const objectRows = await tx
       .insert(s.dataObjects)
@@ -136,14 +142,18 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
         })),
       )
       .returning({ id: s.dataObjects.id });
-    const flows = seedDataObjects.flatMap((object, i) =>
-      object.interfaces.map(([name, direction, notes]) => {
-        const id = interfaceId.get(name);
-        if (!id) throw new Error(`Seed: unknown interface ${name}`);
-        return { interfaceId: id, dataObjectId: objectRows[i].id, direction, notes };
+    const carried = seedDataObjects.flatMap((object, i) => object.interfaces.map(([name, direction, notes]) => ({ interfaceId: iface(name), dataObjectId: objectRows[i].id, direction, notes })));
+    await tx.insert(s.interfaceDataObjects).values(carried);
+
+    const flowRows = await tx.insert(s.flows).values(seedFlows.map(({ name, description, trigger, owner }) => ({ name, description, trigger, owner }))).returning({ id: s.flows.id });
+    const objectId = new Map(seedDataObjects.map((object, i) => [object.name, objectRows[i].id]));
+    const steps = seedFlows.flatMap((flow, i) =>
+      flow.steps.map(({ name, position, over, in: inside, object, direction, notes }) => {
+        if (object && !objectId.has(object)) throw new Error(`Seed: unknown data object ${object}`);
+        return { flowId: flowRows[i].id, name, position, interfaceId: over && iface(over), applicationId: inside && app(inside), dataObjectId: object && objectId.get(object), direction, notes };
       }),
     );
-    await tx.insert(s.interfaceDataObjects).values(flows);
+    await tx.insert(s.flowSteps).values(steps);
 
     for (const init of seedInitiatives) {
       const [row] = await tx
@@ -200,6 +210,7 @@ export async function seedDatabase(db: Database, options: { reset?: boolean } = 
       assets: assetRows.length,
       interfaces: seedInterfaces.length,
       "data-objects": objectRows.length,
+      flows: flowRows.length,
       "application-costs": costs.length,
       capabilities: capabilityCount,
       initiatives: seedInitiatives.length,

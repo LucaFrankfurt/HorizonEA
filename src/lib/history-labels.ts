@@ -18,7 +18,7 @@ export const ACTION_META: Record<AuditAction, { label: string; tone: Tone }> = {
 
 /** Whether the address leads to an architecture record, which can be restored. Accounts, tokens, webhooks and connections cannot. */
 export const isInHistory = (url: string) =>
-  /^\/api\/(applications|technologies|assets|interfaces|data-objects|initiatives|capabilities|(application|interface|initiative)-[a-z-]+)\//.test(url);
+  /^\/api\/(applications|technologies|assets|interfaces|data-objects|flows|initiatives|capabilities|(application|interface|initiative|flow)-[a-z-]+)\//.test(url);
 
 export const SOURCE_LABELS: Record<string, string> = { ui: "web app", api: "REST API", mcp: "MCP", import: "import", connection: "connection", system: "system" };
 

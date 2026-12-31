@@ -145,6 +145,22 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     direction: "Which way the data goes. For a Synchronous API the source calls the target, but often gets the data from it",
     notes: "Purpose or scope",
   },
+  flow: {
+    name: "Unique name people use for it, e.g. Customer books an appointment",
+    description: "What it is for and how it ends",
+    trigger: "What starts it, e.g. A customer pays, or Every night at 2",
+    owner: "Responsible person or team",
+  },
+  flowStep: {
+    flow: "Flow the step belongs to",
+    name: "What happens, e.g. Send the confirmation",
+    position: "Order of the step, ascending. Steps with the same position happen at the same time. A new step without one comes after all others",
+    interface: "Interface the step goes over. Either this or application",
+    application: "Application the step happens in when nothing goes over an interface. Either this or interface",
+    dataObject: "What travels or is worked on in this step",
+    direction: "Which way the data goes over the interface in this step. For a Synchronous API the source calls the target, but often gets the data from it",
+    notes: "Conditions or exceptions",
+  },
 };
 
 const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
@@ -155,6 +171,7 @@ const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
   capability: "name or id",
   interface: "name or id",
   dataObject: "name or id",
+  flow: "name or id",
 };
 
 const isNullable = (schema: JsonSchema) => !!schema.anyOf?.some((option) => option.type === "null");
@@ -162,7 +179,7 @@ const isNullable = (schema: JsonSchema) => !!schema.anyOf?.some((option) => opti
 /** JSON Schema properties of a collection, with id references replaced by "name or id" fields. */
 function recordProperties(key: ResourceKey) {
   const { schema } = RESOURCES[key];
-  const source = z.toJSONSchema(schema, { io: "output" }).properties as Record<string, JsonSchema>;
+  const { properties: source, required: filled } = z.toJSONSchema(schema, { io: "output" }) as { properties: Record<string, JsonSchema>; required: string[] };
   const references = REFERENCES[key] ?? [];
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
@@ -177,7 +194,7 @@ function recordProperties(key: ResourceKey) {
       description += ` (${REFERENCE_HINT[reference.target]})`;
     }
     properties[name] = { ...property, description };
-    if (!isNullable(original) && original.default === undefined) required.push(name);
+    if (!isNullable(original) && original.default === undefined && filled.includes(field)) required.push(name);
   }
   return { properties, required };
 }

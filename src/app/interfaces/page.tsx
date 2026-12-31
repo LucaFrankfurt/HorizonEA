@@ -13,11 +13,12 @@ export const metadata: Metadata = { title: "Interfaces" };
 export default async function InterfacesPage() {
   const model = await loadModel();
   const { interfaces: evidence } = await loadComparison(model, await pagePrincipal());
-  const nameOf = new Map(model.applications.map((a) => [a.id, a.name]));
+  const applications = new Map(model.applications.map((a) => [a.id, a]));
   const carried = carriedObjects(model);
   const rows: InterfaceTableRow[] = model.interfaces.map((i) => {
     const { status, calls } = evidence.get(i.id)!;
-    return { ...i, sourceName: nameOf.get(i.sourceApplicationId)!, targetName: nameOf.get(i.targetApplicationId)!, objects: carried.get(i.id) ?? [], status, calls };
+    const [source, target] = [i.sourceApplicationId, i.targetApplicationId].map((id) => applications.get(id)!);
+    return { ...i, sourceName: source.name, targetName: target.name, endStates: [source.architectureState, target.architectureState], objects: carried.get(i.id) ?? [], status, calls };
   });
   return (
     <>

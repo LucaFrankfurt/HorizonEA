@@ -25,6 +25,8 @@ export function rowsOf(model: LoadedModel, key: ResourceKey): Row[] {
     applicationCost: model.applicationCosts,
     dataObject: model.dataObjects,
     interfaceDataObject: model.interfaceDataObjects,
+    flow: model.flows,
+    flowStep: model.flowSteps,
   };
   return rows[key] as Row[];
 }

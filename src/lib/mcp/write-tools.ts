@@ -28,6 +28,8 @@ const CREATE: Record<ResourceKey, string> = {
   applicationCost: "Adds a yearly run cost line to an application.",
   dataObject: "Adds a data object: business information such as Customer or Invoice, with its confidentiality.",
   interfaceDataObject: "Records that an interface carries a data object, and which way it goes.",
+  flow: "Adds a flow: something that runs from beginning to end over several interfaces, e.g. Customer books an appointment. Add its steps with create_flow_step.",
+  flowStep: "Adds a step to a flow: over an interface, or inside one application. Without a position it comes after all others; steps with the same position happen at the same time. A call and its answer are two steps over the same interface.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -46,6 +48,8 @@ const RECORD: Record<ResourceKey, string> = {
   applicationCost: "Id of the cost line, returned by get_application",
   dataObject: "Name or id of the data object to update",
   interfaceDataObject: "Id of the link, returned by get_interface",
+  flow: "Name or id of the flow to update",
+  flowStep: "Id of the step, returned by get_flow; its name works when it is unique",
 };
 
 // Built once: the schemas are the same for every request.
@@ -96,7 +100,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Delete record",
       description:
-        "Deletes one record permanently. Links, interfaces, initiative items and phases that belong to it are deleted with it, and so is what belongs to those, such as the links between an interface and its data objects. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
+        "Deletes one record permanently. Links, interfaces, steps of flows, initiative items and phases that belong to it are deleted with it, and so is what belongs to those, such as the links between an interface and its data objects. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
       inputSchema: z.strictObject({
         collection: z.enum(SLUGS).describe("Collection the record belongs to"),
         record: z.string().min(1).describe("Name or id; links and initiative items need the id"),
@@ -132,7 +136,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Import records",
       description:
-        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
+        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom; steps of flows: flow, name, and interface or application), so repeating an import changes nothing. Number the steps of flows here: only create_flow_step puts one without a position at the end. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
       inputSchema: z.strictObject({
         data: z
           .strictObject(Object.fromEntries(SLUGS.map((slug) => [slug, z.array(z.record(z.string(), z.unknown())).optional()])))
@@ -154,10 +158,11 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
   );
 }
 
-/** The name, or both ends of a link or initiative item, which have no name of their own. */
+/** The name, or both ends of a link or initiative item, which have no name of their own. A step says little without its flow. */
 function describeRecord(m: LoadedModel, key: ResourceKey, row: Row) {
-  if (row.name) return labelOf(key, row);
+  if (row.name && key !== "flowStep") return labelOf(key, row);
   const v = recordView(m, key, row);
+  if (key === "flowStep") return `${v.flow}: ${row.name}`;
   const from = v.application ?? v.interface ?? v.sourceApplication ?? v.sourceTechnology;
   const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.dataObject ?? v.targetApplication ?? v.targetTechnology;
   // An application can run on the same asset in several environments.

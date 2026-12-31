@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VIEW_MODES, visibleInMode } from "@/lib/delta";
 import type { ArchitectureState } from "@/lib/domain";
-import { impactInView, type AffectedApplication, type ImpactStep, type Landscape } from "@/lib/impact";
+import { flowsInView, impactInView, type Impact, type ImpactStep, type Landscape } from "@/lib/impact";
 
 /** Rows shown before "Show all". */
 const PREVIEW = 8;
@@ -53,6 +53,19 @@ function Path({ steps }: { steps: ImpactStep[] }) {
   );
 }
 
+/** The first rows of a list, and the button for the others. */
+function usePreview<T>(rows: T[], noun: string) {
+  const [all, setAll] = useState(false);
+  const button = rows.length > PREVIEW && (
+    <Button variant="outline" size="sm" className="w-fit" aria-expanded={all} onClick={() => setAll(!all)}>
+      {all ? "Show fewer" : `Show all ${rows.length} ${noun}`}
+    </Button>
+  );
+  return [all ? rows : rows.slice(0, PREVIEW), button] as const;
+}
+
+const HEADING = "mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground";
+
 /** Answers "what breaks if this goes away?" for the landscape chosen in the header. */
 export function ImpactCard({
   noun,
@@ -61,15 +74,16 @@ export function ImpactCard({
   className,
 }: {
   noun: string;
-  impact: Record<Landscape, AffectedApplication[]>;
+  impact: Record<Landscape, Impact>;
   /** Architecture state of an application; technologies and assets have none. */
   state?: ArchitectureState;
   className?: string;
 }) {
   const { mode } = useViewMode();
-  const [all, setAll] = useState(false);
-  const rows = impactInView(mode, (landscape) => impact[landscape]);
-  const shown = all ? rows : rows.slice(0, PREVIEW);
+  const rows = impactInView(mode, (landscape) => impact[landscape].affected);
+  const flows = flowsInView(mode, (landscape) => impact[landscape].flows);
+  const [shown, moreRows] = usePreview(rows, "applications");
+  const [shownFlows, moreFlows] = usePreview(flows, "flows");
   const critical = rows.filter((row) => row.criticality === "Tier 1").length;
   const distances = [...new Set(shown.map((row) => row.distance))];
 
@@ -90,7 +104,7 @@ export function ImpactCard({
         )}
         {distances.map((distance) => (
           <div key={distance}>
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{stepsAway(distance)}</p>
+            <p className={HEADING}>{stepsAway(distance)}</p>
             <ul className="divide-y rounded-lg border">
               {shown
                 .filter((row) => row.distance === distance)
@@ -113,11 +127,32 @@ export function ImpactCard({
             </ul>
           </div>
         ))}
-        {rows.length > PREVIEW && (
-          <Button variant="outline" size="sm" className="w-fit" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `Show all ${rows.length}`}
-          </Button>
+        {moreRows}
+        {flows.length > 0 && (
+          <div>
+            <p className={HEADING}>Flows that stop</p>
+            <ul className="divide-y rounded-lg border">
+              {shownFlows.map(({ id, name, certain, step, application, state }) => (
+                <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                  <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+                    <Link href={`/flows/${id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
+                      {name}
+                    </Link>
+                    <span className="text-xs text-muted-foreground">
+                      {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
+                      {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    {!certain && <PossibleBadge />}
+                    {mode === "delta" && <StateBadge value={state} />}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
+        {moreFlows}
       </CardContent>
     </Card>
   );

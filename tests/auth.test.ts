@@ -527,7 +527,7 @@ describe("every way in", () => {
       for (const [route, method] of [[slug, "POST"], [`${slug}/[id]`, "PATCH"], [`${slug}/[id]`, "PUT"], [`${slug}/[id]`, "DELETE"]]) assert.equal(await allowed(route, method), "editor admin", `${method} ${route}`);
     }
     for (const route of ["dashboard", "export", "export/[resource]", "impact", "search", "audit", "views", "jobs/eol-digest", "openapi.json", "initiatives/[id]/complete"]) assert.equal(await allowed(route, "GET"), "viewer editor admin", route);
-    for (const [route, method] of [["import", "POST"], ["audit/[id]/restore", "POST"], ["views", "POST"], ["views/[id]", "DELETE"], ["jobs/eol-digest", "POST"], ["technologies/eol-lookup", "PATCH"], ["initiatives/[id]/complete", "POST"]]) {
+    for (const [route, method] of [["import", "POST"], ["audit/[id]/restore", "POST"], ["views", "POST"], ["views/[id]", "DELETE"], ["jobs/eol-digest", "POST"], ["technologies/eol-lookup", "PATCH"], ["initiatives/[id]/complete", "POST"], ["flows/[id]/order", "POST"], ["data-objects/[id]/flow", "POST"]]) {
       assert.equal(await allowed(route, method), "editor admin", `${method} ${route}`);
     }
     for (const [route, method] of [["webhooks", "GET"], ["webhooks", "POST"], ["webhooks/[id]", "PATCH"], ["webhooks/[id]", "DELETE"], ["webhooks/[id]/deliveries", "GET"], ["webhooks/[id]/secret", "POST"], ["webhooks/[id]/test", "POST"]]) {

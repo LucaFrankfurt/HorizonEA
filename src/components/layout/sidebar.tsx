@@ -26,10 +26,10 @@ import { ThemeToggle } from "./theme";
 import { UserMenu, type SignedInUser } from "./user-menu";
 import { ViewModeSwitcher } from "./view-mode";
 
-export const NAV: { href: string; label: string; icon: LucideIcon; /** Another address that belongs to it. */ also?: string }[] = [
+export const NAV: { href: string; label: string; icon: LucideIcon; /** Other addresses that belong to it. */ also?: string[] }[] = [
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/applications", label: "Applications", icon: AppWindow },
-  { href: "/interfaces", label: "Data flows", icon: Waypoints, also: "/data-objects" },
+  { href: "/interfaces", label: "Data flows", icon: Waypoints, also: ["/data-objects", "/flows"] },
   { href: "/technologies", label: "Technologies & EOL", icon: Cpu },
   { href: "/assets", label: "IT Assets", icon: Server },
   { href: "/capabilities", label: "Capabilities", icon: Blocks },
@@ -48,7 +48,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <nav className="flex flex-col gap-0.5 p-3">
       {NAV.map((item) => {
-        const active = isActive(pathname, item.href) || (!!item.also && isActive(pathname, item.also));
+        const active = [item.href, ...(item.also ?? [])].some((href) => isActive(pathname, href));
         return (
           <Link
             key={item.href}

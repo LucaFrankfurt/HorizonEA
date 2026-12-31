@@ -578,6 +578,50 @@ export const connectionItems = pgTable(
   (t) => [uniqueIndex("connection_items_external_uq").on(t.connectionId, t.externalId), index("connection_items_record_idx").on(t.recordId)],
 );
 
+/** An end-to-end flow people know by name, e.g. "Customer books an appointment". Its steps go over interfaces that are documented anyway. */
+export const flows = pgTable(
+  "flows",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    description: text("description"),
+    /** What starts it, e.g. "A customer pays" or "Every night at 2". */
+    trigger: text("trigger"),
+    owner: text("owner"),
+    ...recordColumns,
+  },
+  (t) => [uniqueIndex("flows_name_uq").on(t.name)],
+);
+
+/** One step of a flow: over an interface, or inside one application. */
+export const flowSteps = pgTable(
+  "flow_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    flowId: uuid("flow_id")
+      .notNull()
+      .references(() => flows.id, { onDelete: "cascade" }),
+    /** What happens, e.g. "Send the confirmation". */
+    name: text("name").notNull(),
+    /** Steps with the same position happen at the same time. */
+    position: integer("position").notNull().default(0),
+    interfaceId: uuid("interface_id").references(() => interfaces.id, { onDelete: "cascade" }),
+    /** Instead of an interface: the application in which the step happens. */
+    applicationId: uuid("application_id").references(() => applications.id, { onDelete: "cascade" }),
+    dataObjectId: uuid("data_object_id").references(() => dataObjects.id, { onDelete: "set null" }),
+    /** Which way the data goes over the interface in this step. */
+    direction: dataDirectionEnum("direction").notNull().default("Source to target"),
+    notes: text("notes"),
+    ...recordColumns,
+  },
+  (t) => [
+    index("flow_steps_flow_idx").on(t.flowId, t.position),
+    index("flow_steps_interface_idx").on(t.interfaceId),
+    index("flow_steps_application_idx").on(t.applicationId),
+    index("flow_steps_object_idx").on(t.dataObjectId),
+  ],
+);
+
 /**
  * Calls a connection has seen or found configured: from an item that calls (an
  * application, a service in the traces) to the item that stands for the host.
@@ -676,3 +720,5 @@ export type ConnectionLink = typeof connectionLinks.$inferSelect;
 export type ConnectionFlow = typeof connectionFlows.$inferSelect;
 export type DataObject = typeof dataObjects.$inferSelect;
 export type InterfaceDataObject = typeof interfaceDataObjects.$inferSelect;
+export type Flow = typeof flows.$inferSelect;
+export type FlowStep = typeof flowSteps.$inferSelect;

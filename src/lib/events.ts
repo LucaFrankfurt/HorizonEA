@@ -13,7 +13,7 @@ export interface RecordChange {
    */
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
-  /** Applications the change is about although the record does not name them: both ends of the interface whose data object was linked or unlinked. */
+  /** Applications the change is about although the record does not name them: both ends of the interface whose data object was linked or unlinked, and what a step of a flow goes through. */
   applicationIds?: string[];
 }
 

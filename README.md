@@ -25,7 +25,7 @@
 - [npm scripts](#npm-scripts)
 - [Domain model](#domain-model)
 - [How risk, EOL and delta are calculated](#how-risk-eol-and-delta-are-calculated)
-- [Data flows](#data-flows): which data goes where, where it runs, what was really seen
+- [Data flows](#data-flows): which data goes where, where it runs, what was really seen, and [flows](#flows) from beginning to end
 - [Planning tools](#planning-tools): EOL dates, impact, completing an initiative, capabilities, run costs
 - [Change history and webhooks](#change-history-and-webhooks)
 - [Connections](#connections) to Coolify, GitHub and Grafana
@@ -43,7 +43,7 @@
 | **As-Is / To-Be / Delta switcher** | Global toggle in the header. Tables, interface lists, the capability map and the landscape map show the current state, the target state, or a diff that highlights systems and interfaces being **introduced**, **modified** or **decommissioned**. |
 | **Search and views** | **Ctrl/Cmd+K** finds records of every type and runs frequent commands. Filters, sorting and the architecture state are part of the address: send a link, or save the view under a name for everyone. |
 | **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, [where it runs](#where-an-application-runs), interfaces (inbound/outbound) with their data, impact, capabilities, run costs, related initiatives and change history – all editable in place. |
-| **Data flows** | Interfaces and the data objects they carry, with classification, personal data and leading application: who has which data, what goes to a SaaS, how an interface runs in each environment, and whether its calls [really happen](#data-flows). |
+| **Data flows** | Interfaces and the data objects they carry, with classification, personal data and leading application: who has which data, what goes to a SaaS, how an interface runs in each environment, and whether its calls [really happen](#data-flows). Drawn as [flows](#flows): the way of a data object from left to right, and named flows such as *Goods to the customer* step by step. |
 | **Technologies & EOL** | Technology catalog with vendor lifecycle dates and standardization status (*Approved → Containment → Sunset → Prohibited*), plus a **Gantt-style lifecycle timeline** for technologies, applications and assets with warning thresholds (amber within 6 months, red past EOL, hatched extended support / use past end of support). Dates can be [looked up at endoflife.date](#eol-dates). |
 | **IT Assets** | Servers, clusters, cloud accounts, network & storage – with environment, location, OS/platform (linked to the catalog, so assets inherit OS EOL risk) and hardware end of support. |
 | **Landscape map** | Three views. **Applications**: who depends on whom, with filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers and [impact](#impact-analysis) highlighting. **Logical**: [which data](#data-flows) goes where, coloured by classification. **Physical**: the servers of an environment, what runs on them, public addresses and services outside. Each with automatic layout and a details panel. |
@@ -53,7 +53,7 @@
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. Grafana tells who really calls whom. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 54 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 60 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -307,6 +307,10 @@ erDiagram
     APPLICATION |o--o{ INTERFACE : "passes on"
     INTERFACE   ||--o{ INTERFACE_DATA_OBJECT : carries
     DATA_OBJECT ||--o{ INTERFACE_DATA_OBJECT : "carried by"
+    FLOW        ||--o{ FLOW_STEP : "consists of"
+    INTERFACE   |o--o{ FLOW_STEP : "goes over"
+    APPLICATION |o--o{ FLOW_STEP : "happens in"
+    DATA_OBJECT |o--o{ FLOW_STEP : "is about"
     APPLICATION |o--o{ DATA_OBJECT : "leading for"
     APPLICATION ||--o{ APPLICATION_TECHNOLOGY : uses
     TECHNOLOGY  ||--o{ APPLICATION_TECHNOLOGY : "used by"
@@ -378,6 +382,21 @@ erDiagram
         uuid id
         enum direction
         text notes
+    }
+    FLOW {
+        uuid id
+        text name
+        text trigger
+        text owner
+    }
+    FLOW_STEP {
+        uuid id
+        text name
+        int position
+        uuid interface_id
+        uuid application_id
+        uuid data_object_id
+        enum direction
     }
     APPLICATION_ASSET {
         uuid id
@@ -490,7 +509,7 @@ An interface is entered once and shown in three ways:
 | **Physical** | On which server, under which address and through which proxy does it run, in each environment? | Worked out from a [connection to Coolify](#connections) and from the IT assets linked to the applications |
 | **Observed** | Does the call really happen? Which calls has nobody documented? | Worked out from traces in Grafana and, if you want, from addresses that are set in Coolify |
 
-The page of an interface shows all three together. **Data flows** in the navigation lists interfaces and data objects, and the **Landscape map** has a view of its own for the first two.
+The page of an interface shows all three together. **Data flows** in the navigation lists interfaces and data objects and draws [flows](#flows), and the **Landscape map** has a view of its own for the first two.
 
 | Logical | Physical |
 | --- | --- |
@@ -509,7 +528,31 @@ Most of it is worked out. What only people know is entered once:
 
 Many at once: import the CSV files `data-objects` (`name,classification,personalData,leadingApplication,owner`) and `interface-data-objects` (`interface,dataObject,direction`).
 
-The page of a data object lists who has it, services outside first. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http`, `ftp` or *MQTT without TLS*, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
+The page of a data object lists who has it, services outside first. In each architecture state only the interfaces count whose two applications exist there, as in the flows and on the map. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http`, `ftp` or *MQTT without TLS*, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
+
+### Flows
+
+A list says what there is, but not how one thing leads to the next. **Data flows → Flows** shows that in two ways:
+
+| | What it shows | What you enter |
+| --- | --- | --- |
+| **The way of a data object** | From left to right: where it comes from, which applications it goes through, and who gets it at the end. The page of the data object shows it as well | Nothing. It is drawn from the interfaces that carry it |
+| **A named flow**, such as *Customer books an appointment* | From top to bottom: what happens step by step between the applications, over several interfaces and data objects | The steps, once |
+
+![A named flow: its steps between the applications](docs/screenshots/flow.jpg)
+
+A named flow has a name people use, something that starts it, somebody who answers for it, and steps. A step goes over an interface you have documented, or happens inside one application:
+
+- What counts is the way of the data in this step. A call and its answer are two steps over the same interface.
+- Steps can happen at the same time.
+- **Make a flow from this** on the page of a data object creates a draft with one step for each connection. Put the steps in order and take out what does not belong there.
+- Protocol, servers and addresses stay with the interface. Change them there, and every flow is right.
+
+There is one flow for *As-Is* and *To-Be*. Steps that do not exist in the chosen state are named instead of drawn. For a planned change, add the step over the new interface and let it start *at the same time* as the one it replaces, with the same data object or the same name, as *Invoice to payment* in the demo data does. The delta view then shows both and says that one replaces the other. When the initiative is [completed](#completing-an-initiative), the old step goes.
+
+A flow also says how confidential its data is, whether it is about people, which services outside get it, and for each step whether [its calls were seen](#what-was-seen). Interfaces and applications name the flows that go through them, and the [impact analysis](#impact-analysis) names those that stop.
+
+Many at once: import the CSV files `flows` (`name,trigger,owner,description`) and `flow-steps` (`flow,name,position,interface,application,dataObject,direction`). Steps with the same `position` happen at the same time; fill in either `interface` or `application`.
 
 ### Where an application runs
 
@@ -567,13 +610,15 @@ Bidirectional interfaces make both sides depend on each other. Besides its inter
 | An application in front of it, such as a CDN | yes if every place in production is reached through it, otherwise *possibly* |
 | A message broker or gateway that passes an interface on | like the interface: whoever depends on it |
 
+**Flows that stop** names the [flows](#flows) with a step that needs what goes away, or an application that is affected by it, and says which step that is. When the application only *possibly* is affected, so is the flow. The REST answer and `analyze_impact` have them as `flows`.
+
 The environment is the one entered for the application on that asset, or else that of the asset. For a link that a connection has added, it is the one in which the application was found there. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
 
 ### Completing an initiative
 
 **Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. The same goes for the places where the applications run: links to IT assets that are only planned become current, and those that were to go, or belong to a retired application, are removed. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why.
 
-When the initiative names a replacement, it also takes over what the old application did for others: as the leading application of a data object, passing interfaces on, or standing in front of another application. Data objects that only a removed interface carried move to the interface that takes its place. When there is none yet, the removal is not ticked and names the data that would be lost. A completed initiative offers **Update landscape** while something is still missing.
+When the initiative names a replacement, it also takes over what the old application did for others: as the leading application of a data object, passing interfaces on, or standing in front of another application. Data objects that only a removed interface carried move to the interface that takes its place. When there is none yet, the removal is not ticked and names the data that would be lost. The same goes for the steps of [flows](#flows): they go over the interface that takes the place of the old one, turned round where that one points the other way, and what happened inside the old application happens in the new one. A planned step with the same name (apart from that of the replaced application), or at the same place with the same data object, stands in for one old step: that one is removed, and the text says which. When nothing takes over, the removal names the flows that lose a step. A completed initiative offers **Update landscape** while something is still missing.
 
 ### Capabilities
 
@@ -594,9 +639,9 @@ Add cost lines in the **Run costs** card of an application, or import them as CS
 
 Changes made in the app, through the REST API, MCP and imports are recorded in the same transaction as the change itself. The log survives "Clear all data". Loading demo data, clearing and replace imports appear as one entry each and cannot be undone from the history; import a JSON snapshot for that.
 
-`GET /api/audit` returns `{ "entries": […], "total": 12, "nextCursor": 345 }`, newest first. Filters: `collection`, `record` (id; without `collection` it includes the links, interfaces, items, phases and costs of the record), `change`, `person`, `action`, `q` (record name), `from` / `to` (UTC, inclusive), `cascaded=false` (leaves out consequences of another change). Paging: `limit` (up to 200) and `cursor` (the `nextCursor` of the previous page).
+`GET /api/audit` returns `{ "entries": […], "total": 12, "nextCursor": 345 }`, newest first. Filters: `collection`, `record` (id; without `collection` it includes the links, interfaces, steps of flows, items, phases and costs of the record), `change`, `person`, `action`, `q` (record name), `from` / `to` (UTC, inclusive), `cascaded=false` (leaves out consequences of another change). Paging: `limit` (up to 200) and `cursor` (the `nextCursor` of the previous page).
 
-**Restore** brings a deleted record back under its old id, with everything that was deleted because of it, and links again what was unlinked. That covers all levels: an application comes back with its interfaces and their links to data objects. If the name has been taken in the meantime, rename the other record first. Links to records that no longer exist are left out and listed.
+**Restore** brings a deleted record back under its old id, with everything that was deleted because of it, and links again what was unlinked. That covers all levels: an application comes back with its interfaces, their links to data objects and the steps of flows that go over them. A step gets its old place in the flow back; another one that has it by now moves on. If the name has been taken in the meantime, rename the other record first. Links to records that no longer exist are left out and listed.
 
 ### Webhooks
 
@@ -698,7 +743,7 @@ Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the
 - **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks, connections or the change history; use `pg_dump` for those.
 - **CSV per collection** (`GET /api/export/:collection?format=csv`): one row per record with `id` columns **and** readable reference columns, e.g. `sourceApplicationId, sourceApplication`.
 - **Import** (`POST /api/import`, or the Import / Export page), up to 20 MB as a file or JSON body:
-  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; application and IT asset: also the environment, where an empty cell means that of the IT asset, and a file without that column means the only link between the two; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
+  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; application and IT asset: also the environment, where an empty cell means that of the IT asset, and a file without that column means the only link between the two; run costs: application, category and start; steps of flows: flow, name, and the interface or application, which can be left out when only one step has that name). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
   - `replace` – deletes all data first, then imports; a snapshot is restored including its created and updated times. Needs the role `admin`, `ALLOW_REPLACE_IMPORT` and `confirmDelete=<number of records that get deleted>`. A dry run reports this number as `deletes`; the page asks for confirmation.
   - References may be given as ids **or** readable names (`sourceApplication=SAP ECC 6.0`, `technology=PostgreSQL 17`); enum values are matched case-insensitively (`tier1`, `on premises`); dates accept `YYYY-MM-DD` and `DD.MM.YYYY`.
   - **All-or-nothing**: if any row has a problem nothing is written and the response (HTTP 422) lists every problem per row. CSV rows are numbered as in a spreadsheet, with the header in row 1. Use `dryRun=true` to validate only: it finds everything the import would run into.
@@ -741,7 +786,9 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Application ↔ capability | `GET/POST /api/application-capabilities` · `…/:id` |
 | Run costs | `GET/POST /api/application-costs` · `…/:id` |
 | Data objects | `GET/POST /api/data-objects` · `…/:id` |
-| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) |
+| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) · `POST /api/data-objects/:id/flow` (makes a flow from the way of a data object) |
+| Flows | `GET/POST /api/flows` · `…/:id` · `POST …/:id/order` (puts all steps in order, all or nothing) |
+| Steps of flows | `GET/POST /api/flow-steps` (without `position`, a new step comes last) · `…/:id` |
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
@@ -835,9 +882,9 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Tools | |
 | --- | --- |
 | Overview and analysis | `get_portfolio_summary`, `search`, `get_eol_report`, `get_risk_report`, `compare_states`, `analyze_impact` |
-| Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_data_objects`, `list_capabilities`, `list_initiatives` |
-| Details | `get_application`, `get_technology`, `get_asset`, `get_interface`, `get_initiative` |
-| Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `data_object`, `interface_data_object`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
+| Lists | `list_applications`, `list_technologies`, `list_assets`, `list_interfaces`, `list_data_objects`, `list_flows`, `list_capabilities`, `list_initiatives` |
+| Details | `get_application`, `get_technology`, `get_asset`, `get_interface`, `get_flow`, `get_initiative` |
+| Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `data_object`, `interface_data_object`, `flow`, `flow_step`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
 | Connections (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`), `compare_data_flows`, `decide_data_flows`. Access tokens can only be entered in the app |
 
@@ -888,6 +935,7 @@ Leave out `--read-only` for write access. Like the app, the script applies pendi
 │       ├── changes.ts, audit.ts, webhooks.ts   the one write path, its history and its events
 │       ├── risk.ts, delta.ts   risk / EOL engine and As-Is / To-Be logic (pure, unit tested)
 │       ├── data-flows.ts, runtime.ts, observed.ts   logical, physical and observed view (pure)
+│       ├── flows.ts            the way of a data object, and named flows with their steps (pure)
 │       ├── eol-plan.ts, impact.ts, costs.ts, capabilities.ts, completion.ts   planning tools (pure)
 │       ├── validation.ts       Zod schemas and cross-field rules
 │       └── import-export.ts    JSON / CSV import & export

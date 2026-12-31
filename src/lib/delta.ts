@@ -73,3 +73,8 @@ export function interfaceDelta(iface: Pick<Interface, "architectureState">): Del
   if (iface.architectureState === "As-Is") return "removed";
   return "unchanged";
 }
+
+/** What several interfaces make of a line: mixed changes modify it. */
+export function commonDelta(states: DeltaStatus[]): DeltaStatus {
+  return states.every((state) => state === states[0]) ? states[0] : "modified";
+}

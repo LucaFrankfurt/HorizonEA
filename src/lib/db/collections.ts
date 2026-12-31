@@ -11,6 +11,8 @@ const ALL_TABLES = [
   "data_objects",
   "interfaces",
   "interface_data_objects",
+  "flows",
+  "flow_steps",
   "application_technologies",
   "application_assets",
   "application_capabilities",

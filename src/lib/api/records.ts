@@ -1,7 +1,7 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, max, or } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
-import { applicationAssets, assets, capabilities, type ApplicationAsset } from "../db/schema";
+import { applicationAssets, assets, capabilities, flows, flowSteps, type ApplicationAsset } from "../db/schema";
 import type { Principal } from "../auth/principal";
 import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
@@ -114,6 +114,17 @@ async function withPlace(tx: Database, input: Row, before?: Row): Promise<Row> {
   return { ...input, environment };
 }
 
+/**
+ * The position after all steps of a flow. Worked out here and not by whoever adds
+ * a step: they may not know the latest ones. The flow stays locked, so that the
+ * next step comes after this one.
+ */
+async function endOfFlow(tx: Database, flowId: string): Promise<number> {
+  await tx.select({ id: flows.id }).from(flows).where(eq(flows.id, flowId)).for("update");
+  const [{ last }] = await tx.select({ last: max(flowSteps.position) }).from(flowSteps).where(eq(flowSteps.flowId, flowId));
+  return (last ?? 0) + 1;
+}
+
 export interface WriteOptions {
   /** Only write when the stored record has one of these revisions (`If-Match`). */
   revisions?: number[];
@@ -128,6 +139,7 @@ export const createRecord = (db: Database, key: ResourceKey, input: Row, by: Pri
 /** `createRecord` as one step of a larger change. */
 export async function createIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, input: Row): Promise<Row> {
   const data = validateRecord(RESOURCES[key], input);
+  if (key === "flowStep") data.position ??= await endOfFlow(tx, String(data.flowId));
   const [after] = (await tx.insert(table(key)).values(key === "applicationAsset" ? await withPlace(tx, data) : data).returning()) as Row[];
   changes.push({ action: "create", key, after });
   return after;

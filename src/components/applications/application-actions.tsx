@@ -6,8 +6,10 @@ import { EntityFormDialog, type Option } from "@/components/forms/entity-form";
 import { applicationFields, appTechFields, interfaceFields } from "@/components/forms/fields";
 import { Button } from "@/components/ui/button";
 import type { Application, Interface } from "@/lib/db/schema";
+import { lostSteps } from "@/lib/flow-view";
 
-export function ApplicationHeaderActions({ app, domains }: { app: Application; domains: string[] }) {
+/** `steps`: how many steps of flows happen in it or go over its interfaces. */
+export function ApplicationHeaderActions({ app, domains, steps }: { app: Application; domains: string[]; steps: number }) {
   return (
     <>
       <EntityFormDialog
@@ -27,7 +29,7 @@ export function ApplicationHeaderActions({ app, domains }: { app: Application; d
         url={`/api/applications/${app.id}`}
         name={app.name}
         redirectTo="/applications"
-        consequence="Its interfaces with their links to data objects, its links to technologies, IT assets and capabilities, its run costs and migration items are deleted as well. Data objects it leads, interfaces it passes on and deployments it stands in front of stay, but no longer name it."
+        consequence={`Its interfaces with their links to data objects, its links to technologies, IT assets and capabilities, its run costs and migration items are deleted as well.${lostSteps(steps, "through it")} Data objects it leads, interfaces it passes on and deployments it stands in front of stay, but no longer name it.`}
       />
     </>
   );

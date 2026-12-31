@@ -135,6 +135,13 @@ export function dataObjectFields(apps: Option[]): FieldDef[] {
   ];
 }
 
+export const flowFields: FieldDef[] = [
+  { name: "name", label: "Name", required: true, full: true, placeholder: "e.g. Customer books an appointment", help: "What happens from beginning to end, in the words of the business" },
+  { name: "trigger", label: "What starts it?", placeholder: "e.g. A customer pays, or Every night at 2" },
+  { name: "owner", label: "Owner", help: "Person or team that knows how it works" },
+  { name: "description", label: "Description", type: "textarea", placeholder: "e.g. what it is for and how it ends" },
+];
+
 export function initiativeFields(): FieldDef[] {
   return [
     { name: "name", label: "Name", required: true, full: true },

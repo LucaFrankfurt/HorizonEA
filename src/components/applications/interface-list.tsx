@@ -9,6 +9,7 @@ import { useViewMode } from "@/components/layout/view-mode";
 import type { CarriedObject } from "@/lib/data-flows";
 import { interfaceDelta, visibleInMode } from "@/lib/delta";
 import type { Interface } from "@/lib/db/schema";
+import { lostSteps } from "@/lib/flow-view";
 import { EditInterface } from "./application-actions";
 
 export interface InterfaceRow extends Interface {
@@ -17,6 +18,8 @@ export interface InterfaceRow extends Interface {
   viaName: string | null;
   outbound: boolean;
   objects: CarriedObject[];
+  /** How many steps of flows go over it. */
+  steps: number;
 }
 
 export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; applications: Option[] }) {
@@ -70,7 +73,7 @@ export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; ap
                     {mode === "delta" ? <DeltaBadge status={interfaceDelta(r)} /> : <StateBadge value={r.architectureState} />}
                     <span className="flex">
                       <EditInterface iface={r} applications={applications} />
-                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} consequence="Its links to data objects are deleted as well. The data objects stay." compact />
+                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} consequence={`Its links to data objects are deleted as well.${lostSteps(r.steps, "over it")} The data objects stay.`} compact />
                     </span>
                   </li>
                 ))}

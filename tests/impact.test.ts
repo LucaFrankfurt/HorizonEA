@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { NextRequest } from "next/server";
 import { INTEGRATION_PATTERNS, type ArchitectureState, type IntegrationPattern } from "../src/lib/domain";
-import { analyzeImpact, impactByLandscape, impactInView, withFoundEnvironments, type ImpactModel, type ImpactStart, type Landscape } from "../src/lib/impact";
+import { analyzeImpact, flowsInView, impactByLandscape, impactInView, withFoundEnvironments, type ImpactModel, type ImpactStart, type Landscape } from "../src/lib/impact";
 import type { Deployment } from "../src/lib/runtime";
 
 process.env.PGLITE_DATA_DIR = "memory://";
@@ -27,6 +27,14 @@ function landscape(links: Link[], overrides: Record<string, Partial<ImpactModel[
       architectureState: state ?? "Both",
     })),
   };
+}
+/** A flow whose steps are written as "A-B" for the interface between the two, "B>A" for the same one the other way round, or "A" for inside an application; `at` changes their place in the order. */
+function flow(model: ImpactModel, id: string, steps: string[], at = steps.map((_, i) => i + 1)): ImpactModel {
+  const added = steps.map((text, i) => {
+    const interfaceId = model.interfaces.find(({ name }) => name === (text.includes(">") ? text.split(">").reverse().join("-") : text))?.id ?? null;
+    return { id: `${id}${i}`, flowId: id, name: text, position: at[i], interfaceId, applicationId: interfaceId ? null : text, dataObjectId: null, direction: text.includes(">") ? ("Target to source" as const) : ("Source to target" as const), notes: null, revision: 1, createdAt: new Date(i), updatedAt: new Date(i) };
+  });
+  return { ...model, flows: [...(model.flows ?? []), { id, name: id }], flowSteps: [...(model.flowSteps ?? []), ...added] };
 }
 type Hosting = NonNullable<ImpactModel["applicationAssets"]>[number];
 const runs = (applicationId: string, assetId: string, more: Partial<Hosting> = {}): Hosting => ({ id: `${applicationId}@${assetId}`, applicationId, assetId, role: null, environment: null, entryApplicationId: null, architectureState: "Both", ...more });
@@ -100,7 +108,7 @@ describe("impact analysis", () => {
     assert.deepEqual(affected(model, app("O"), "To-Be"), [], "does not exist there");
 
     const both = impactByLandscape(model, app("A"));
-    const view = (mode: "as-is" | "to-be" | "delta") => impactInView(mode, (state) => both[state]).map((row) => `${row.name} ${row.state}`);
+    const view = (mode: "as-is" | "to-be" | "delta") => impactInView(mode, (state) => both[state].affected).map((row) => `${row.name} ${row.state}`);
     assert.deepEqual(view("as-is"), ["B As-Is", "D As-Is", "O As-Is"]);
     assert.deepEqual(view("to-be"), ["D To-Be", "N To-Be"]);
     assert.deepEqual(view("delta"), ["B As-Is", "D Both", "N To-Be", "O As-Is"]);
@@ -200,6 +208,56 @@ describe("impact analysis", () => {
     });
   });
 
+  describe("flows", () => {
+    /** "order 2 A-B: B" = the flow "order" stops at step 2, which is called A-B and needs B; a question mark for what is not certain. */
+    const stopped = (model: ImpactModel, start: ImpactStart, state: Landscape = "As-Is") => impactByLandscape(model, start)[state].flows.map((f) => `${f.name}${f.certain ? "" : "?"} ${f.step.number} ${f.step.name}: ${f.application.name}`);
+
+    it("stop when a step needs what goes away, or something it affects", () => {
+      // Shop calls Pay, Pay sends to Books through a broker, Books is read by Report.
+      let model = landscape([["Shop", "Pay"], ["Pay", "Books", "File Transfer", { via: "Hub" }], ["Books", "Report", "Database Integration"], ["Crm", "Mail"]], { Hub: {} });
+      model = flow(model, "order", ["Shop", "Shop-Pay", "Pay>Shop", "Pay-Books"], [1, 2, 2, 5]);
+      model = flow(model, "contact", ["Crm", "Crm-Mail"]);
+      assert.deepEqual(stopped(model, app("Pay")), ["order 2a Shop-Pay: Pay"], "the shop is affected as well, but this step says why");
+      assert.deepEqual(stopped(model, app("Hub")), ["order 3 Pay-Books: Hub"], "what passes it on is needed as well");
+      assert.deepEqual(stopped(model, app("Books")), ["order 3 Pay-Books: Books"], "without the receiver the step is pointless, although the sender goes on");
+      assert.deepEqual(stopped(model, app("Mail")), ["contact 2 Crm-Mail: Mail"]);
+      assert.deepEqual(stopped(model, app("Report")), ["order? 3 Pay-Books: Books"], "the owner of the database only may be affected");
+      assert.deepEqual(stopped(flow(landscape([["A", "B", "Event Streaming"]], { X: {} }), "f", ["A-B"]), app("X")), []);
+      const [hit] = impactByLandscape(model, app("Hub"))["As-Is"].flows;
+      assert.deepEqual(hit, { id: "order", name: "order", certain: true, step: { id: "order3", number: "3", name: "Pay-Books" }, application: { id: "Hub", name: "Hub" } });
+    });
+
+    it("name the step that is nearest to what goes away when none needs that itself", () => {
+      const model = flow(landscape([["B", "A"], ["C", "B"], ["D", "C"], ["C", "X"], ["B", "Y"]]), "f", ["D", "C-X", "B-Y", "B"]);
+      assert.deepEqual(stopped(model, app("A")), ["f 3 B-Y: B"]);
+    });
+
+    it("stop for certain when one of their steps does, and those come first", () => {
+      let model = landscape([["Owner", "Reader", "Database Integration"], ["Reader", "Next", "Event Streaming"], ["Next", "Last", "Event Streaming"], ["Owner", "Other", "Event Streaming"]]);
+      model = flow(model, "a-perhaps", ["Owner-Other"]);
+      model = flow(model, "b-both", ["Owner-Other", "Reader-Next"]);
+      model = flow(model, "c-further", ["Owner", "Last"]);
+      assert.deepEqual(stopped(model, app("Reader")), ["b-both 2 Reader-Next: Reader", "c-further 2 Last: Last", "a-perhaps? 1 Owner-Other: Owner"], "a certain step counts for more than a nearer one");
+    });
+
+    it("stop with an asset or a technology, through the applications there", () => {
+      const model = flow({ ...landscape([["C", "A"]], { B: {} }), assets: PROD_AND_DEV, applicationAssets: [runs("A", "prod"), runs("B", "dev")], applicationTechnologies: [{ id: "u", applicationId: "B", technologyId: "java", usage: null }] }, "f", ["B", "C-A"]);
+      assert.deepEqual(stopped(model, { type: "asset", id: "prod" }), ["f 2 C-A: A"]);
+      assert.deepEqual(stopped(model, { type: "asset", id: "dev" }), ["f? 1 B: B"]);
+      assert.deepEqual(stopped(model, { type: "technology", id: "java" }), ["f 1 B: B"]);
+      assert.deepEqual(stopped(model, { type: "technology", id: "unused" }), []);
+    });
+
+    it("are looked at in each landscape on its own", () => {
+      const model = flow(landscape([["Shop", "Old", "Event Streaming", { state: "As-Is" }], ["Shop", "New", "Event Streaming", { state: "To-Be" }], ["Shop", "Old2", "Event Streaming", { via: "Hub" }]], { New: { architectureState: "To-Be" }, Hub: { architectureState: "As-Is" } }), "f", ["Shop-Old", "Shop-New", "Shop-Old2"]);
+      assert.deepEqual([stopped(model, app("Old")), stopped(model, app("Old"), "To-Be")], [["f 1 Shop-Old: Old"], []]);
+      assert.deepEqual([stopped(model, app("New")), stopped(model, app("New"), "To-Be")], [[], ["f 1 Shop-New: New"]]);
+      assert.deepEqual([stopped(model, app("Hub")), stopped(model, app("Hub"), "To-Be")], [["f 2 Shop-Old2: Hub"], []], "an application that is not there any more cannot go away");
+      const view = (start: string, mode: "as-is" | "to-be" | "delta") => flowsInView(mode, (state) => impactByLandscape(model, app(start))[state].flows).map((f) => `${f.name} ${f.state}`);
+      assert.deepEqual([view("Shop", "delta"), view("Old", "delta"), view("New", "delta"), view("New", "as-is")], [["f Both"], ["f As-Is"], ["f To-Be"], []]);
+    });
+  });
+
   it("stays fast in a large landscape", () => {
     const links = Array.from({ length: 3000 }, (_, i): Link => [`n${i + 1}`, `n${i % 7 ? i : Math.floor(i / 7)}`]);
     const started = performance.now();
@@ -230,6 +288,14 @@ describe("impact analysis", () => {
       assert.equal(status, 200);
       assert.deepEqual([body.start, body.state, body.inState, body.total], [{ type: "application", id: await ids("applications", "Identity Provider"), name: "Identity Provider" }, "As-Is", true, 2]);
       assert.deepEqual(body.affected.map((a) => a.name), ["Customer Portal", "ServiceNow ITSM"], "whoever signs in through it");
+    });
+
+    it("names the flows that stop", async () => {
+      const { body } = await get(`applicationId=${await ids("applications", "Integration Hub (BizTalk)")}`);
+      const flows = body.flows as { name: string; certain: boolean; step: { number: string; name: string }; application: { name: string } }[];
+      assert.deepEqual(flows.map((f) => [f.name, f.certain, f.step.number, f.application.name]), [["Goods to the customer", true, "2", "Integration Hub (BizTalk)"], ["Invoice to payment", true, "2", "SAP ECC 6.0"], ["New employee starts", true, "3", "SAP ECC 6.0"]]);
+      const provider = await get(`applicationId=${await ids("applications", "Identity Provider")}&state=To-Be`);
+      assert.deepEqual((provider.body.flows as typeof flows).map((f) => [f.name, f.step.number, f.step.name, f.application.name]), [["Invoice to payment", "3", "Ask for the open invoices", "Customer Portal"]]);
     });
 
     it("analyses the landscape that is asked for", async () => {
