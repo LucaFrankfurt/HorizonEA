@@ -122,14 +122,16 @@ export function registerResources(server: McpServer, ctx: McpContext) {
 
 /**
  * Resources to report as updated after a change: the record itself (by id and by
- * name), the records it links to, the exports of its collection and the dashboard.
+ * name), the records it links to before and after, the applications that show it,
+ * the exports of its collection and the dashboard.
  * Effects further away, such as a new EOL date changing the risk of every
  * application, reach clients through the dashboard only.
  */
 function affectedUris(changes: RecordChange[]): Set<string> {
   const uris = new Set([DASHBOARD_URI]);
-  for (const { key, id, before, after } of changes) {
+  for (const { key, id, before, after, applicationIds = [] } of changes) {
     uris.add(exportUri(key));
+    for (const applicationId of applicationIds) uris.add(recordUri("application", applicationId));
     if (RECORD_RESOURCES.includes(key)) {
       uris.add(recordUri(key, id));
       for (const row of [before, after]) if (row) uris.add(recordUri(key, labelOf(key, row)));

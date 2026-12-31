@@ -10,8 +10,10 @@ process.env.MCP_READ_TOKEN = "read-only-token";
 
 const { getDb } = await import("../src/lib/db/client");
 const { handleMcpRequest } = await import("../src/lib/mcp/http");
-const { createRecord } = await import("../src/lib/api/records");
+const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { SYSTEM } = await import("../src/lib/auth/principal");
+const { onDataChange } = await import("../src/lib/events");
+const { notifyClients } = await import("../src/lib/mcp/resources");
 const { connectionFlows, connectionItems, connections } = await import("../src/lib/db/schema");
 import type { ResourceKey } from "../src/lib/api/resources";
 import type { ItemKind } from "../src/lib/connections/types";
@@ -108,5 +110,30 @@ describe("data flows for MCP clients", () => {
     ]);
     const hits = await call("search", { query: "customer" });
     assert.deepEqual(hits.items.map((h: { type: string; name: string }) => [h.type, h.name]), [["dataObject", "Customer"]]);
+  });
+
+  it("reports every application that shows a changed link or interface", async () => {
+    const db = await getDb();
+    const names = new Map(Object.entries(id).map(([name, value]) => [`horizon://applications/${value}`, name]));
+    let reported: string[] = [];
+    onDataChange("test", (change) => notifyClients(change, { listChanged: () => {}, updated: (uri) => names.has(uri) && reported.push(names.get(uri)!) }));
+    const after = async (work: Promise<unknown>) => {
+      reported = [];
+      const row = (await work) as { id: string };
+      return [String(row.id), reported.sort()] as const;
+    };
+    const [carried, onCreate] = await after(createRecord(db, "interfaceDataObject", { interfaceId: id["Invoice lookup"], dataObjectId: id.Customer }, SYSTEM));
+    assert.deepEqual(onCreate, ["Billing", "Shop"], "get_application lists the data objects of both ends");
+    assert.deepEqual((await after(updateRecord(db, "interfaceDataObject", carried, { interfaceId: id["Yearly archive"] }, SYSTEM)))[1], ["Archive", "Billing", "Shop"], "of the interface before and after");
+    assert.deepEqual((await after(deleteRecord(db, "interfaceDataObject", carried, SYSTEM)))[1], ["Archive", "Billing"]);
+
+    const [place, onPlace] = await after(createRecord(db, "applicationAsset", { applicationId: id.Shop, assetId: id["web-1"], entryApplicationId: id.CDN }, SYSTEM));
+    assert.deepEqual(onPlace, ["CDN", "Shop"]);
+    assert.deepEqual((await after(updateRecord(db, "applicationAsset", place, { entryApplicationId: id.Archive }, SYSTEM)))[1], ["Archive", "CDN", "Shop"], "what stood in front and what does now");
+    assert.deepEqual((await after(deleteRecord(db, "applicationAsset", place, SYSTEM)))[1], ["Archive", "Shop"]);
+
+    await updateRecord(db, "interface", id.Newsletter, { viaApplicationId: id.CDN }, SYSTEM);
+    assert.deepEqual((await after(updateRecord(db, "interface", id.Newsletter, { viaApplicationId: id.Archive }, SYSTEM)))[1], ["Archive", "CDN", "Mailing", "Shop"]);
+    assert.deepEqual((await after(updateRecord(db, "interface", id.Newsletter, { viaApplicationId: null }, SYSTEM)))[1], ["Archive", "Mailing", "Shop"]);
   });
 });
