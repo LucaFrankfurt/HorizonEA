@@ -96,7 +96,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Delete record",
       description:
-        "Deletes one record permanently. Links, interfaces, initiative items and phases that belong to it are deleted with it. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
+        "Deletes one record permanently. Links, interfaces, initiative items and phases that belong to it are deleted with it, and so is what belongs to those, such as the links between an interface and its data objects. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
       inputSchema: z.strictObject({
         collection: z.enum(SLUGS).describe("Collection the record belongs to"),
         record: z.string().min(1).describe("Name or id; links and initiative items need the id"),
@@ -108,7 +108,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
       const key = resourceBySlug(collection)!.key;
       const m = await model();
       const row = findRecord(m, key, record, { forWrite: true });
-      const { deleted, unlinked } = dependentsOf(m, key, String(row.id));
+      const { deleted, unlinked } = await dependentsOf(m, key, String(row.id));
       const describe = (groups: Partial<Record<ResourceKey, Row[]>>) =>
         Object.fromEntries(
           Object.entries(groups).map(([child, rows]) => [
@@ -158,7 +158,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
 function describeRecord(m: LoadedModel, key: ResourceKey, row: Row) {
   if (row.name) return labelOf(key, row);
   const v = recordView(m, key, row);
-  const from = v.application ?? v.sourceApplication ?? v.sourceTechnology;
-  const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.targetApplication ?? v.targetTechnology;
+  const from = v.application ?? v.interface ?? v.sourceApplication ?? v.sourceTechnology;
+  const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.dataObject ?? v.targetApplication ?? v.targetTechnology;
   return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}`;
 }

@@ -494,7 +494,7 @@ Changes made in the app, through the REST API, MCP and imports are recorded in t
 
 `GET /api/audit` returns `{ "entries": […], "total": 12, "nextCursor": 345 }`, newest first. Filters: `collection`, `record` (id; without `collection` it includes the links, interfaces, items, phases and costs of the record), `change`, `person`, `action`, `q` (record name), `from` / `to` (UTC, inclusive), `cascaded=false` (leaves out consequences of another change). Paging: `limit` (up to 200) and `cursor` (the `nextCursor` of the previous page).
 
-**Restore** brings a deleted record back under its old id, with everything that was deleted with it, and links again what was unlinked. If the name has been taken in the meantime, rename the other record first. Links to records that no longer exist are left out and listed.
+**Restore** brings a deleted record back under its old id, with everything that was deleted because of it, and links again what was unlinked. That covers all levels: an application comes back with its interfaces and their links to data objects. If the name has been taken in the meantime, rename the other record first. Links to records that no longer exist are left out and listed.
 
 ### Webhooks
 

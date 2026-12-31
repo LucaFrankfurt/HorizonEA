@@ -1,6 +1,7 @@
 import { and, count, desc, eq, getTableColumns, gt, gte, ilike, inArray, lt, lte, max, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { QueryBuilder, type PgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { findDependents, type Dependent } from "./api/dependents";
 import { ApiError } from "./api/errors";
 import { nounOf } from "./api/nouns";
 import { REFERENCES, RESOURCES, type ResourceKey } from "./api/resources";
@@ -183,20 +184,33 @@ const missingPartner = (key: ResourceKey, row: Row, known: Map<string, KnownReco
 async function present(db: Database, rows: AuditEntry[]): Promise<HistoryEntry[]> {
   if (!rows.length) return [];
   const keyOf = (entry: AuditEntry) => entry.collection as ResourceKey;
-  const changeIds = [...new Set(rows.map((entry) => entry.changeId))];
   const deleted = rows.filter((entry) => entry.action === "delete").map((entry) => entry.recordId!);
+  // One change can have several causes, each recorded right before its consequences.
+  const causes = db.$with("causes").as(
+    db
+      .select({
+        id: auditLog.id,
+        cascaded: auditLog.cascaded,
+        cause: sql<number>`max(${auditLog.id}) filter (where not ${auditLog.cascaded}) over (partition by ${auditLog.changeId} order by ${auditLog.id})`.as("cause"),
+      })
+      .from(auditLog)
+      .where(inArray(auditLog.changeId, [...new Set(rows.map((entry) => entry.changeId))])),
+  );
+  const ids = rows.map((entry) => entry.id);
   const [known, roots, linked, newest] = await Promise.all([
     lookUp(db, rows.flatMap((entry) => [entry.before, entry.after].flatMap((row) => (entry.collection && row ? [{ key: keyOf(entry), row }] : [])))),
     db
-      .selectDistinctOn([auditLog.changeId])
-      .from(auditLog)
-      .where(and(inArray(auditLog.changeId, changeIds), eq(auditLog.cascaded, false)))
-      .orderBy(auditLog.changeId, auditLog.id),
+      .with(causes)
+      .select({ id: causes.id, action: auditLog.action, collection: auditLog.collection, name: auditLog.recordName })
+      .from(causes)
+      .innerJoin(auditLog, eq(auditLog.id, causes.cause))
+      .where(and(inArray(causes.id, ids), eq(causes.cascaded, true))),
     db
-      .select({ changeId: auditLog.changeId, total: count() })
-      .from(auditLog)
-      .where(and(inArray(auditLog.changeId, changeIds), eq(auditLog.cascaded, true)))
-      .groupBy(auditLog.changeId),
+      .with(causes)
+      .select({ cause: causes.cause, total: count() })
+      .from(causes)
+      .where(and(inArray(causes.cause, ids), eq(causes.cascaded, true)))
+      .groupBy(causes.cause),
     deleted.length
       ? db
           .select({ id: max(auditLog.id) })
@@ -205,8 +219,8 @@ async function present(db: Database, rows: AuditEntry[]): Promise<HistoryEntry[]
           .groupBy(auditLog.recordId)
       : [],
   ]);
-  const rootOf = new Map(roots.map((entry) => [entry.changeId, entry]));
-  const linkedIn = new Map(linked.map((entry) => [entry.changeId, entry.total]));
+  const rootOf = new Map(roots.map((entry) => [entry.id, entry]));
+  const linkedTo = new Map(linked.map((entry) => [entry.cause, entry.total]));
   const latest = new Set(newest.map((entry) => entry.id));
 
   return rows.map((entry) => {
@@ -221,7 +235,7 @@ async function present(db: Database, rows: AuditEntry[]): Promise<HistoryEntry[]
     const nameOf = (value: unknown) => (value ? (known.get(String(value))?.name ?? null) : null);
     const exists = !!known.get(String(recordId))?.exists;
     const partner = action === "delete" && !exists && latest.has(id) ? missingPartner(key, row, known) : undefined;
-    const root = cascaded ? rootOf.get(changeId) : undefined;
+    const root = rootOf.get(id);
     return {
       ...common,
       collection: RESOURCES[key].slug,
@@ -230,8 +244,8 @@ async function present(db: Database, rows: AuditEntry[]): Promise<HistoryEntry[]
       fields: fieldChanges(key, before ?? undefined, after ?? undefined).map((change) =>
         references.has(change.field) ? { ...change, fromName: nameOf(change.from), toName: nameOf(change.to) } : change,
       ),
-      partOf: root?.collection ? { action: root.action as AuditAction, collection: RESOURCES[keyOf(root)].slug, name: root.recordName } : undefined,
-      linked: cascaded ? 0 : (linkedIn.get(changeId) ?? 0),
+      partOf: root?.collection ? { action: root.action as AuditAction, collection: RESOURCES[root.collection as ResourceKey].slug, name: root.name } : undefined,
+      linked: linkedTo.get(id) ?? 0,
       restorable: action === "delete" && !exists && latest.has(id) && !partner,
       needs: partner && inWords(partner.target, nameOf(row[partner.field])),
     };
@@ -273,9 +287,19 @@ async function isAtOrAbove(tx: Database, id: string, capability: string) {
   return false;
 }
 
+/** What the deletion of a record took along, as the change it was part of recorded it. */
+async function recordedDependents(tx: Database, { changeId }: AuditEntry, root: Dependent) {
+  const entries = await tx.select().from(auditLog).where(and(eq(auditLog.changeId, changeId), eq(auditLog.cascaded, true))).orderBy(auditLog.id);
+  return findDependents(root.key, String(root.row.id), (key, references) =>
+    entries.flatMap(({ collection, action, before }) =>
+      collection === key && references.some(({ field, ids, onDelete }) => (action === "delete") === (onDelete === "cascade") && ids.has(String(before![field]))) ? [before!] : [],
+    ),
+  );
+}
+
 /**
  * Brings back a deleted record under its old id, with everything that was
- * deleted together with it, and links again what the deletion had unlinked.
+ * deleted because of it, and links again what the deletion had unlinked.
  * Fails when the record itself cannot come back; linked records that cannot are
  * left out and reported.
  */
@@ -288,19 +312,17 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
     const root = { key: entry.collection as ResourceKey, row: entry.before };
     const rootId = String(entry.recordId);
 
-    const linked = entry.cascaded
-      ? []
-      : (await tx.select().from(auditLog).where(and(eq(auditLog.changeId, entry.changeId), eq(auditLog.cascaded, true))).orderBy(auditLog.id))
-          .map(({ collection, before, action }) => ({ key: collection as ResourceKey, row: before!, deleted: action === "delete" }))
-          .filter(({ key, row }) => REFERENCES[key]?.some((ref) => ref.target === root.key && row[ref.field] === rootId));
-    const known = await lookUp(tx, [root, ...linked]);
+    const { deleted, unlinked } = await recordedDependents(tx, entry, root);
+    const known = await lookUp(tx, [root, ...deleted, ...unlinked]);
     const name = titleOf(root.key, root.row, known);
     const report: RestoreReport = { record: { collection: RESOURCES[root.key].slug, id: rootId, name }, restored: {}, relinked: 0, leftOut: [] };
-    const leaveOut = (key: ResourceKey, id: unknown, title: string | null, reason: string) =>
+    const leaveOut = (key: ResourceKey, id: unknown, title: string | null, reason: string) => {
+      if (report.leftOut.some((record) => record.id === id)) return; // several records had a link to it
       report.leftOut.push({ collection: RESOURCES[key].slug, id: String(id), name: title, reason });
+    };
 
     /** Inserts a deleted record again, or says why that is impossible. */
-    async function bringBack({ key, row }: { key: ResourceKey; row: Row }, cascaded: boolean): Promise<string | undefined> {
+    async function bringBack({ key, row }: Dependent, cascaded: boolean): Promise<string | undefined> {
       if (known.get(String(row.id))?.exists) return "it exists again";
       const partner = missingPartner(key, row, known);
       if (partner) return `the ${inWords(partner.target, known.get(String(row[partner.field]))?.name)} no longer exists`;
@@ -327,27 +349,30 @@ export async function restoreRecord(db: Database, entryId: number, by: Principal
     const problem = newer ? "it was restored and deleted again later. Use the newest entry of its history" : await bringBack(root, false);
     if (problem) throw new ApiError(409, `The ${inWords(root.key, name)} cannot be restored: ${problem}.`);
 
-    for (const { key, row, deleted } of linked) {
-      if (deleted) {
-        const reason = await bringBack({ key, row }, true);
-        if (reason) leaveOut(key, row.id, titleOf(key, row, known), reason);
-        continue;
-      }
+    for (const record of deleted) {
+      const reason = await bringBack(record, true);
+      if (reason) leaveOut(record.key, record.row.id, titleOf(record.key, record.row, known), reason);
+    }
+    for (const { key, row, fields } of unlinked) {
       const { table } = RESOURCES[key];
-      const { field } = REFERENCES[key]!.find((ref) => ref.target === root.key && row[ref.field] === rootId)!;
       const [before] = (await tx.select().from(table).where(eq(table.id, row.id)).for("update")) as Row[];
-      const reason = !before
-        ? "it no longer exists"
-        : before[field]
-          ? `it has another ${fieldLabel(field).toLowerCase()} now`
-          : key === "capability" && (await isAtOrAbove(tx, String(row.id), rootId))
-            ? "it is above the restored capability now"
-            : null;
-      if (reason) {
-        leaveOut(key, row.id, titleOf(key, before ?? row, known), reason);
-        continue;
+      const links: Row = {};
+      for (const field of fields) {
+        const target = known.get(String(row[field]))!;
+        const reason = !before
+          ? "it no longer exists"
+          : !target.exists
+            ? `the ${inWords(target.key, target.name)} no longer exists`
+            : before[field]
+              ? `it has another ${fieldLabel(field).toLowerCase()} now`
+              : key === "capability" && (await isAtOrAbove(tx, String(row.id), String(row[field])))
+                ? "it is above the restored capability now"
+                : null;
+        if (reason) leaveOut(key, row.id, titleOf(key, before ?? row, known), reason);
+        else links[field] = row[field];
       }
-      const [after] = (await tx.update(table).set({ [field]: rootId }).where(eq(table.id, row.id)).returning()) as Row[];
+      if (!Object.keys(links).length) continue;
+      const [after] = (await tx.update(table).set(links).where(eq(table.id, row.id)).returning()) as Row[];
       changes.push({ action: "update", key, before, after, cascaded: true });
       report.relinked++;
     }

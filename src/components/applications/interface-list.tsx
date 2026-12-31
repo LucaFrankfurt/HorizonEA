@@ -56,7 +56,7 @@ export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; ap
                     {mode === "delta" ? <DeltaBadge status={interfaceDelta(r)} /> : <StateBadge value={r.architectureState} />}
                     <span className="flex">
                       <EditInterface iface={r} applications={applications} />
-                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} compact />
+                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} consequence="Its links to data objects are deleted as well. The data objects stay." compact />
                     </span>
                   </li>
                 ))}

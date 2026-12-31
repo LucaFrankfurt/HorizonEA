@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
-import { eq } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import { and, eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import type { Principal } from "../src/lib/auth/principal";
 
@@ -10,15 +11,21 @@ delete process.env.DATABASE_URL;
 
 const { getDb } = await import("../src/lib/db/client");
 const { clearDatabase } = await import("../src/lib/db/collections");
-const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
+const { createRecord, deleteIn, deleteRecord, updateRecord } = await import("../src/lib/api/records");
+const { RESOURCES } = await import("../src/lib/api/resources");
+const { withChanges } = await import("../src/lib/changes");
+const { loadModelFrom } = await import("../src/lib/data/portfolio");
+const { seedDatabase } = await import("../src/lib/db/seed");
+const { dependentsOf, rowsOf } = await import("../src/lib/mcp/lookup");
 const { listHistory, listPeople, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { fieldLabel, fieldValue } = await import("../src/lib/history-labels");
-const { importData, readCollections } = await import("../src/lib/import-export");
+const { exportSnapshot, importData, readCollections } = await import("../src/lib/import-export");
 const schema = await import("../src/lib/db/schema");
 const audit = await import("../src/app/api/audit/route");
 const restore = await import("../src/app/api/audit/[id]/restore/route");
 const demoData = await import("../src/app/api/demo-data/route");
 
+type Row = Record<string, unknown>;
 const ana: Principal = { id: null, name: "Ana", role: "editor", source: "ui" };
 const bo: Principal = { id: "7", name: "Bo", role: "editor", source: "mcp" };
 
@@ -143,6 +150,21 @@ describe("change history", () => {
     assert.equal((await db.select().from(schema.applications).where(eq(schema.applications.id, wms))).length, 1, "still restorable afterwards");
   });
 
+  it("clears and replaces data objects and their links with everything else", async () => {
+    await flows();
+    const stored = await everything();
+    const snapshot = readCollections(JSON.parse(JSON.stringify(await exportSnapshot(db))));
+    const admin = { ...ana, role: "admin" as const };
+    assert.equal((await demoData.POST(new Request("http://localhost/api/demo-data?empty=1", { method: "POST" }))).status, 200);
+    assert.deepEqual(Object.values(await everything()).flat(), []);
+
+    await create("dataObject", { name: "Order", description: "Another one" });
+    await importData(db, snapshot, { mode: "replace", confirmDelete: 1 }, admin);
+    assert.deepEqual(await everything(), stored);
+    const { deletes } = await importData(db, snapshot, { mode: "replace", dryRun: true }, admin);
+    assert.equal(deletes, Object.values(stored).flat().length, "data objects and their links count as well");
+  });
+
   it("restores an application with everything that was deleted with it", async () => {
     const [wms, erp] = [await app("WMS"), await app("ERP")];
     const tech = await create("technology", { name: "Java", category: "Language" });
@@ -188,6 +210,138 @@ describe("change history", () => {
     await assert.rejects(restoreRecord(db, entry.id, ana), /cannot be restored: it exists again/);
     const [row] = await db.select().from(schema.applications).where(eq(schema.applications.id, wms));
     assert.equal(row.revision, 2, "a restored record is a new version");
+  });
+
+  /** ERP → WMS "Orders" with two data objects, WMS → CRM "Stock" with one. */
+  async function flows() {
+    const [wms, erp, crm] = [await app("WMS"), await app("ERP"), await app("CRM")];
+    const [order, article] = [await create("dataObject", { name: "Order", leadingApplicationId: wms }), await create("dataObject", { name: "Article", leadingApplicationId: erp })];
+    const orders = await create("interface", { name: "Orders", sourceApplicationId: erp, targetApplicationId: wms });
+    const stock = await create("interface", { name: "Stock", sourceApplicationId: wms, targetApplicationId: crm });
+    const links = [
+      await create("interfaceDataObject", { interfaceId: orders, dataObjectId: order, direction: "Target to source", notes: "every hour" }),
+      await create("interfaceDataObject", { interfaceId: orders, dataObjectId: article }),
+      await create("interfaceDataObject", { interfaceId: stock, dataObjectId: article }),
+    ];
+    return { wms, erp, crm, order, article, orders, stock, links };
+  }
+  /** Everything there is, without what counts up with every version. */
+  const everything = async (): Promise<Record<string, Row[]>> => {
+    const collections = await Promise.all(Object.entries(RESOURCES).map(async ([key, { table }]) => [key, await db.select().from(table).orderBy(table.id)] as const));
+    return Object.fromEntries(collections.map(([key, rows]) => [key, rows.map((row) => ({ ...row, revision: 0, updatedAt: 0 }))]));
+  };
+
+  it("records and restores what an application takes along over several levels", async () => {
+    const { wms, erp, crm, order, orders, links } = await flows();
+    const passedOn = await create("interface", { name: "Prices", sourceApplicationId: erp, targetApplicationId: crm, viaApplicationId: wms });
+    const asset = await create("asset", { name: "srv", assetType: "Server" });
+    const behind = await create("applicationAsset", { applicationId: erp, assetId: asset, entryApplicationId: wms });
+    const stored = await everything();
+    // Ids are accepted in any letter case, also when their records are looked up in memory.
+    await deleteRecord(db, "application", wms.toUpperCase(), ana);
+
+    const entry = await deletion(wms);
+    assert.deepEqual([entry.linked, entry.restorable], [8, true]);
+    const consequences = await history({ change: entry.changeId, cascaded: "true" });
+    assert.deepEqual(consequences.map((e) => `${e.action} ${e.name}`).sort(), [
+      ...["delete Orders", "delete Orders · Article", "delete Orders · Order", "delete Stock", "delete Stock · Article"],
+      ...["update ERP · srv", "update Order", "update Prices"],
+    ], "every record once");
+    const link = consequences.find((e) => e.recordId === links[0])!;
+    assert.deepEqual([link.restorable, link.needs, link.partOf?.name], [false, 'interface "Orders"', "WMS"]);
+    const after = await everything();
+    assert.deepEqual([after.interface.length, after.interfaceDataObject.length, after.dataObject.length], [1, 0, 2], "the history tells what happened");
+
+    const report = await restoreRecord(db, entry.id, bo);
+    assert.deepEqual(report.restored, { applications: 1, interfaces: 2, "interface-data-objects": 3 });
+    assert.deepEqual([report.relinked, report.leftOut], [3, []]);
+    assert.deepEqual(await everything(), stored, "same ids, same values");
+    const restored = await history({ change: (await history({ action: "restore" }))[0].changeId });
+    assert.deepEqual([restored.length, restored.filter((e) => !e.cascaded).map((e) => e.name)], [9, ["WMS"]]);
+    for (const id of [order, passedOn, behind]) assert.equal((await history({ record: id }))[0].by, "Bo", "the link is back");
+    assert.equal((await history({ record: orders }))[0].partOf?.name, "WMS");
+  });
+
+  it("leaves out links on deeper levels as well, and brings them back with what they belong to", async () => {
+    const { wms, erp, crm, article, orders, stock, links } = await flows();
+    const broker = await app("Broker");
+    const returns = await create("interface", { name: "Returns", sourceApplicationId: crm, targetApplicationId: wms });
+    for (const id of [orders, stock, returns]) await updateRecord(db, "interface", id, { viaApplicationId: broker }, ana);
+    await deleteRecord(db, "application", wms, ana);
+    for (const id of [erp, broker]) await deleteRecord(db, "application", id, ana);
+    await deleteRecord(db, "dataObject", article, ana);
+
+    const report = await restoreRecord(db, (await deletion(wms)).id, ana);
+    assert.deepEqual(report.restored, { applications: 1, interfaces: 2 });
+    assert.deepEqual(report.leftOut.map((r) => `${r.name}: ${r.reason}`).sort(), [
+      "Broker: it no longer exists",
+      "Orders · Article: the interface \"Orders\" no longer exists",
+      "Orders · Order: the interface \"Orders\" no longer exists",
+      'Orders: the application "ERP" no longer exists',
+      'Stock · Article: the data object "Article" no longer exists',
+    ], "the broker once, although two interfaces miss it");
+    assert.equal(report.relinked, 1, "the data object it leads");
+
+    await restoreRecord(db, (await deletion(erp)).id, ana);
+    await restoreRecord(db, (await deletion(article)).id, ana);
+    const back = await restoreRecord(db, (await deletion(orders)).id, ana);
+    assert.deepEqual(back.restored, { interfaces: 1, "interface-data-objects": 2 }, "an interface that was only taken along brings its own links");
+    assert.deepEqual(back.leftOut.map((r) => r.name), ["Broker"]);
+    const [row] = await db.select().from(schema.interfaceDataObjects).where(eq(schema.interfaceDataObjects.id, links[0]));
+    assert.deepEqual([row.direction, row.notes], ["Target to source", "every hour"]);
+    assert.equal((await deletion(links[2])).restorable, true, "the link of the other interface can follow on its own");
+  });
+
+  it("does not take a link away from someone who has it now", async () => {
+    const { wms, erp, order } = await flows();
+    await deleteRecord(db, "application", wms, ana);
+    await updateRecord(db, "dataObject", order, { leadingApplicationId: erp }, ana);
+    const report = await restoreRecord(db, (await deletion(wms)).id, ana);
+    assert.deepEqual(report.leftOut.map((r) => [r.name, r.reason]), [["Order", "it has another leading application now"]]);
+    assert.equal((await db.select().from(schema.dataObjects).where(eq(schema.dataObjects.id, order)))[0].leadingApplicationId, erp);
+  });
+
+  it("keeps the consequences of several deletions in one change apart", async () => {
+    const { orders, stock } = await flows();
+    await withChanges(db, ana, async (tx, changes) => {
+      await deleteIn(tx, changes, "interface", orders);
+      await deleteIn(tx, changes, "interface", stock);
+    });
+    const [ofOrders, ofStock] = [await deletion(orders), await deletion(stock)];
+    assert.equal(ofOrders.changeId, ofStock.changeId);
+    assert.deepEqual([ofOrders.linked, ofStock.linked], [2, 1]);
+    const consequences = await history({ change: ofOrders.changeId, cascaded: "true" });
+    assert.deepEqual(consequences.map((e) => e.partOf?.name), ["Stock", "Orders", "Orders"]);
+    assert.deepEqual((await restoreRecord(db, ofStock.id, ana)).restored, { interfaces: 1, "interface-data-objects": 1 });
+    assert.equal((await db.select().from(schema.interfaces)).length, 1, "the other one stays deleted");
+  });
+
+  it("records everything the database deletes or unlinks, announces it before and can undo it", async () => {
+    await seedDatabase(db, { reset: true });
+    const { interfaces, applications } = await loadModelFrom(db);
+    const objects = await Promise.all(["Order", "Invoice"].map((name, i) => create("dataObject", { name, leadingApplicationId: applications[i].id })));
+    await db.insert(schema.interfaceDataObjects).values(interfaces.flatMap(({ id }, i) => objects.slice(i % 2).map((dataObjectId) => ({ interfaceId: id, dataObjectId }))));
+    await updateRecord(db, "interface", interfaces[0].id, { viaApplicationId: applications.find((a) => ![interfaces[0].sourceApplicationId, interfaces[0].targetApplicationId].includes(a.id))!.id }, ana);
+
+    const stored = await everything();
+    const model = await loadModelFrom(db);
+    const roots = (["application", "technology", "asset", "capability", "initiative", "interface", "dataObject"] as const).flatMap((key) => rowsOf(model, key).slice(0, 6).map(({ id }) => ({ key, id: String(id) })));
+    for (const { key, id } of roots) {
+      const announced = await dependentsOf(model, key, id);
+      await deleteRecord(db, key, id, ana);
+      const left = await everything();
+      const { id: entryId, changeId } = await deletion(id);
+      const recorded = await db.select().from(schema.auditLog).where(and(eq(schema.auditLog.changeId, changeId), eq(schema.auditLog.cascaded, true)));
+      const idsOf = (action: string) => recorded.filter((e) => e.action === action).map((e) => e.recordId).sort();
+      const before = Object.values(stored).flat();
+      const now = new Map(Object.values(left).flat().map((row) => [row.id, row]));
+      assert.deepEqual(idsOf("delete"), before.filter((row) => row.id !== id && !now.has(row.id)).map((row) => row.id).sort(), `${key} deletes`);
+      assert.deepEqual(idsOf("update"), before.filter((row) => now.has(row.id) && !isDeepStrictEqual(row, now.get(row.id))).map((row) => row.id).sort(), `${key} unlinks`);
+      assert.deepEqual([announced.deleted, announced.unlinked].map((groups) => Object.values(groups).flat().map((row) => row.id).sort()), [idsOf("delete"), idsOf("update")], `${key} preview`);
+      const report = await restoreRecord(db, entryId, ana);
+      assert.deepEqual(report.leftOut, []);
+      assert.deepEqual(await everything(), stored, `${key} is back`);
+    }
   });
 
   it("restores phases and items of an initiative", async () => {

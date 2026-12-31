@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray, or } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db/client";
 import { capabilities } from "../db/schema";
@@ -6,9 +6,10 @@ import type { Principal } from "../auth/principal";
 import { wouldCycle } from "../capabilities";
 import { changedFields, withChanges, type Change, type RepositoryChange } from "../changes";
 import { crossRules, parsePartial, zodIssues } from "../validation";
+import { findDependents } from "./dependents";
 import { ApiError } from "./errors";
 import { parseListQuery } from "./query";
-import { REFERENCES, RESOURCES, type Reference, type ResourceDef, type ResourceKey } from "./resources";
+import { REFERENCES, RESOURCES, type ResourceDef, type ResourceKey } from "./resources";
 
 /**
  * Validated record access shared by the REST API and the MCP server, so both
@@ -110,29 +111,36 @@ export async function updateIn(tx: Database, changes: (Change | RepositoryChange
   return after;
 }
 
-/** Deletes a record. What the database removes or unlinks along with it is recorded as well. */
+/** Deletes a record. What the database removes or unlinks along with it, over all levels, is recorded as well. */
 export const deleteRecord = (db: Database, key: ResourceKey, id: string, by: Principal, options: WriteOptions = {}): Promise<Row> =>
   withChanges(db, by, (tx, changes) => deleteIn(tx, changes, key, id, options));
 
 /** `deleteRecord` as one step of a larger change. */
 export async function deleteIn(tx: Database, changes: (Change | RepositoryChange)[], key: ResourceKey, id: string, options: WriteOptions = {}): Promise<Row> {
   const before = await lockRecord(tx, key, id, options.revisions);
-  const cascaded: Change[] = [];
-  for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
-    const seen = new Set<string>();
-    for (const { field, onDelete } of references.filter((r) => r.target === key)) {
-      const column = eq(table(child)[field], id);
-      const rows = ((await tx.select().from(table(child)).where(column).for("update")) as Row[]).filter((row) => !seen.has(String(row.id)));
-      rows.forEach((row) => seen.add(String(row.id)));
-      if (onDelete === "cascade") cascaded.push(...rows.map((row): Change => ({ action: "delete", key: child, before: row, cascaded: true })));
-      else if (rows.length) {
-        const updated = (await tx.update(table(child)).set({ [field]: null }).where(column).returning()) as Row[];
-        const byId = new Map(updated.map((row) => [row.id, row]));
-        cascaded.push(...rows.map((row): Change => ({ action: "update", key: child, before: row, after: byId.get(row.id), cascaded: true })));
-      }
+  const { deleted, unlinked } = await findDependents(key, String(before.id), (child, references) =>
+    tx
+      .select()
+      .from(table(child))
+      .where(or(...references.map(({ field, ids }) => inArray(table(child)[field], [...ids]))))
+      .orderBy(table(child).id) // two deletes that share records wait for each other instead of ending in a deadlock
+      .for("update"),
+  );
+  const after = new Map<unknown, Row>();
+  for (const child of new Set(unlinked.map((record) => record.key))) {
+    for (const { field } of REFERENCES[child]!) {
+      const ids = unlinked.filter((record) => record.key === child && record.fields.includes(field)).map(({ row }) => String(row.id));
+      if (!ids.length) continue;
+      const rows = (await tx.update(table(child)).set({ [field]: null }).where(inArray(table(child).id, ids)).returning()) as Row[];
+      for (const row of rows) after.set(row.id, row);
     }
   }
   await tx.delete(table(key)).where(eq(table(key).id, id));
-  changes.push({ action: "delete", key, before }, ...cascaded);
+  // The history relies on this order: consequences follow their cause.
+  changes.push(
+    { action: "delete", key, before },
+    ...deleted.map((record): Change => ({ action: "delete", key: record.key, before: record.row, cascaded: true })),
+    ...unlinked.map((record): Change => ({ action: "update", key: record.key, before: record.row, after: after.get(record.row.id), cascaded: true })),
+  );
   return before;
 }

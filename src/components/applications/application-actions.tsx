@@ -27,7 +27,7 @@ export function ApplicationHeaderActions({ app, domains }: { app: Application; d
         url={`/api/applications/${app.id}`}
         name={app.name}
         redirectTo="/applications"
-        consequence="All interfaces, technology links, deployments, run costs and migration items referencing this application are removed as well."
+        consequence="Its interfaces with their links to data objects, its links to technologies, IT assets and capabilities, its run costs and migration items are deleted as well. Data objects it leads, interfaces it passes on and deployments it stands in front of stay, but no longer name it."
       />
     </>
   );

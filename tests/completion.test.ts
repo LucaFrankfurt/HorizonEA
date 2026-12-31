@@ -11,6 +11,7 @@ const schema = await import("../src/lib/db/schema");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, updateRecord } = await import("../src/lib/api/records");
 const { SYSTEM } = await import("../src/lib/auth/principal");
+const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { planCompletion } = await import("../src/lib/completion");
 const { loadModelFrom } = await import("../src/lib/data/portfolio");
 const { visibleInMode } = await import("../src/lib/delta");
@@ -64,6 +65,25 @@ describe("completing an initiative", () => {
 
     const entries = (await db.select().from(schema.auditLog)).filter((e) => e.collection);
     assert.equal(new Set(entries.map((e) => e.changeId)).size, 1, "one entry in the history");
+  });
+
+  it("records what dropped interfaces take along, so that each can be restored in full", async () => {
+    const { initiative, steps } = await load("Legacy CRM Replacement");
+    const dropped = steps.flatMap((s) => (s.group === "Interfaces" && !s.changes[0].set ? [s.changes[0].recordId!] : []));
+    assert.ok(dropped.length > 1);
+    const customer = await make("dataObject", { name: "Customer", leadingApplicationId: (await app("Siebel CRM")).id });
+    const links = await Promise.all(dropped.map((interfaceId) => make("interfaceDataObject", { interfaceId, dataObjectId: customer })));
+    assert.equal((await complete(initiative.id, steps.map((s) => s.id))).status, 200);
+
+    const history = async (filter: [string, string][]) => (await listHistory(db, parseHistoryQuery(filter))).entries;
+    const [changed] = await history([["record", initiative.id], ["collection", "initiatives"], ["limit", "1"]]);
+    assert.equal(changed.linked, 0, "the links went with the interfaces, not with the initiative");
+    for (const [i, id] of dropped.entries()) {
+      const [entry] = await history([["record", id], ["collection", "interfaces"], ["action", "delete"]]);
+      const [link] = await history([["record", links[i]], ["collection", "interface-data-objects"], ["action", "delete"]]);
+      assert.deepEqual([entry.changeId, entry.linked, link.changeId, link.partOf?.name], [changed.changeId, 1, changed.changeId, entry.name]);
+      assert.deepEqual((await restoreRecord(db, entry.id, SYSTEM)).restored, { interfaces: 1, "interface-data-objects": 1 });
+    }
   });
 
   it("applies only what was accepted", async () => {

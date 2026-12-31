@@ -10,7 +10,7 @@ delete process.env.DATABASE_URL;
 const { getDb } = await import("../src/lib/db/client");
 const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { collectionHandlers, itemHandlers } = await import("../src/lib/api/crud");
-const { REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
+const { IMPORT_ORDER, REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
 const schema = await import("../src/lib/db/schema");
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 import type { Principal } from "../src/lib/auth/principal";
@@ -39,6 +39,13 @@ describe("record changes", () => {
       });
       const declared = (REFERENCES[resource.key] ?? []).map((r) => `${resource.table[r.field].name} → ${getTableConfig(RESOURCES[r.target].table).name}: ${r.onDelete}`);
       assert.deepEqual(declared.sort(), actual.sort(), key);
+    }
+  });
+
+  it("writes records after the ones they refer to, in an import and when they are restored", () => {
+    assert.deepEqual([...IMPORT_ORDER].sort(), Object.keys(RESOURCES).sort());
+    for (const key of IMPORT_ORDER) {
+      for (const { target } of REFERENCES[key] ?? []) assert.ok(target === key || IMPORT_ORDER.indexOf(target) < IMPORT_ORDER.indexOf(key), `${target} before ${key}`);
     }
   });
 

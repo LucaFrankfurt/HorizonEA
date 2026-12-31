@@ -281,6 +281,26 @@ describe("MCP server", () => {
       assert.equal((await listRecords(await getDb(), "interface", [["q", "Prices"]])).length, 0, "the cascade ran as announced");
     });
 
+    it("names everything a delete takes along, over all levels", async () => {
+      const remove = (collection: string, record: string, confirm = true) => call(client, "delete_record", { collection, record, confirm });
+      for (const name of ["Shop", "Billing", "Broker"]) await call(client, "create_application", { name, businessDomain: "Test" });
+      await call(client, "create_data_object", { name: "Invoice", leadingApplication: "Billing" });
+      await call(client, "create_interface", { name: "Invoicing", sourceApplication: "Shop", targetApplication: "Billing", viaApplication: "Broker" });
+      await call(client, "create_interface_data_object", { interface: "Invoicing", dataObject: "Invoice", direction: "Target to source" });
+
+      const preview = await remove("applications", "Billing", false);
+      assert.deepEqual(preview.alsoDeleted, { interfaces: { count: 1, records: ["Invoicing"] }, "interface-data-objects": { count: 1, records: ["Invoicing → Invoice"] } });
+      assert.deepEqual(preview.unlinked, { "data-objects": { count: 1, records: ["Invoice"] } });
+      const broker = await remove("applications", "Broker", false);
+      assert.deepEqual([broker.alsoDeleted, broker.unlinked], [{}, { interfaces: { count: 1, records: ["Invoicing"] } }]);
+
+      const done = await remove("applications", "Billing");
+      assert.deepEqual([done.alsoDeleted, done.unlinked], [preview.alsoDeleted, preview.unlinked], "what happens is what was announced");
+      assert.equal((await listRecords(await getDb(), "interfaceDataObject")).length, 0);
+      for (const name of ["Shop", "Broker"]) await remove("applications", name);
+      await remove("data-objects", "Invoice");
+    });
+
     it("applies the same validation as the REST API", async () => {
       await assert.rejects(call(client, "create_application", { name: "SAP ECC 6.0", businessDomain: "Finance" }), /already exists/);
       await assert.rejects(call(client, "create_application", { name: "X" }), /businessDomain/);
