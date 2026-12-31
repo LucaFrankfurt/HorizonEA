@@ -6,8 +6,9 @@ import { annualCost } from "../costs";
 import { carriedObjects, externalRecipients, holdersOf } from "../data-flows";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
-import type { Application, Asset, DataObject, Initiative, Interface, Technology } from "../db/schema";
+import type { Application, Asset, DataObject, Flow, Initiative, Interface, Technology } from "../db/schema";
 import { interfaceDelta, TRANSFORMING_STRATEGIES, visibleInMode } from "../delta";
+import { factsOf, flowsThrough, modelIn, stagesOf, type FlowStepView } from "../flows";
 import type { InterfaceEvidence } from "../observed";
 import { eolStatus, techLabel } from "../risk";
 import { pathsOf, type Deployment } from "../runtime";
@@ -169,6 +170,7 @@ export function applicationDetail(model: LoadedModel, app: Application, deployme
           ),
         };
       }),
+    flows: flowParts(model, { applicationId: app.id }),
     runCosts: applicationCostView(model, app),
     initiatives: initiativesFor(model, app.id),
   };
@@ -312,6 +314,7 @@ export function interfaceDetail(model: LoadedModel, iface: Interface, deployment
   return {
     ...interfaceView(model, iface),
     dataObjects: (carriedObjects(model).get(iface.id) ?? []).map((object) => ({ ...object, notes: notes.get(object.linkId) })),
+    flows: flowParts(model, { interfaceId: iface.id }),
     paths: runtimePaths(model, iface, deployments),
     observed: {
       status: evidence.status,
@@ -332,14 +335,70 @@ export function interfaceDetail(model: LoadedModel, iface: Interface, deployment
   };
 }
 
+/** The flows that go through an interface or an application, with the steps that do. */
+const flowParts = (model: LoadedModel, through: Parameters<typeof flowsThrough>[1]) =>
+  flowsThrough(model, through).map(({ flow, steps }) => ({ id: flow.id, name: flow.name, steps: steps.map((step) => step.name) }));
+
+type LandscapeState = "as-is" | "to-be";
+
+/** The steps a flow has in one landscape, those that do not exist there, and what it touches. */
+function flowIn(model: LoadedModel, flow: Flow, state: LandscapeState) {
+  const { stages, missing } = stagesOf(modelIn(model, state), flow.id);
+  const { applicationIds, dataObjectIds, externalIds, ...facts } = factsOf(stages, model);
+  const applications = byId(model.applications);
+  const nameOf = (id: string) => applications.get(id)!.name;
+  return { steps: stages.flat(), missing, dataObjectIds, facts: { applications: applicationIds.map(nameOf), ...facts, externalRecipients: externalIds.map(nameOf) } };
+}
+
+/** A row of the list, without the steps. */
+export function flowSummary(model: LoadedModel, flow: Flow, state: LandscapeState) {
+  const { steps, missing, facts } = flowIn(model, flow, state);
+  return { id: flow.id, name: flow.name, trigger: flow.trigger, ...facts, stepCount: steps.length, missingStepCount: missing.length };
+}
+
+export function flowDetail(model: LoadedModel, flow: Flow, state: LandscapeState, observed: Map<string, InterfaceEvidence>) {
+  const { steps, missing, dataObjectIds, facts } = flowIn(model, flow, state);
+  const [applications, interfaces, objects] = [byId(model.applications), byId(model.interfaces), byId(model.dataObjects)];
+  const nameOf = (id: string | null) => (id ? applications.get(id)!.name : null);
+  const stepView = ({ step, from, to, via }: Omit<FlowStepView, "number">) => {
+    const object = objects.get(step.dataObjectId ?? "");
+    return {
+      id: step.id,
+      position: step.position,
+      name: step.name,
+      from: nameOf(from),
+      to: nameOf(to),
+      viaApplication: nameOf(via),
+      interface: interfaces.get(step.interfaceId ?? "")?.name ?? null,
+      interfaceId: step.interfaceId,
+      direction: step.direction,
+      dataObject: object ? { id: object.id, name: object.name, classification: object.classification, personalData: object.personalData } : null,
+      notes: step.notes,
+    };
+  };
+  const elsewhere = new Set(stagesOf(modelIn(model, state === "as-is" ? "to-be" : "as-is"), flow.id).stages.flatMap((stage) => stage.map(({ step }) => step.id)));
+  const gone = new Set(missing.map(({ id }) => id));
+  return {
+    ...recordView(model, "flow", flow as unknown as Row),
+    state,
+    ...facts,
+    dataObjects: dataObjectIds.map((id) => objects.get(id)!.name),
+    steps: steps.map((view) => ({ number: view.number, ...stepView(view), observed: view.step.interfaceId ? (observed.get(view.step.interfaceId)?.status ?? null) : null })),
+    missingSteps: stagesOf(model, flow.id)
+      .stages.flat()
+      .filter(({ step }) => gone.has(step.id))
+      .map((view) => ({ ...stepView(view), existsIn: elsewhere.has(view.step.id) ? (state === "as-is" ? "to-be" : "as-is") : null })),
+  };
+}
+
 /** Who has a data object in one landscape. */
-export function holdersIn(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
+export function holdersIn(model: LoadedModel, object: DataObject, state: LandscapeState) {
   const exists = ({ architectureState }: Pick<Interface, "architectureState">) => visibleInMode(architectureState, state);
   return holdersOf({ ...model, applications: model.applications.filter(exists), interfaces: model.interfaces.filter(exists) }, object.id);
 }
 
 /** A row of the list: names only, because a data object in the middle of the landscape has many holders and interfaces. */
-export function dataObjectSummary(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
+export function dataObjectSummary(model: LoadedModel, object: DataObject, state: LandscapeState) {
   const applications = byId(model.applications);
   const nameOf = (id: string) => applications.get(id)!.name;
   const holders = holdersIn(model, object, state);

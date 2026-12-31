@@ -1,7 +1,8 @@
-import type { ApplicationAsset, ApplicationTechnology, Asset, Interface } from "./db/schema";
+import type { ApplicationAsset, ApplicationTechnology, Asset, Flow, FlowStep, Interface } from "./db/schema";
 import type { ViewMode } from "./delta";
 import type { ArchitectureState, IntegrationPattern } from "./domain";
 import type { LoadedModel } from "./data/portfolio";
+import { modelIn, stagesOf } from "./flows";
 import { techLabel } from "./risk";
 import { callable, foundIn, isFoundLink, servesOf, type Deployment } from "./runtime";
 
@@ -41,6 +42,9 @@ import { callable, foundIn, isFoundLink, servesOf, type Deployment } from "./run
  *
  * An asset depends on its platform. A link of the current or of the target
  * landscape only counts there.
+ *
+ * A named flow stops when one of its steps needs the start itself or an affected
+ * application: at either end, in between, or because it happens in there.
  */
 type Dependence = "yes" | "maybe" | "no";
 
@@ -92,6 +96,8 @@ export interface ImpactModel {
   assets?: (Pick<Asset, "id" | "name" | "environment"> & Partial<Pick<Asset, "assetType" | "operatingSystemId">>)[];
   applicationTechnologies?: Pick<ApplicationTechnology, "id" | "applicationId" | "technologyId" | "usage">[];
   applicationAssets?: Pick<ApplicationAsset, "id" | "applicationId" | "assetId" | "role" | "environment" | "entryApplicationId" | "architectureState">[];
+  flows?: Pick<Flow, "id" | "name">[];
+  flowSteps?: FlowStep[];
 }
 
 export interface AffectedApplication extends Omit<ImpactApplication, "architectureState"> {
@@ -101,6 +107,18 @@ export interface AffectedApplication extends Omit<ImpactApplication, "architectu
   certain: boolean;
   /** Shortest path from the start; a certain one if there is any. */
   path: ImpactStep[];
+}
+
+/** A named flow that stops. */
+export interface AffectedFlow {
+  id: string;
+  name: string;
+  /** False when the step only may stop. */
+  certain: boolean;
+  /** The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start. */
+  step: { id: string; number: string; name: string };
+  /** What that step needs: the start itself, or an application that is affected. */
+  application: { id: string; name: string };
 }
 
 /**
@@ -200,22 +218,56 @@ export function analyzeImpact(model: ImpactModel, start: ImpactStart, landscape:
     .sort(byUrgency);
 }
 
-export type ImpactRow = AffectedApplication & { state: ArchitectureState };
+const byCertainty = (a: AffectedFlow, b: AffectedFlow) => Number(b.certain) - Number(a.certain) || a.name.localeCompare(b.name);
+
+/** The named flows that stop with what `affected` lists, those that stop for certain first. */
+export function analyzeFlows(model: ImpactModel, start: ImpactStart, landscape: Landscape, affected: AffectedApplication[]): AffectedFlow[] {
+  const here = modelIn({ ...model, flowSteps: model.flowSteps ?? [] }, landscape === "To-Be" ? "to-be" : "as-is");
+  const names = new Map(here.applications.map((a) => [a.id, a.name]));
+  const gone = new Map(affected.map(({ id, certain, distance }) => [id, { certain, distance }]));
+  if (start.type === "application" && names.has(start.id)) gone.set(start.id, { certain: true, distance: 0 });
+  if (!gone.size) return [];
+  return (model.flows ?? [])
+    .flatMap(({ id, name }): AffectedFlow[] => {
+      const [hit] = stagesOf(here, id)
+        .stages.flat()
+        .flatMap(({ step, number, from, via, to }) => [from, via, to].flatMap((needed) => (needed && gone.has(needed) ? [{ step, number, needed, ...gone.get(needed)! }] : [])))
+        .sort((a, b) => Number(b.certain) - Number(a.certain) || a.distance - b.distance);
+      if (!hit) return [];
+      const { step, number, needed, certain } = hit;
+      return [{ id, name, certain, step: { id: step.id, number, name: step.name }, application: { id: needed, name: names.get(needed)! } }];
+    })
+    .sort(byCertainty);
+}
 
 /** What the current view shows. The delta view covers both landscapes and names the ones in which something is affected. */
-export function impactInView(mode: ViewMode, analyze: (landscape: Landscape) => AffectedApplication[]): ImpactRow[] {
+function inView<T extends { id: string }>(mode: ViewMode, analyze: (landscape: Landscape) => T[]): (T & { state: ArchitectureState })[] {
   if (mode !== "delta") {
     const state = mode === "to-be" ? "To-Be" : "As-Is";
     return analyze(state).map((row) => ({ ...row, state }));
   }
   const target = new Map(analyze("To-Be").map((row) => [row.id, row]));
-  const rows = analyze("As-Is").map((row): ImpactRow => ({ ...row, state: target.delete(row.id) ? "Both" : "As-Is" }));
-  return [...rows, ...[...target.values()].map((row): ImpactRow => ({ ...row, state: "To-Be" }))].sort(byUrgency);
+  const rows = analyze("As-Is").map((row) => ({ ...row, state: target.delete(row.id) ? ("Both" as const) : ("As-Is" as const) }));
+  return [...rows, ...[...target.values()].map((row) => ({ ...row, state: "To-Be" as const }))];
+}
+
+export type ImpactRow = AffectedApplication & { state: ArchitectureState };
+export const impactInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedApplication[]): ImpactRow[] => inView(mode, analyze).sort(byUrgency);
+export const flowsInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedFlow[]) => inView(mode, analyze).sort(byCertainty);
+
+export interface Impact {
+  affected: AffectedApplication[];
+  flows: AffectedFlow[];
+}
+
+function impactIn(model: ImpactModel, start: ImpactStart, landscape: Landscape): Impact {
+  const affected = analyzeImpact(model, start, landscape);
+  return { affected, flows: analyzeFlows(model, start, landscape, affected) };
 }
 
 /** Both landscapes, for pages on which people switch between them. */
 export const impactByLandscape = (model: ImpactModel, start: ImpactStart) =>
-  Object.fromEntries(LANDSCAPES.map((landscape) => [landscape, analyzeImpact(model, start, landscape)])) as Record<Landscape, AffectedApplication[]>;
+  Object.fromEntries(LANDSCAPES.map((landscape) => [landscape, impactIn(model, start, landscape)])) as Record<Landscape, Impact>;
 
 /**
  * The analysis as the REST API and the MCP server return it. Without a landscape it
@@ -227,6 +279,13 @@ export function impactReport(model: LoadedModel, { type, id }: ImpactStart, land
   const name = technology ? techLabel(technology) : (application ?? model.assets.find((a) => a.id === id))!.name;
   const state = landscape ?? (application?.architectureState === "To-Be" ? "To-Be" : "As-Is");
   const owners = new Map(model.applications.map((a) => [a.id, a.owner]));
-  const affected = analyzeImpact(model, { type, id }, state).map((row) => ({ ...row, owner: owners.get(row.id) ?? null }));
-  return { start: { type, id, name }, state, inState: !application || existsIn(application.architectureState, state), total: affected.length, affected };
+  const { affected, flows } = impactIn(model, { type, id }, state);
+  return {
+    start: { type, id, name },
+    state,
+    inState: !application || existsIn(application.architectureState, state),
+    flows,
+    total: affected.length,
+    affected: affected.map((row) => ({ ...row, owner: owners.get(row.id) ?? null })),
+  };
 }

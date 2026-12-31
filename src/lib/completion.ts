@@ -27,7 +27,7 @@ export interface StepChange {
 export interface CompletionStep {
   /** Names the step and, behind the last colon, what it does: a step that would do something else has another id. */
   id: string;
-  group: "Applications" | "Technologies" | "Platforms" | "IT assets" | "Interfaces" | "Data objects" | "Run costs" | "Phases";
+  group: "Applications" | "Technologies" | "Platforms" | "IT assets" | "Interfaces" | "Data objects" | "Flows" | "Run costs" | "Phases";
   text: string;
   /** Why the step is not ticked by default. */
   caution?: string;

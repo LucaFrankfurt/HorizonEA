@@ -6,7 +6,7 @@ import { loadComparison, loadDeployments } from "../data/flows";
 import { buildDashboard, eolGapFinder, eolInUse, listEolEntries } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import { addMonths } from "../dates";
-import { connections, type Application, type Asset, type Initiative, type Interface, type Technology } from "../db/schema";
+import { connections, type Application, type Asset, type Flow, type Initiative, type Interface, type Technology } from "../db/schema";
 import { interfaceDelta } from "../delta";
 import {
   ARCHITECTURE_STATES,
@@ -33,6 +33,8 @@ import {
   assetDetail,
   assetSummary,
   dataObjectSummary,
+  flowDetail,
+  flowSummary,
   holdersIn,
   initiativeDetail,
   initiativeSummary,
@@ -59,6 +61,7 @@ const page = {
   limit: z.number().int().min(1).max(200).default(50).describe("Maximum number of items to return"),
   offset: z.number().int().min(0).default(0).describe("Items to skip; pass nextOffset of the previous page"),
 };
+const state = z.enum(["as-is", "to-be"]).default("as-is").describe("Interfaces and applications of the current or of the target landscape");
 /** Capped, because every word is compared with every record. */
 const MAX_QUERY = 200;
 const query = z.string().max(MAX_QUERY).optional().describe("Words that must all appear in the text fields (case-insensitive)");
@@ -72,6 +75,8 @@ const matchesText = (text: string | undefined, ...values: unknown[]) => {
 };
 const same = (filter: string | undefined, value: string | null) => filter === undefined || filter.trim().toLowerCase() === (value ?? "").toLowerCase();
 const equals = <T>(filter: T | undefined, value: T) => filter === undefined || filter === value;
+
+const stepNames = (model: LoadedModel, flowId: unknown) => model.flowSteps.filter((step) => step.flowId === flowId).map((step) => step.name);
 
 /** A typo in a free-text domain must not look like an empty result. */
 function assertDomain(model: LoadedModel, value: string | undefined) {
@@ -99,15 +104,15 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "search",
     {
       title: "Search",
-      description: "Finds applications, technologies, assets, interfaces, data objects and initiatives by text when you do not know which collection a term belongs to.",
+      description: "Finds applications, technologies, assets, interfaces, data objects, flows and initiatives by text when you do not know which collection a term belongs to. A flow is also found by the names of its steps.",
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(MAX_QUERY).describe("Words that must all appear in the record"), limit: page.limit, offset: page.offset }),
       annotations,
     },
     guarded(async ({ query: text, limit, offset }) => {
       const m = await model();
-      const hits = (["application", "technology", "asset", "initiative", "interface", "dataObject"] as const).flatMap((key) =>
+      const hits = (["application", "technology", "asset", "initiative", "interface", "dataObject", "flow"] as const).flatMap((key) =>
         rowsOf(m, key)
-          .filter((row) => matchesText(text, labelOf(key, row), row.description, row.owner, row.vendor, row.businessDomain, row.location, row.notes, row.dataFlow, row.protocol, row.riskNotes))
+          .filter((row) => matchesText(text, labelOf(key, row), row.description, row.owner, row.vendor, row.businessDomain, row.location, row.notes, row.dataFlow, row.protocol, row.riskNotes, row.trigger, ...(key === "flow" ? stepNames(m, row.id) : [])))
           .map((row) => ({ type: key, id: row.id, name: labelOf(key, row), description: row.description ?? row.notes ?? row.dataFlow ?? null })),
       );
       // Records whose name matches come first; the order within both groups is stable.
@@ -160,7 +165,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, furtherLinkIds = more links about the same place, of which only one is needed, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, furtherLinkIds = more links about the same place, of which only one is needed, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. flows: the flows that go through it, with the names of their steps there; get_flow tells the whole way. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
@@ -293,7 +298,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Get interface",
       description:
-        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there, or none is known in that environment and architectureState; a way that is certain in one state only is listed once for each; external = a SaaS. observed: seen = calls were recorded within the last 30 days, configured = only an address is set, not seen = the caller is watched but the call did not show up within the last 30 days (a hint and no proof), not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt can be older than 30 days: it is the last recorded call. When it is null although evidence lists calls, these are on a part of the way through viaApplication that other interfaces share. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). flows: which flows use it, and for which steps. paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there, or none is known in that environment and architectureState; a way that is certain in one state only is listed once for each; external = a SaaS. observed: seen = calls were recorded within the last 30 days, configured = only an address is set, not seen = the caller is watched but the call did not show up within the last 30 days (a hint and no proof), not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt can be older than 30 days: it is the last recorded call. When it is null although evidence lists calls, these are on a part of the way through viaApplication that other interfaces share. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
       inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
       annotations,
     },
@@ -332,6 +337,56 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
         .map((o) => dataObjectSummary(m, o, args.state))
         .filter((o) => equals(args.external, o.externalRecipients.length > 0));
       return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "list_flows",
+    {
+      title: "List flows",
+      description:
+        "Flows such as Customer books an appointment: named chains of steps over several interfaces, from beginning to end. trigger = what starts it, applications = in the order in which the flow reaches them, those that only pass something on included. classification = the most confidential data object of its steps, personalData = whether one of them is about people, externalRecipients = applications with the hosting model SaaS that get data or pass it on. missingStepCount = steps that do not exist in the chosen landscape. get_flow returns the steps. For where a single data object goes, use list_data_objects.",
+      inputSchema: z.strictObject({
+        query,
+        application: z.string().optional().describe("Name or id; only flows that go through this application"),
+        classification: z.enum(DATA_CLASSIFICATIONS).optional().describe("Only flows whose most confidential data has this classification"),
+        personalData: z.boolean().optional(),
+        external: z.boolean().optional().describe("true = only flows that reach a SaaS, false = only those that do not"),
+        state,
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const appName = args.application ? labelOf("application", findRecord(m, "application", args.application)) : undefined;
+      const rows = m.flows
+        .filter((flow) => matchesText(args.query, flow.name, flow.description, flow.trigger, flow.owner, ...stepNames(m, flow.id)))
+        .map((flow) => flowSummary(m, flow, args.state))
+        .filter(
+          (flow) =>
+            (appName === undefined || flow.applications.includes(appName)) &&
+            equals<string | null | undefined>(args.classification, flow.classification) &&
+            equals(args.personalData, flow.personalData) &&
+            equals(args.external, flow.externalRecipients.length > 0),
+        );
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_flow",
+    {
+      title: "Get flow",
+      description:
+        "One flow with its steps in order. number: 3, or 3a and 3b for steps at the same time. from and to follow the data; both are the same when a step happens inside one application, and then interface is null. direction says how the data goes in relation to source and target of the interface. viaApplication only passes it on. observed: whether calls of the interface were recorded, as in get_interface; not seen is a hint and no proof. missingSteps: steps of the flow that do not exist in the chosen landscape, with existsIn = the landscape that has them, or null when none has. id and position are what update_flow_step and delete_record need.",
+      inputSchema: z.strictObject({ flow: z.string().min(1).describe("Flow name or id"), state }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const flow = findRecord(m, "flow", args.flow) as unknown as Flow;
+      return result(flowDetail(m, flow, args.state, (await loadComparison(m, ctx.principal, await ctx.getDb())).interfaces));
     }),
   );
 
@@ -470,7 +525,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Impact analysis",
       description:
-        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
+        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. flows: the flows that stop with it, certain ones first; step = the step that says best why, application = what this step needs. Give exactly one of application, asset and technology.",
       inputSchema: z.strictObject({
         application: start.describe("Application name or id"),
         asset: start.describe("Asset name or id"),

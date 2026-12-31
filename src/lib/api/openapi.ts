@@ -266,7 +266,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       tag: "Analysis",
       summary: "What is affected when something goes away",
       description:
-        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones.",
+        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones. `flows` names the flows that stop because one of their steps needs the start or an affected application.",
       role: "viewer",
       query: {
         applicationId: { ...uuid, description: "Start at this application" },
@@ -869,7 +869,19 @@ const SCHEMAS: Record<string, JsonSchema> = {
     start: thing(["application", "asset", "technology"]),
     state: named(["As-Is", "To-Be"]),
     inState: { type: "boolean", description: "false when the application does not exist in this landscape, so nothing depends on it" },
-    total: { type: "integer" },
+    flows: {
+      ...listOf(
+        object({
+          id: uuid,
+          name: { type: "string" },
+          certain: { type: "boolean", description: "false when the step only may stop" },
+          step: object({ id: uuid, number: { type: "string", description: "`3`, or `3a` and `3b` for steps at the same time" }, name: { type: "string" } }, "The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start"),
+          application: object({ id: uuid, name: { type: "string" } }, "What the step needs: the start itself, or an application that is affected"),
+        }),
+      ),
+      description: "Flows that stop, those that stop for certain first",
+    },
+    total: { type: "integer", description: "Number of affected applications" },
     affected: listOf(
       object({
         id: uuid,

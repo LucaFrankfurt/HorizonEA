@@ -188,9 +188,11 @@ export async function importData(db: Database, file: ImportFile, options: Import
     const deletes = replace ? Object.values(stored).reduce((sum, rows) => sum + rows.length, 0) : 0;
     const report: ImportReport = { mode: options.mode, dryRun, applied: false, deletes, summary: plan.summary, errors: plan.errors, warnings: plan.warnings };
     if (!total && !file.errors.length) report.warnings.push({ resource: Object.keys(file.collections).map((key) => RESOURCES[key as ResourceKey].slug).join(", "), message: "The import contains no records" });
-    // Snapshots from before data objects existed, and files with interfaces only, would lose them without a word.
-    const flows = replace && inFile.includes("interface") && !inFile.includes("interfaceDataObject") ? stored.interfaceDataObject!.length : 0;
-    if (flows) report.warnings.push({ resource: RESOURCES.interfaceDataObject.slug, message: `The file does not say which data objects its interfaces carry. Importing it removes ${flows === 1 ? "the only link" : `all ${flows} links`} between interfaces and data objects` });
+    // Snapshots from before data objects and flows existed, and files with interfaces only, would lose them without a word.
+    const lost = (key: ResourceKey) => (replace && inFile.includes("interface") && !inFile.includes(key) ? stored[key]!.length : 0);
+    const [links, flows] = [lost("interfaceDataObject"), lost("flow")];
+    if (links) report.warnings.push({ resource: RESOURCES.interfaceDataObject.slug, message: `The file does not say which data objects its interfaces carry. Importing it removes ${links === 1 ? "the only link" : `all ${links} links`} between interfaces and data objects` });
+    if (flows) report.warnings.push({ resource: RESOURCES.flow.slug, message: `The file contains no flows. Importing it removes ${flows === 1 ? "the only one with its steps" : `all ${flows} with their steps`}` });
     return { stored, plan, report };
   };
   if (dryRun) return (await readConsistently(db, prepare)).report;
