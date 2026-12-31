@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { arrowsOf, columnsOf, isReplacement, MAX_COLUMNS, rangeOf } from "../src/components/flows/flow-layout";
 import { linesOf, marksOf, rowsOf, spread, wayLayout, type WayBox, type WayLayout } from "../src/components/flows/way-layout";
 import { diagramNames, NO_FILTERS, waysIn, waysModel, type WaysModel } from "../src/components/flows/ways";
@@ -224,7 +224,7 @@ describe("the picture of a flow", () => {
 
 /** The diagrams as a browser gets them: tags for `html`, only the words for `text`. */
 function render(diagrams: Diagrams) {
-  const root = path.join(import.meta.dirname, "..");
+  const root = fileURLToPath(new URL("..", import.meta.url)); // import.meta.dirname needs Node.js 20.11
   const pages: Record<string, string> = JSON.parse(execFileSync(process.execPath, ["--import", "tsx", "tests/render-diagrams.tsx"], { cwd: root, input: JSON.stringify(diagrams) }).toString());
   return (name: string) => ({ html: pages[name], text: textOf(pages[name]) });
 }
