@@ -1,5 +1,5 @@
 import type { LoadedItem } from "./connections/store";
-import type { ConnectionItem } from "./db/schema";
+import type { ConnectionItem, Interface } from "./db/schema";
 import type { ArchitectureState, Environment } from "./domain";
 import type { PortfolioModel } from "./risk";
 
@@ -102,10 +102,13 @@ export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicatio
 }
 
 /** An asset that only keeps data does not answer calls to the application, and does not make them. */
-const keepsData = ({ role }: Deployment) => /data ?base|datenbank|storage|speicher|\bdb\b/i.test(role ?? "");
+export const keepsData = ({ role }: Deployment) => /data ?base|datenbank|storage|speicher|\bdb\b/i.test(role ?? "");
 
 /** Every interface as it runs, once for each environment in which one of its ends does. */
-export function pathsOf(model: Pick<PortfolioModel, "interfaces">, deployments: Deployment[]): RuntimePath[] {
+export function pathsOf(
+  model: { interfaces: Pick<Interface, "id" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern">[] },
+  deployments: Deployment[],
+): RuntimePath[] {
   const byApplication = new Map<string, Deployment[]>();
   for (const deployment of deployments) byApplication.set(deployment.applicationId, [...(byApplication.get(deployment.applicationId) ?? []), deployment]);
 

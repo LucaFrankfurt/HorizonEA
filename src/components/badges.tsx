@@ -1,12 +1,14 @@
 import { CircleAlert, CircleCheck, Info, OctagonAlert, TriangleAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DELTA_META, type DeltaStatus } from "@/lib/delta";
+import type { DataClassification } from "@/lib/domain";
 import { EOL_STATUS_META, RISK_META, type EolStatus, type RiskLevel, type Tone } from "@/lib/risk";
 
 const CRITICALITY_TONE: Record<string, Tone> = { "Tier 1": "violet", "Tier 2": "blue", "Tier 3": "gray" };
 const LIFECYCLE_TONE: Record<string, Tone> = { Planned: "blue", Active: "green", "Phase-Out": "amber", Retired: "gray" };
 const STATE_TONE: Record<string, Tone> = { "As-Is": "gray", "To-Be": "violet", Both: "teal" };
 const STANDARD_TONE: Record<string, Tone> = { Approved: "green", Containment: "yellow", Sunset: "orange", Prohibited: "red" };
+export const CLASSIFICATION_TONE: Record<DataClassification, Tone> = { Public: "green", Internal: "blue", Confidential: "orange", Restricted: "red" };
 const INITIATIVE_TONE: Record<string, Tone> = { Backlog: "gray", "In Progress": "blue", Blocked: "red", Completed: "green" };
 const PHASE_TONE: Record<string, Tone> = { Planned: "gray", "In Progress": "blue", Completed: "green" };
 const STRATEGY_TONE: Record<string, Tone> = {
@@ -23,6 +25,7 @@ export const CriticalityBadge = ({ value }: { value: string }) => <Badge tone={C
 export const LifecycleBadge = ({ value }: { value: string }) => <Badge tone={LIFECYCLE_TONE[value]}>{value}</Badge>;
 export const StateBadge = ({ value }: { value: string }) => <Badge tone={STATE_TONE[value]}>{value}</Badge>;
 export const StandardBadge = ({ value }: { value: string }) => <Badge tone={STANDARD_TONE[value]}>{value}</Badge>;
+export const ClassificationBadge = ({ value }: { value: DataClassification }) => <Badge tone={CLASSIFICATION_TONE[value]}>{value}</Badge>;
 export const InitiativeStatusBadge = ({ value }: { value: string }) => <Badge tone={INITIATIVE_TONE[value]}>{value}</Badge>;
 export const PhaseStatusBadge = ({ value }: { value: string }) => <Badge tone={PHASE_TONE[value]}>{value}</Badge>;
 export const StrategyBadge = ({ value }: { value: string }) => <Badge tone={STRATEGY_TONE[value]}>{value}</Badge>;
