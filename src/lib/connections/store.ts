@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, getTableColumns, ne, sql } from "drizzle-orm";
+import { and, asc, count, eq, getTableColumns, not, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError } from "../api/errors";
 import type { Database } from "../db/client";
@@ -7,28 +7,29 @@ import { applications, assets, connectionItems, connections, type Connection, ty
 import { encryptionProblem, seal } from "../secret-box";
 import { zodIssues, type Issues } from "../validation";
 import type { SyncPlan } from "./plan";
-import type { collectionOf, Decision, FoundTechnology, ItemKind, Unresolved } from "./types";
+import { CONNECTION_KINDS, type collectionOf, type Decision, type FoundTechnology, type ItemKind, type Unresolved } from "./types";
 
 /** Connections and their items as the settings page, /api/connections and the MCP tools see them. The access token never leaves the server. */
 const GITHUB_API = "https://api.github.com";
 const MAX_REPOSITORIES = 50;
 
-const address = z
-  .string("Required")
-  .trim()
-  .min(1, "Required")
-  .max(2000)
-  .transform((text, ctx) => {
-    const refuse = (message: string) => {
-      ctx.addIssue({ code: "custom", message });
-      return z.NEVER;
-    };
-    if (!URL.canParse(text)) return refuse("Enter a complete address, e.g. https://coolify.example.com");
-    const url = new URL(text);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return refuse("The address must start with https:// or http://");
-    if (url.username || url.password) return refuse("The address must not contain a user name or password");
-    return (url.origin + url.pathname).replace(/\/+$/, "");
-  });
+const address = (example: string) =>
+  z
+    .string("Required")
+    .trim()
+    .min(1, "Required")
+    .max(2000)
+    .transform((text, ctx) => {
+      const refuse = (message: string) => {
+        ctx.addIssue({ code: "custom", message });
+        return z.NEVER;
+      };
+      if (!URL.canParse(text)) return refuse(`Enter a complete address, e.g. ${example}`);
+      const url = new URL(text);
+      if (url.protocol !== "https:" && url.protocol !== "http:") return refuse("The address must start with https:// or http://");
+      if (url.username || url.password) return refuse("The address must not contain a user name or password");
+      return (url.origin + url.pathname).replace(/\/+$/, "");
+    });
 
 /** One per line or as an array, by name or by the address of the page. */
 const repositories = z.preprocess(
@@ -55,13 +56,16 @@ const common = {
   token: z.preprocess((value) => value ?? "", z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "A token has no spaces or special characters")),
   automatic: z.boolean().default(false),
 };
+const noRepositories = z.unknown().optional().transform((): string[] => []);
+const noAddresses = z.unknown().optional().transform(() => false);
 const connectionSchema = z.discriminatedUnion(
   "kind",
   [
-    z.object({ kind: z.literal("coolify"), ...common, url: address, repositories: z.unknown().optional().transform((): string[] => []) }),
-    z.object({ kind: z.literal("github"), ...common, url: z.preprocess(githubApi, address), repositories }),
+    z.object({ kind: z.literal("coolify"), ...common, url: address("https://coolify.example.com"), repositories: noRepositories, readAddresses: z.boolean().default(false) }),
+    z.object({ kind: z.literal("github"), ...common, url: z.preprocess(githubApi, address(GITHUB_API)), repositories, readAddresses: noAddresses }),
+    z.object({ kind: z.literal("grafana"), ...common, url: address("https://grafana.example.com"), repositories: noRepositories, readAddresses: noAddresses }),
   ],
-  "Must be coolify or github",
+  `Must be one of: ${CONNECTION_KINDS.join(", ")}`,
 );
 
 function validate(input: Record<string, unknown>, stored?: Connection) {
@@ -78,8 +82,10 @@ function validate(input: Record<string, unknown>, stored?: Connection) {
 /** A linked item whose record is gone counts as undecided; when the record is restored, it is linked again. */
 const recordName = sql<string | null>`coalesce(${applications.name}, ${assets.name})`;
 const decision = sql<Decision>`case when ${connectionItems.decision} = 'linked' and ${recordName} is null then 'new' else ${connectionItems.decision} end`;
-const itsApplication = and(eq(applications.id, connectionItems.recordId), ne(connectionItems.kind, "server"));
-const itsAsset = and(eq(assets.id, connectionItems.recordId), eq(connectionItems.kind, "server"));
+/** `recordCollectionOf` for the database. */
+const isAsset = sql`coalesce(${connectionItems.recordCollection} = 'asset', ${connectionItems.kind} = 'server')`;
+const itsApplication = and(eq(applications.id, connectionItems.recordId), not(isAsset));
+const itsAsset = and(eq(assets.id, connectionItems.recordId), isAsset);
 
 export type LoadedItem = ConnectionItem & { recordName: string | null };
 
@@ -92,7 +98,7 @@ export const loadItems = (db: Database): Promise<LoadedItem[]> =>
     .leftJoin(assets, itsAsset)
     .orderBy(asc(connectionItems.name), asc(connectionItems.externalId));
 
-export interface ConnectionView extends Pick<Connection, "id" | "kind" | "name" | "url" | "repositories" | "automatic" | "problems" | "lastReadAt" | "lastStartedAt" | "lastAppliedAt" | "createdAt"> {
+export interface ConnectionView extends Pick<Connection, "id" | "kind" | "name" | "url" | "repositories" | "readAddresses" | "automatic" | "problems" | "lastReadAt" | "lastStartedAt" | "lastAppliedAt" | "createdAt"> {
   hasToken: boolean;
   /** Number of items by decision; those the source no longer lists count as missing only. */
   items: Record<Decision | "missing", number>;
@@ -111,7 +117,7 @@ export interface ItemView {
   decision: Decision;
   record: { collection: ReturnType<typeof collectionOf>; id: string; name: string } | null;
   /** The record it probably is, for an undecided item. */
-  suggestion: { id: string; name: string } | null;
+  suggestion: ItemView["record"];
   missingSince: Date | null;
 }
 
@@ -128,13 +134,14 @@ export const byId = (id: string) => {
   return eq(connections.id, id);
 };
 
-const view = ({ id, kind, name, url, token, repositories, automatic, problems, lastReadAt, lastStartedAt, lastAppliedAt, createdAt }: Connection, items: ConnectionView["items"]): ConnectionView => ({
+const view = ({ id, kind, name, url, token, repositories, readAddresses, automatic, problems, lastReadAt, lastStartedAt, lastAppliedAt, createdAt }: Connection, items: ConnectionView["items"]): ConnectionView => ({
   id,
   kind,
   name,
   url,
   hasToken: token !== "",
   repositories,
+  readAddresses,
   automatic,
   problems,
   lastReadAt,
@@ -179,7 +186,7 @@ export async function updateConnection(db: Database, id: string, input: Record<s
     const [stored] = await tx.select().from(connections).where(byId(id)).for("update");
     if (!stored) throw notFound();
     const { token, ...data } = validate(input, stored);
-    const sameSource = !token && data.url === stored.url && data.repositories.join() === stored.repositories.join();
+    const sameSource = !token && data.url === stored.url && data.repositories.join() === stored.repositories.join() && data.readAddresses === stored.readAddresses;
     await tx
       .update(connections)
       // What is being read with the old settings right now no longer counts, and does not block the next read. Their problems say nothing about the new ones.

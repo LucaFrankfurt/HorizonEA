@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { CallsCard } from "@/components/connections/calls-card";
 import { ManageConnection, ReadButton } from "@/components/connections/connection-actions";
 import { ConnectionReview } from "@/components/connections/connection-review";
 import { KIND_LABELS } from "@/components/connections/labels";
@@ -8,6 +9,7 @@ import { EmptyState, PageHeader } from "@/components/layout/page-header";
 import { ApiError } from "@/lib/api/errors";
 import { pagePrincipal } from "@/lib/auth/page";
 import { hasRole } from "@/lib/auth/principal";
+import { undocumentedCalls } from "@/lib/connections/call-decisions";
 import { connectionDetails } from "@/lib/connections/sync";
 import { loadModel } from "@/lib/data/model";
 import { formatTimestamp } from "@/lib/dates";
@@ -43,8 +45,11 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
     KIND_LABELS[connection.kind],
     connection.kind === "github" ? connection.repositories.join(", ") : connection.url,
     connection.lastReadAt && `last read ${formatTimestamp(connection.lastReadAt)}`,
-    connection.automatic && "reads every day and applies the changes",
+    connection.readAddresses && "also reads addresses",
+    connection.automatic && (connection.kind === "grafana" ? "reads every day" : "reads every day and applies the changes"),
   ];
+  // Only these know who calls whom. Others would only show that there is nothing.
+  const calls = connection.kind === "grafana" || connection.readAddresses ? await undocumentedCalls(await getDb(), connection.id) : null;
 
   return (
     <>
@@ -67,11 +72,13 @@ export default async function ConnectionPage({ params }: { params: Promise<{ id:
             records={{ application: applications.map(({ id, name }) => ({ id, name })), asset: assets.map(({ id, name }) => ({ id, name })) }}
             domains={[...new Set(applications.map((application) => application.businessDomain))]}
             today={today}
-          />
+          >
+            {calls && <CallsCard connectionId={connection.id} view={calls} hasLinks={items.some((item) => item.decision === "linked")} />}
+          </ConnectionReview>
         ) : (
           <EmptyState
             title={connection.lastReadAt ? "The source lists nothing" : "Nothing has been read yet"}
-            description={connection.lastReadAt ? "Check whether the token may see what you expect here." : "“Read now” asks the source what it has. It changes nothing: you decide afterwards what belongs to which application."}
+            description={connection.lastReadAt ? "Check whether the token may see what you expect here." : "“Read now” asks the source what it has. Nothing in your landscape changes: you decide afterwards what belongs to which application."}
           />
         )}
       </div>

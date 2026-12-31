@@ -3,9 +3,11 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { getJson, getText, inParallel } from "../src/lib/connections/http";
+import { formatDate, todayISO } from "../src/lib/dates";
 import { readSource } from "../src/lib/connections/read";
 import { readCoolify } from "../src/lib/connections/coolify";
 import { readGitHub } from "../src/lib/connections/github";
+import { readGrafana } from "../src/lib/connections/grafana";
 
 const TOKEN = "1|token-that-must-not-leak";
 type Answer = unknown | ((req: http.IncomingMessage, res: http.ServerResponse) => void);
@@ -227,6 +229,235 @@ describe("Coolify", () => {
     assert.match(await messageOf(read()), /The databases cannot be read\. Unexpected answer/);
     answers = Object.fromEntries(["servers", "projects", "applications", "databases", "services"].map((name) => [`/api/v1/${name}`, []]));
     assert.match(await messageOf(read()), /shows nothing to this token/);
+  });
+});
+
+const env = (values: Record<string, unknown>) => Object.entries(values).map(([key, value]) => ({ uuid: "v", key, value, real_value: value, is_preview: false, is_literal: false }));
+
+describe("Addresses from Coolify", () => {
+  const ID = "xk4sggw0gw8cs0ocoowwks0g";
+  const read = () => readCoolify({ url: base, token: TOKEN, repositories: [], readAddresses: true });
+  /** The variables of the applications and services in `coolify()`, none by default. */
+  const withVariables = (variables: Record<string, Answer>) => {
+    answers = { ...coolify(), ...Object.fromEntries(["applications/app-1", "applications/app-2", "applications/app-3", "services/svc-1"].map((path) => [`/api/v1/${path}/envs`, variables[path.split("/")[1]] ?? []])) };
+  };
+  const hosts = ({ items }: { items: { kind: string; externalId: string; name: string; facts: Record<string, string> }[] }) => items.filter((i) => i.kind === "host");
+
+  it("lists the hosts that are configured, and who is", async () => {
+    withVariables({
+      "app-1": env({
+        PAYMENT_URL: "https://api.pay.example/v1", PAYMENT_HOOK: "https://api.pay.example:8443/hook", LEDGER: '{"db":{"url":"postgres:\\/\\/u:p@ledger.cloud.example:5432\\/x"}}', EMPTY: "", NOTHING: null,
+      }),
+      "app-2": env({ PAY: "https://api.pay.example", TAX: "http://192.0.2.40:8080/tax", METRICS: "http://192.0.2.40/metrics" }),
+      "svc-1": env({ SMTP: "smtp://mail.pay.example" }),
+    });
+    const found = await read();
+    assert.deepEqual(found.problems, []);
+    assert.deepEqual(hosts(found).map((i) => [i.externalId, i.name, i.facts]).sort(), [
+      ["host:192.0.2.40:80", "192.0.2.40:80", { "Used by": "search", "Found in": "METRICS" }],
+      ["host:192.0.2.40:8080", "192.0.2.40:8080", { "Used by": "search", Port: "8080", "Found in": "TAX" }],
+      ["host:api.pay.example", "api.pay.example", { "Used by": "search, shop-web", Port: "8443", "Found in": "PAY, PAYMENT_HOOK, PAYMENT_URL" }],
+      ["host:ledger.cloud.example", "ledger.cloud.example", { "Used by": "shop-web", Port: "5432", "Found in": "LEDGER" }],
+      ["host:mail.pay.example", "mail.pay.example", { "Used by": "monitoring", "Found in": "SMTP" }],
+    ]);
+    assert.deepEqual(found.flows!.find((f) => f.from === "app-1" && f.to === "host:api.pay.example"), { from: "app-1", to: "host:api.pay.example", evidence: "configuration", protocol: "https", detail: "PAYMENT_HOOK, PAYMENT_URL" });
+    assert.equal(found.flows!.length, 6);
+    assert.equal(found.items.length, 7 + 5);
+  });
+
+  it("knows the resources of the same Coolify under their addresses, and leaves out their own", async () => {
+    withVariables({
+      "app-1": env({
+        APP_URL: "https://www.example.com", STACK: "https://stack.example.com/api", DATABASE_URL: "postgres://u:p@db-1:5432/x", ME: "http://app-1:3000", SELF: "http://shop-web:3000",
+        MINIO: "http://minio:9000", LOCAL: "http://localhost:3000", BY_NAME: "http://shop-db:5432",
+      }),
+      "svc-1": env({ GF_SERVER_ROOT_URL: "https://grafana.example.com" }),
+    });
+    const found = await read();
+    assert.deepEqual(found.flows!.map((f) => `${f.from} ${f.to} ${f.detail}`).sort(), ["app-1 app-3 STACK", "app-1 db-1 DATABASE_URL", "app-1 host:shop-db BY_NAME"], "a mere name is no proof, so a person decides about it");
+    assert.deepEqual(hosts(found).map((i) => i.name), ["shop-db"]);
+  });
+
+  it("points out addresses of resources that Coolify no longer has", async () => {
+    const other = "0ldssggw0gw8cs0ocoowwks0";
+    withVariables({
+      "app-1": env({ A: `http://${other}.192.0.2.7.sslip.io`, B: `postgres://u:p@${other}:5432/x`, C: `https://${other}.apps.example.org`, D: `https://${other}.pay.example`, E: `http://web-${ID}:80`, F: `http://${ID}.192.0.2.7.sslip.io` }),
+    });
+    (answers["/api/v1/servers"] as { settings?: object }[])[0].settings = { wildcard_domain: "https://apps.example.org", sentinel_token: "SECRET" };
+    (answers["/api/v1/databases"] as { data: { uuid: string }[] }).data[0].uuid = ID;
+    const found = await read();
+    const notes = Object.fromEntries(hosts(found).map((i) => [i.name, i.facts.Note]));
+    const gone = "Coolify has no resource with this address any more";
+    assert.deepEqual(notes, { [`${other}.192.0.2.7.sslip.io`]: gone, [other]: gone, [`${other}.apps.example.org`]: gone, [`${other}.pay.example`]: undefined }, "elsewhere such a name can mean anything");
+    assert.deepEqual(found.flows!.filter((f) => f.to === ID).map((f) => f.detail), ["E, F"]);
+  });
+
+  it("leaves out the copies for pull requests, and takes the resolved value", async () => {
+    withVariables({ "app-1": [{ key: "A", value: "https://preview.pay.example", real_value: "https://preview.pay.example", is_preview: true }, { key: "B", value: "{{team.PAY}}", real_value: "https://api.pay.example", is_preview: false }] });
+    assert.deepEqual(hosts(await read()).map((i) => i.name), ["api.pay.example"]);
+  });
+
+  it("asks for variables only when it is told to", async () => {
+    withVariables({ "app-1": env({ A: "https://api.pay.example" }) });
+    const { flows, items } = await readCoolify({ url: base, token: TOKEN, repositories: [] });
+    assert.deepEqual([flows, items.length, received.filter((r) => r.path.endsWith("/envs")).length], [undefined, 7, 0]);
+    await read();
+    assert.equal(received.filter((r) => r.path.endsWith("/envs")).length, 4, "applications and services");
+  });
+
+  it("explains once which permission is missing, and reads everything else as usual", async () => {
+    const hidden = [{ uuid: "v", key: "A", is_preview: false }, { uuid: "w", key: "B", is_preview: false }];
+    withVariables({ "app-1": hidden, "app-2": hidden, "app-3": status(403), "svc-1": env({ PAY: "https://api.pay.example" }) });
+    const { items, flows, unread, problems } = await read();
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].message, /permission "read:sensitive"/);
+    assert.ok(problems[0].message.length <= 300, "longer ones are cut off");
+    assert.deepEqual([items.length, flows!.length, unread!.sort()], [8, 1, ["app-1", "app-2", "app-3"]]);
+  });
+
+  it("goes on when the variables of some cannot be read", async () => {
+    withVariables({ "app-1": status(500), "app-2": status(500), "app-3": { message: "private-answer" }, "svc-1": env({ PAY: "https://api.pay.example" }) });
+    const { flows, unread, problems } = await read();
+    assert.deepEqual(problems.map((p) => p.message).sort(), [
+      'The environment variables of "shop-web" and 1 more cannot be read. The source answered with HTTP 500',
+      'The environment variables of "stack" cannot be read. Unexpected answer',
+    ]);
+    assert.deepEqual([flows!.length, unread!.sort()], [1, ["app-1", "app-2", "app-3"]]);
+  });
+
+  it("lets no password, path, query or other value through, neither here nor into the log", async () => {
+    const values = {
+      A: "postgres://SECRETuser:SECRET@db.pay.example:5432/SECRETdb?password=SECRET", B: "https://api.pay.example/SECRET/path?key=SECRET#SECRET", C: "SECRET", D: '{"key":"SECRET","url":"https://SECRET@j.pay.example/SECRET"}',
+      E: "postgres://user.main:12/SECRET.word@db.pay.example/x", F: "tcp://db.pay.example;password=x@SECRET.word", G: "https://hooks.pay.example/services/SECRET", H: 42, I: { url: "https://SECRET" }, J: ["SECRET"],
+      "SECRET with a space": "https://k.pay.example",
+    };
+    const logged: unknown[] = [];
+    const { log, info, warn, error } = console;
+    console.log = console.info = console.warn = console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      withVariables({ "app-1": env(values), "app-2": { SECRET: "SECRET" }, "app-3": status(500, {}, "SECRET"), "svc-1": (_req: unknown, res: http.ServerResponse) => res.end("SECRET") });
+      const found = await read();
+      assert.equal(hosts(found).length, 5);
+      assert.doesNotMatch(JSON.stringify(found), /SECRET|token-that-must-not-leak/i);
+    } finally {
+      Object.assign(console, { log, info, warn, error });
+    }
+    assert.deepEqual(logged, []);
+  });
+});
+
+/** An answer of Tempo 2.x to a TraceQL metrics query: attribute values → calls per hour. The value of an hour without calls is missing. */
+const series = (attributes: string[], rows: [string[], (number | null)[]][]) => ({
+  series: rows.map(([values, calls]) => ({
+    labels: attributes.map((key, i) => ({ key, value: { stringValue: values[i] } })),
+    samples: calls.map((value, hour) => ({ timestampMs: String(1798714800000 + hour * 3_600_000), ...(value !== null && { value }) })),
+    exemplars: [{ labels: [{ key: "trace:id", value: { stringValue: "private-answer" } }], value: 1, timestampMs: "1798714800000" }],
+  })),
+  metrics: { inspectedBytes: "1" },
+});
+
+describe("Grafana", () => {
+  const read = (path = "") => readGrafana({ url: base + path, token: TOKEN, repositories: [] });
+  const SERVICE = "resource.service.name";
+  const query = (uid: string, q: string) => `/api/datasources/proxy/uid/${uid}/api/metrics/query_range?q=${encodeURIComponent(q)}&since=24h&step=1h`;
+  const byAddress = (attribute: string) => `{ kind = client && ${attribute} != nil } | count_over_time() by (${SERVICE}, ${attribute})`;
+  type Rows = [string[], (number | null)[]][];
+  /** What one Tempo answers: its services, and calls by the older and the newer attribute. */
+  const tempo = (uid: string, services: string[], older: Rows = [], newer: Rows = []) => {
+    answers[query(uid, `{ } | count_over_time() by (${SERVICE})`)] = series([SERVICE], services.map((name) => [[name], [1]]));
+    answers[query(uid, byAddress("span.net.peer.name"))] = series([SERVICE, "span.net.peer.name"], older);
+    answers[query(uid, byAddress("span.server.address"))] = series([SERVICE, "span.server.address"], newer);
+  };
+  const sources = (...uids: string[]) => (answers["/api/datasources"] = [{ uid: "loki", type: "loki", name: "Loki" }, ...uids.map((uid) => ({ id: 1, uid, type: "tempo", name: `Tempo ${uid}`, url: "http://tempo:3200" }))]);
+  const today = () => formatDate(todayISO());
+
+  it("lists the services that send traces, the hosts they call and how often", async () => {
+    sources("t1");
+    tempo("t1", ["shop-web", "billing-staging"], [[["shop-web", "API.pay.example"], [4, null, 1200]], [["shop-web", "tiles.example.org:8443"], [1]], [["billing-staging", "api.pay.example"], [6]]]);
+    const { items, flows, problems } = await read();
+    assert.deepEqual(problems, []);
+    assert.deepEqual(items.map((i) => [i.kind, i.externalId, i.name, i.facts]), [
+      ["telemetry", "service:shop-web", "shop-web", { "Calls to others": `1,205 within 24 hours (${today()})` }],
+      ["telemetry", "service:billing-staging", "billing-staging", { "Calls to others": `6 within 24 hours (${today()})`, Environment: "Staging" }],
+      ["host", "host:api.pay.example", "api.pay.example", { Calls: `1,210 within 24 hours (${today()})`, "Called by": "billing-staging, shop-web" }],
+      ["host", "host:tiles.example.org", "tiles.example.org", { Calls: `1 within 24 hours (${today()})`, "Called by": "shop-web" }],
+    ]);
+    assert.deepEqual(flows, [
+      { from: "service:shop-web", to: "host:api.pay.example", evidence: "traces", calls: 1204 },
+      { from: "service:shop-web", to: "host:tiles.example.org", evidence: "traces", calls: 1 },
+      { from: "service:billing-staging", to: "host:api.pay.example", evidence: "traces", calls: 6 },
+    ]);
+    assert.ok(received.every((r) => r.headers.authorization === `Bearer ${TOKEN}`));
+    assert.doesNotMatch(JSON.stringify(items), /private-answer/);
+  });
+
+  it("prefers the newer attribute, and counts no call twice", async () => {
+    sources("t1");
+    tempo("t1", ["shop"], [[["shop", "both.example.org"], [14]], [["shop", "old.example.org"], [3]]], [[["shop", "both.example.org"], [10]], [["shop", "new.example.org"], [2]]]);
+    const { flows } = await read();
+    assert.deepEqual(Object.fromEntries(flows!.map((f) => [f.to, f.calls])), { "host:both.example.org": 10, "host:old.example.org": 3, "host:new.example.org": 2 });
+  });
+
+  it("knows services without calls, and leaves out this machine and what has no name", async () => {
+    sources("t1");
+    tempo("t1", ["cron", "nil", ""], [[["cron", "localhost"], [5]], [["cron", "127.0.0.1"], [5]], [["cron", "::1"], [5]], [["cron", ""], [5]], [["cron", "nil"], [5]], [["cron", "zero.example.org"], [null]], [["cron", "10.1.2.3:x"], [5]], [["nil", "a.example.org"], [5]]]);
+    const { items, flows } = await read();
+    assert.deepEqual([items.map((i) => [i.name, i.facts["Calls to others"]]), flows], [[["cron", `None within 24 hours (${today()})`]], []]);
+  });
+
+  it("finds Tempo in the settings of the page when the list of data sources is refused", async () => {
+    answers["/api/datasources"] = status(403);
+    answers["/api/frontend/settings"] = { buildInfo: {}, datasources: { "-- Grafana --": { type: "grafana" }, Traces: { uid: "t 1", type: "tempo", meta: {} }, Logs: { uid: "l", type: "loki" } } };
+    tempo("t 1".replace(" ", "%20"), ["shop"]);
+    assert.deepEqual((await read()).items.map((i) => i.name), ["shop"]);
+    answers["/api/datasources"] = status(401);
+    assert.match(await messageOf(read()), /token was refused/);
+  });
+
+  it("reads every Tempo, and goes on when one of them fails", async () => {
+    sources("t1", "t2", "t3");
+    tempo("t1", ["shop"], [[["shop", "a.example.org"], [1]]]);
+    tempo("t2", ["shop", "billing"], [[["shop", "a.example.org"], [2]]]);
+    const { items, flows, problems } = await read();
+    assert.deepEqual([items.map((i) => i.name), flows!.map((f) => f.calls)], [["shop", "billing", "a.example.org"], [3]]);
+    assert.deepEqual(problems.map((p) => p.message), ['The traces in "Tempo t3" cannot be read. Not found, or the token may not see it (HTTP 404). Counting calls needs Tempo 2.4 or later']);
+    sources("t3");
+    assert.match(await messageOf(read()), /The traces in "Tempo t3" cannot be read/);
+  });
+
+  it("explains what is missing", async () => {
+    sources();
+    assert.match(await messageOf(read()), /no data source of the type Tempo/);
+    sources("t1");
+    tempo("t1", []);
+    assert.match(await messageOf(read()), /no traces from the last 24 hours/);
+    answers["/api/datasources"] = { message: "private-answer" };
+    assert.match(await messageOf(read()), /Check whether the address is that of a Grafana/);
+    answers["/api/datasources"] = (_req: unknown, res: http.ServerResponse) => res.end("<html>private-answer</html>");
+    assert.match(await messageOf(read()), /not JSON/);
+  });
+
+  it("takes the 200 most called hosts and says so", async () => {
+    sources("t1");
+    tempo("t1", ["hooks"], Array.from({ length: 205 }, (_, i): [string[], number[]] => [["hooks", `h${i}.example.org`], [i + 1]]));
+    const { items, flows, problems } = await read();
+    const hosts = items.filter((i) => i.kind === "host").map((i) => i.name);
+    assert.deepEqual([hosts.length, flows!.length, hosts[0], hosts.includes("h4.example.org"), hosts.includes("h5.example.org")], [200, 200, "h204.example.org", false, true]);
+    assert.deepEqual(problems.map((p) => p.message), ["Only the 200 most called of 205 addresses were taken"]);
+  });
+
+  it("accepts the address of any page, and works without endoflife.date", async () => {
+    sources("t1");
+    tempo("t1", ["shop"]);
+    for (const path of ["/", "/login", "/explore", "/d/abc/requests", "/api/"]) assert.equal((await read(path)).items.length, 1, path);
+    process.env.EOL_LOOKUP = "false";
+    try {
+      const { items, flows } = await readSource("grafana", { url: base, token: TOKEN, repositories: [] });
+      assert.deepEqual([items.map((i) => [i.name, i.technologies, i.unresolved]), flows], [[["shop", [], []]], []]);
+      await assert.rejects(readSource("coolify", { url: base, token: TOKEN, repositories: [] }), /EOL_LOOKUP=false/);
+    } finally {
+      delete process.env.EOL_LOOKUP;
+    }
   });
 });
 

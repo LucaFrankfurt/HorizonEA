@@ -51,7 +51,7 @@
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 52 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 54 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -572,15 +572,17 @@ A connection asks another system what is really there and keeps applications, te
 
 - **Coolify** knows the servers with their operating system, the applications, databases and services, and which images run in which version.
 - **GitHub** knows which languages, frameworks and images your code uses: from `package.json`, `composer.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, their lock files where they help, version files such as `.nvmrc`, Dockerfiles and compose files. Every folder with files of this kind is an item of its own.
+- **Grafana** knows from the traces in Tempo which services exist and which addresses they really called within the last 24 hours.
 
-The dates come from <https://endoflife.date>, so `EOL_LOOKUP=false` switches connections off as well. Packages without a known lifecycle are left out.
+The dates come from <https://endoflife.date>, so `EOL_LOOKUP=false` switches the connections to Coolify and GitHub off as well. Packages without a known lifecycle are left out.
 
 ### Set up
 
 Admins add connections under **Settings → Connections**. The server needs `ENCRYPTION_KEY`, any long random text, to store the access tokens; the docker compose files take it from `SERVICE_PASSWORD_ENCRYPTION`, which Coolify generates. With `docker-compose.local.yml`, `ENCRYPTION_KEY` in `.env` works as well.
 
-- **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`.
+- **Coolify** (version 4): open **Keys & Tokens → API tokens** and create a token with the permission `read` only. If your instance does not offer this yet, switch on the API under **Settings → Advanced**. A token belongs to one team. Enter the address of the instance, e.g. `https://coolify.example.com`. With **Also read addresses from environment variables** HorizonEA finds out which other systems your applications are set up to call. The token then needs the permission `read:sensitive`, which can also read passwords.
 - **GitHub**: under **Settings → Developer settings → Fine-grained tokens** create a token with access to the repositories in question and the permission **Contents: Read-only**. Enter the repositories as `owner/name`, one per line, at most 50. For a GitHub Enterprise Server also enter the address of its API, e.g. `https://github.example.com/api/v3`.
+- **Grafana**: under **Administration → Users and access → Service accounts** add an account with the role `Viewer` and a token for it. Grafana needs a data source of the type Tempo (2.4 or later).
 
 ### Use
 
@@ -599,9 +601,13 @@ With **Read every day and apply the changes** the server reads the source once a
 
 A link that you delete although the source still confirms it comes back with the next apply; ignore the item instead. What names no fixed version is listed but not linked, such as the image `redis:latest`, or `Django>=5.0,<6.0`, which can be one of several releases.
 
+### Calls without an interface
+
+Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the services and the called addresses to your applications and IT assets, or create a SaaS application for a service of another company. The page of the connection then lists every call between them that no interface documents. **Add interface** documents it, **Ignore** leaves it out from now on. Nothing is added by itself. An address counts as gone when it is no longer configured, or after 30 days without a call.
+
 ### Security
 
-- Connections only read. They use no passwords, variables or compose files that Coolify may show to a token with more rights.
+- Connections only read. They use no passwords or compose files that Coolify may show to a token with more rights. Environment variables are read only when you switch that on: scheme, host and port of the addresses in them are kept together with the names of the variables, everything else is dropped at once. An address of which the host is not certain, because its password is not encoded, is left out.
 - Access tokens are stored encrypted (AES-256-GCM) and never shown again, neither in the app nor in the API, history or logs. Whoever changes the address has to enter the token again.
 - When `ENCRYPTION_KEY` changes or is lost, enter the tokens again. Everything else stays.
 - Redirects are not followed, and sources on private or loopback addresses are refused unless `CONNECTION_ALLOW_PRIVATE=true`. Connections do not use an outgoing proxy.
@@ -658,7 +664,7 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |
-| Connections (editor; add, change and delete: admin) | `GET/POST /api/connections` · `GET/PATCH/DELETE /api/connections/:id` · `POST …/:id/read` · `GET/PUT …/:id/items` · `POST …/:id/apply` |
+| Connections (editor; add, change and delete: admin) | `GET/POST /api/connections` · `GET/PATCH/DELETE /api/connections/:id` · `POST …/:id/read` · `GET/PUT …/:id/items` · `POST …/:id/apply` · `GET/POST …/:id/flows` |
 | Administration (admin) | `/api/users` · `/api/tokens` · `/api/webhooks` |
 | Description | `GET /api/openapi.json` |
 | Bulk | `GET /api/export` · `GET /api/export/:collection?format=csv\|json` · `POST /api/import` · `POST /api/demo-data[?empty=1]` |
@@ -751,7 +757,7 @@ All but the shared login are sent as `Authorization: Bearer <token>`. For viewer
 | Details | `get_application`, `get_technology`, `get_asset`, `get_interface`, `get_initiative` |
 | Create and update (read-write only) | `create_…` and `update_…` for `application`, `technology`, `asset`, `interface`, `application_technology`, `application_asset`, `initiative`, `initiative_item`, `initiative_phase`, `capability`, `application_capability`, `application_cost` |
 | Bulk and delete (read-write only) | `import_records` (dry run unless `dryRun=false`), `delete_record` (preview of everything that goes with it unless `confirm=true`) |
-| Connections to Coolify and GitHub (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`). Access tokens can only be entered in the app |
+| Connections (read-write only) | `list_connections`, `read_connection`, `decide_connection_items`, `apply_connection` (dry run unless `dryRun=false`), `compare_data_flows`, `decide_data_flows`. Access tokens can only be entered in the app |
 
 - Records are addressed by **name or id**, e.g. `sourceApplication: "SAP ECC 6.0"`. Input passes the same validation as the REST API.
 - **Resources**: `horizon://data-model` (fields and rules), `horizon://dashboard`, `horizon://applications/{record}`, `…/technologies/{record}`, `…/assets/{record}`, `…/initiatives/{record}`, and `horizon://export/{collection}` (CSV).

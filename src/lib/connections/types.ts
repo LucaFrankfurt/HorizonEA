@@ -16,6 +16,9 @@ export type ItemKind = (typeof SOURCE_KINDS)[number];
 /** Servers become IT assets, everything else belongs to an application. A host may also be an asset, e.g. a database account. */
 export const collectionOf = (kind: ItemKind) => (kind === "server" ? "asset" : "application");
 
+/** What a linked item stands for: only a host has to remember it. */
+export const recordCollectionOf = ({ kind, recordCollection }: { kind: ItemKind; recordCollection: "asset" | "application" | null }) => recordCollection ?? collectionOf(kind);
+
 /** new = nobody has decided yet, linked = kept in step with `recordId`, ignored = left out. */
 export const DECISIONS = ["new", "linked", "ignored"] as const;
 export type Decision = (typeof DECISIONS)[number];
@@ -93,8 +96,10 @@ export interface SourceFlow {
 
 export interface SourceSnapshot {
   items: SourceItem[];
-  /** Only sources that know who calls whom. */
+  /** Only sources that know who calls whom. Without it, addresses and calls found earlier are forgotten. */
   flows?: SourceFlow[];
+  /** External ids of callers whose calls could not be read this time. What is known about those stays. */
+  unread?: string[];
   /** Parts that could not be read, e.g. a repository the token may not see. Their items stay as they are. */
   problems: { externalId: string; message: string }[];
 }
@@ -111,11 +116,11 @@ export interface ItemSnapshot {
 }
 
 export interface ReaderSettings {
-  /** Base address: of the Coolify instance, or of the GitHub API (https://api.github.com). */
+  /** Base address: of the Coolify or Grafana instance, or of the GitHub API (https://api.github.com). */
   url: string;
   token: string;
   /** GitHub only: "owner/repo". */
   repositories: string[];
-  /** Coolify only: also take host names from environment variables. */
+  /** Coolify only: also take addresses from environment variables. */
   readAddresses?: boolean;
 }
