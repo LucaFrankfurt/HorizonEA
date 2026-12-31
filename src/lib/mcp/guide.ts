@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IMPORT_ORDER, RESOURCES } from "../api/resources";
 import { DELTA_META } from "../delta";
-import { STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
+import { CLASSIFICATION_DESCRIPTIONS, STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
 import { CRITICALITY_FACTOR, EOL_STATUS_META, SEVERITY_WEIGHT } from "../risk";
 import { createSchema } from "./schemas";
 
@@ -53,6 +53,14 @@ export function dataModelGuide(): string {
     "## Where applications run",
     "",
     "It is derived, not entered: a connection finds servers, environments and addresses by itself. Create an application-asset link only for what no connection knows, one per environment: leave out environment when it is that of the asset, and record a planned move as two links, As-Is for the old place and To-Be for the new one. When such a link names a place that a connection knows as well, it adds to it and the connection leaves it alone. Imports match a link by application, asset and environment; without the environment field, the only link between the two is meant.",
+    "",
+    "## Data flows",
+    "",
+    "An interface is one record with three views, all returned by get_interface. What flows: the data objects linked to it, each with a direction of its own, because source and target of a Synchronous API are caller and called, not the way of the data. How it runs: worked out from connections and links to IT assets, never entered. What was seen: calls and addresses the connections have found; a missing call is a hint and no proof.",
+    "",
+    "A data object is business information such as Customer or Invoice, not a table or a file. Reuse an existing one instead of adding a variant of its name. The applications with the hosting model SaaS count as outside: list_data_objects names them as externalRecipients.",
+    "",
+    ...list(CLASSIFICATION_DESCRIPTIONS),
     "",
     "## Delta",
     "",

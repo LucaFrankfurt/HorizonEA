@@ -36,6 +36,7 @@ const MONEY = new Set(["budget", "annualAmount"]);
 export function fieldValue(field: string, value: unknown, name?: string | null): string {
   if (value === null || value === undefined || value === "") return "—";
   if (name !== undefined) return name ?? "a deleted record";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
   if (MONEY.has(field) && typeof value === "number") return formatCurrency(value);
   return /(Date|^valid(From|To))$/.test(field) && isISODate(String(value)) ? formatDate(String(value)) : String(value);
 }

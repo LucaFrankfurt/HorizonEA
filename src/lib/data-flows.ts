@@ -1,4 +1,4 @@
-import type { DataObject, Interface, InterfaceDataObject } from "./db/schema";
+import type { Application, DataObject, Interface, InterfaceDataObject } from "./db/schema";
 import { DATA_CLASSIFICATIONS, type DataClassification } from "./domain";
 
 /**
@@ -34,6 +34,22 @@ export function dataFlowsOf(model: Pick<FlowModel, "interfaces" | "interfaceData
   });
 }
 
+/** A data object as one interface carries it. */
+export interface CarriedObject extends Pick<DataObject, "id" | "name" | "classification" | "personalData">, Pick<InterfaceDataObject, "direction"> {
+  linkId: string;
+}
+
+/** The data objects of every interface that has some, by name. */
+export function carriedObjects({ dataObjects, interfaceDataObjects }: Pick<FlowModel, "dataObjects" | "interfaceDataObjects">): Map<string, CarriedObject[]> {
+  const objects = new Map(dataObjects.map((object) => [object.id, object]));
+  const carried = new Map<string, CarriedObject[]>();
+  for (const { id: linkId, interfaceId, dataObjectId, direction } of interfaceDataObjects) {
+    const { id, name, classification, personalData } = objects.get(dataObjectId)!;
+    carried.set(interfaceId, [...(carried.get(interfaceId) ?? []), { linkId, id, name, classification, personalData, direction }].sort((a, b) => a.name.localeCompare(b.name)));
+  }
+  return carried;
+}
+
 /** What carries several data objects is as confidential as the most confidential one. */
 export const highestClass = (classes: DataClassification[]): DataClassification | null =>
   classes.length ? DATA_CLASSIFICATIONS[Math.max(...classes.map((c) => DATA_CLASSIFICATIONS.indexOf(c)))] : null;
@@ -43,37 +59,113 @@ export function holdersOf(model: Pick<FlowModel, "interfaces" | "interfaceDataOb
   const flows = dataFlowsOf(model).filter((flow) => flow.dataObjectId === dataObjectId);
   const leading = model.dataObjects.find((object) => object.id === dataObjectId)?.leadingApplicationId;
   const receives = new Set(flows.flatMap((flow) => (flow.bothWays ? [flow.from, flow.to] : [flow.to])));
+  const sends = new Set(flows.flatMap((flow) => (flow.bothWays ? [flow.from, flow.to] : [flow.from])));
   return [...new Set([...(leading ? [leading] : []), ...flows.flatMap((flow) => [flow.from, flow.to])])].map((applicationId) => ({
     applicationId,
     leading: applicationId === leading,
     receives: receives.has(applicationId),
+    sends: sends.has(applicationId),
   }));
+}
+
+/** Data that needs a second look before it leaves the house or goes over an open line. */
+export const isSensitive = ({ classification, personalData }: Pick<DataObject, "classification" | "personalData">) =>
+  personalData || classification === "Confidential" || classification === "Restricted";
+
+const OPEN = new Set(["http", "ws", "ftp", "tftp", "telnet", "ldap"]);
+const PROTECTED = new Set(["https", "wss", "sftp", "ftps", "ldaps", "ssh", "tls", "mtls", "ssl", "starttls", "vpn", "encrypted"]);
+
+/** Whether the protocol, a free text, plainly names one without encryption. "HTTP over TLS", "HTTP(S)" and "HTTP/2" do not, and neither does "REST". */
+export function isUnencrypted(protocol: string | null | undefined): boolean {
+  const words = (protocol ?? "").toLowerCase().replace(/\bhttp(\(s\)|\/s\b|\/?[23]\b)/g, "https").split(/[^a-z]+/);
+  return words.some((word) => OPEN.has(word)) && !words.some((word) => PROTECTED.has(word));
+}
+
+/** Something a person should look at. It follows from what is documented and is no verdict: contracts and tunnels are not known here. */
+export interface FlowCheck {
+  /** external = goes to a SaaS, or through one. unencrypted = goes over a protocol without encryption. */
+  kind: "external" | "unencrypted";
+  /** The SaaS; null for "unencrypted". */
+  applicationId: string | null;
+  interfaceIds: string[];
+}
+
+export interface CheckModel extends Pick<FlowModel, "dataObjects" | "interfaceDataObjects"> {
+  interfaces: (FlowModel["interfaces"][number] & Pick<Interface, "protocol" | "viaApplicationId">)[];
+  applications: Pick<Application, "id" | "hostingModel">[];
+}
+
+/** Every SaaS that gets a data object or passes it on, with the interfaces that lead there. */
+export function externalRecipients(model: Pick<CheckModel, "interfaces" | "interfaceDataObjects" | "applications">, dataObjectId: string): Map<string, string[]> {
+  const outside = new Set(model.applications.filter((a) => a.hostingModel === "SaaS").map((a) => a.id));
+  const viaOf = new Map(model.interfaces.map((i) => [i.id, i.viaApplicationId]));
+  const recipients = new Map<string, string[]>();
+  for (const { from, to, bothWays, interfaceId, dataObjectId: id } of dataFlowsOf(model)) {
+    if (id !== dataObjectId) continue;
+    for (const recipient of [to, bothWays ? from : null, viaOf.get(interfaceId)]) {
+      if (recipient && outside.has(recipient)) recipients.set(recipient, [...(recipients.get(recipient) ?? []), interfaceId]);
+    }
+  }
+  return recipients;
+}
+
+export function checksOf(model: CheckModel, dataObjectId: string): FlowCheck[] {
+  const object = model.dataObjects.find(({ id }) => id === dataObjectId);
+  if (!object || !isSensitive(object)) return [];
+  const carriers = new Set(model.interfaceDataObjects.filter((link) => link.dataObjectId === dataObjectId).map((link) => link.interfaceId));
+  const unencrypted = model.interfaces.filter((i) => carriers.has(i.id) && isUnencrypted(i.protocol)).map((i) => i.id);
+  return [
+    ...[...externalRecipients(model, dataObjectId)].map(([applicationId, interfaceIds]): FlowCheck => ({ kind: "external", applicationId, interfaceIds })),
+    ...(unencrypted.length ? [{ kind: "unencrypted" as const, applicationId: null, interfaceIds: unencrypted }] : []),
+  ];
 }
 
 export interface DataObjectSuggestion {
   name: string;
+  /** The data object of this name, when there is one already. Then only the links are missing. */
+  dataObjectId: string | null;
   interfaces: { id: string; name: string }[];
 }
 
-/** "Orders, deliveries and stock levels" → three names. */
+/** "Orders, deliveries (daily, XML) and stock levels" → three names. What is in brackets describes and is left out. */
 const partsOf = (text: string) =>
   text
+    .replace(/\([^()]*\)/g, " ")
     .split(/[,;\n]|\s(?:and|und|&)\s/i)
-    .map((part) => part.replace(/\s+/g, " ").replace(/^[\s\-–•]+|[\s.]+$/g, ""))
-    .filter((part) => part.length > 1 && part.length <= 60);
-const fold = (text: string) => text.toLowerCase();
+    .map((part) => part.replace(/\s+/g, " ").replace(/^[\s\-–•]+|[\s.…]+$/g, ""))
+    .filter((part) => part.length > 1 && part.length <= 60 && !/^(etc|usw)$/i.test(part));
+
+/** For comparing names: "Deliveries" and "delivery" are the same thing. */
+const foldName = (name: string) =>
+  name
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .replace(/ies$/, "y")
+    .replace(/(ss|x|ch|sh)es$/, "$1")
+    .replace(/([^su])s$/, "$1");
 
 /** Data objects that the free texts of the interfaces name and nobody has linked yet, the most frequent first. */
 export function suggestDataObjects(model: FlowModel): DataObjectSuggestion[] {
-  const objects = new Map(model.dataObjects.map((object) => [object.id, fold(object.name)]));
-  const linked = new Set(model.interfaceDataObjects.map((link) => `${link.interfaceId} ${objects.get(link.dataObjectId)}`));
+  const objects = new Map(model.dataObjects.map((object) => [object.id, object]));
+  const byName = new Map(model.dataObjects.map((object) => [foldName(object.name), object]));
+  const linked = new Map<string, Set<string>>();
+  for (const { interfaceId, dataObjectId } of model.interfaceDataObjects) {
+    const object = objects.get(dataObjectId);
+    if (object) linked.set(interfaceId, (linked.get(interfaceId) ?? new Set()).add(foldName(object.name)));
+  }
   const found = new Map<string, DataObjectSuggestion>();
   for (const { id, name, dataFlow } of model.interfaces) {
-    for (const part of new Map(partsOf(dataFlow ?? "").map((text) => [fold(text), text])).values()) {
-      if (linked.has(`${id} ${fold(part)}`)) continue;
-      const known = found.get(fold(part)) ?? { name: `${part[0].toUpperCase()}${part.slice(1)}`, interfaces: [] };
+    const parts = new Map(partsOf(dataFlow ?? "").map((text) => [foldName(text), text]));
+    const there = linked.get(id) ?? new Set();
+    // People may give an object another name than the text has. With as many links as names, nothing is missing.
+    if (there.size >= parts.size) continue;
+    for (const [key, text] of parts) {
+      if (there.has(key)) continue;
+      const object = byName.get(key);
+      const known = found.get(key) ?? { name: object?.name ?? `${text[0].toUpperCase()}${text.slice(1)}`, dataObjectId: object?.id ?? null, interfaces: [] };
       known.interfaces.push({ id, name });
-      found.set(fold(part), known);
+      found.set(key, known);
     }
   }
   return [...found.values()].sort((a, b) => b.interfaces.length - a.interfaces.length || a.name.localeCompare(b.name));

@@ -2,7 +2,7 @@ import { z } from "zod";
 import packageJson from "../../../package.json";
 import { SESSION_COOKIE } from "../auth/cookies";
 import { CONNECTION_KINDS, DECISIONS, SOURCE_KINDS } from "../connections/types";
-import { ROLES, type Role } from "../domain";
+import { DATA_CLASSIFICATIONS, DATA_DIRECTIONS, ROLES, type Role } from "../domain";
 import { nounOf } from "../mcp/lookup";
 import { FIELD_DESCRIPTIONS } from "../mcp/schemas";
 import { COMPARISONS, fieldsOf, isComparable, type Field } from "./query";
@@ -187,6 +187,34 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       body: asJson(object({ accept: listOf(text("Id of a step from the preview")) })),
       returns: asJson({ type: "object" }),
       errors: [404, 409, 412, 415, 422],
+    },
+  },
+  "/api/data-objects/link": {
+    post: {
+      tag: RESOURCES.dataObject.label,
+      summary: "Create data objects and link them to interfaces",
+      description: "All or nothing. A data object that exists under the name keeps its values and only gets the links; links that exist stay as they are.",
+      role: "editor",
+      body: asJson(
+        object({
+          dataObjects: listOf({
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              classification: { type: "string", enum: [...DATA_CLASSIFICATIONS], default: "Internal" },
+              personalData: { type: "boolean", default: false },
+              interfaces: listOf({
+                type: "object",
+                properties: { id: uuid, direction: { type: "string", enum: [...DATA_DIRECTIONS], default: "Source to target" }, notes: { type: ["string", "null"] } },
+                required: ["id"],
+              }),
+            },
+            required: ["name", "interfaces"],
+          }),
+        }),
+      ),
+      returns: asJson(object({ created: { type: "integer", description: "New data objects" }, linked: { type: "integer", description: "New links" } })),
+      errors: [409, 415, 422],
     },
   },
   "/api/impact": {

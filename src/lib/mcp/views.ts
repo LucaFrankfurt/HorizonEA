@@ -3,12 +3,14 @@ import { capabilityPath } from "../capabilities";
 import { planText } from "../eol-plan";
 import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 import { annualCost } from "../costs";
+import { carriedObjects, externalRecipients, holdersOf } from "../data-flows";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
-import type { Application, Asset, Initiative, Interface, Technology } from "../db/schema";
-import { interfaceDelta, TRANSFORMING_STRATEGIES } from "../delta";
+import type { Application, Asset, DataObject, Initiative, Interface, Technology } from "../db/schema";
+import { interfaceDelta, TRANSFORMING_STRATEGIES, visibleInMode } from "../delta";
+import type { InterfaceEvidence } from "../observed";
 import { eolStatus, techLabel } from "../risk";
-import type { Deployment } from "../runtime";
+import { pathsOf, type Deployment } from "../runtime";
 import { placesOn, runtimeOf, type Place } from "../runtime-view";
 import { applicationCostView, initiativeCostView, portfolioCostView } from "./cost-views";
 import { labelOf, rowsOf } from "./lookup";
@@ -90,6 +92,7 @@ export function applicationDetail(model: LoadedModel, app: Application, deployme
   const technologies = byId(model.technologies);
   const assets = byId(model.assets);
   const applications = byId(model.applications);
+  const carried = carriedObjects(model);
   const risk = model.risks.get(app.id);
   const runtime = runtimeOf(model, deployments, app.id);
   return {
@@ -152,6 +155,7 @@ export function applicationDetail(model: LoadedModel, app: Application, deployme
           partner: partner?.name ?? null,
           partnerId: partner?.id ?? null,
           dataFlow: i.dataFlow,
+          dataObjects: carried.get(i.id) ?? [],
           protocol: i.protocol,
           integrationPattern: i.integrationPattern,
           viaApplication: applications.get(i.viaApplicationId ?? "")?.name ?? null,
@@ -273,6 +277,73 @@ export const interfaceView = (model: LoadedModel, iface: Interface) => ({
   ...recordView(model, "interface", iface as unknown as Row),
   delta: interfaceDelta(iface),
 });
+
+/** How an interface runs, in the landscapes it exists in. A path that is the same in both is listed once. */
+function runtimePaths(model: LoadedModel, iface: Interface, deployments: Deployment[]) {
+  const applications = byId(model.applications);
+  const assets = byId(model.assets);
+  const nameOf = (id: string | null) => (id ? (applications.get(id)?.name ?? null) : null);
+  const place = (applicationId: string, deployment: Deployment | null) => {
+    const asset = deployment?.assetId ? assets.get(deployment.assetId) : undefined;
+    return {
+      application: nameOf(applicationId),
+      external: applications.get(applicationId)?.hostingModel === "SaaS",
+      asset: asset?.name ?? null,
+      location: asset?.location ?? null,
+      addresses: deployment?.addresses ?? [],
+      proxy: deployment?.proxy ?? null,
+      entryApplication: nameOf(deployment?.entryApplicationId ?? null),
+    };
+  };
+  const found = new Map<string, { architectureState: string }>();
+  for (const [mode, state] of [["as-is", "As-Is"], ["to-be", "To-Be"]] as const) {
+    if (!visibleInMode(iface.architectureState, mode)) continue;
+    for (const { environment, certain, from, viaApplicationId, to } of pathsOf({ interfaces: [iface] }, deployments.filter((d) => visibleInMode(d.state, mode)))) {
+      const path = { environment, certain, from: place(iface.sourceApplicationId, from), viaApplication: nameOf(viaApplicationId), to: place(iface.targetApplicationId, to) };
+      const key = JSON.stringify(path);
+      found.set(key, { architectureState: found.has(key) ? "Both" : state, ...path });
+    }
+  }
+  return [...found.values()];
+}
+
+export function interfaceDetail(model: LoadedModel, iface: Interface, deployments: Deployment[], evidence: InterfaceEvidence, connectionNames: Map<string, string>) {
+  const notes = new Map(model.interfaceDataObjects.map((link) => [link.id, link.notes]));
+  return {
+    ...interfaceView(model, iface),
+    dataObjects: (carriedObjects(model).get(iface.id) ?? []).map((object) => ({ ...object, notes: notes.get(object.linkId) })),
+    paths: runtimePaths(model, iface, deployments),
+    observed: {
+      status: evidence.status,
+      callsPerDay: evidence.calls,
+      lastSeenAt: evidence.lastSeenAt,
+      evidence: evidence.flows.map(({ connectionId, from, to, evidence: kind, protocol, detail, calls, lastSeenAt }) => ({
+        connection: connectionNames.get(connectionId) ?? null,
+        evidence: kind,
+        from: from.name,
+        to: to.name,
+        protocol,
+        foundIn: detail,
+        callsPerDay: calls,
+        lastSeenAt,
+      })),
+    },
+  };
+}
+
+/** Who has a data object in one landscape. */
+export function dataObjectView(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
+  const applications = byId(model.applications);
+  const nameOf = (id: string) => applications.get(id)!.name;
+  const interfaces = model.interfaces.filter((i) => visibleInMode(i.architectureState, state));
+  const carriers = new Set(model.interfaceDataObjects.filter((link) => link.dataObjectId === object.id).map((link) => link.interfaceId));
+  return {
+    ...recordView(model, "dataObject", object as unknown as Row),
+    holders: holdersOf({ ...model, interfaces }, object.id).map(({ applicationId, ...roles }) => ({ application: nameOf(applicationId), ...roles })),
+    externalRecipients: [...externalRecipients({ ...model, interfaces }, object.id).keys()].map(nameOf),
+    interfaces: interfaces.filter((i) => carriers.has(i.id)).map(({ id, name }) => ({ id, name })),
+  };
+}
 
 export function initiativeSummary(model: LoadedModel, initiative: Initiative) {
   const phases = model.initiativePhases.filter((p) => p.initiativeId === initiative.id);

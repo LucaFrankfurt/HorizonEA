@@ -25,6 +25,9 @@ describe("search", () => {
   before(async () => {
     const db = await getDb();
     await createRecord(db, "application", { name: "100% _Special", businessDomain: "Sales & CRM" }, SYSTEM);
+    const { interfaces } = await loadModelFrom(db);
+    const { id } = await createRecord(db, "dataObject", { name: "Consignment note", classification: "Restricted" }, SYSTEM);
+    await createRecord(db, "interfaceDataObject", { interfaceId: interfaces.find((i) => i.name === "Freight orders")!.id, dataObjectId: id }, SYSTEM);
     model = await loadModelFrom(db);
   });
   const names = (q: string) => searchRecords(model, q).map((hit) => `${hit.type}: ${hit.name}`);
@@ -35,6 +38,8 @@ describe("search", () => {
       ["kubernetes 1.34", "Technologies: Kubernetes 1.34"],
       [model.assets[0].name.toLowerCase(), `IT assets: ${model.assets[0].name}`],
       [model.interfaces[0].name, `Interfaces: ${model.interfaces[0].name}`],
+      ["consignment", "Data objects: Consignment note"],
+      ["consignment", "Interfaces: Freight orders"],
       ["legacy crm", "Initiatives: Legacy CRM Replacement"],
       ["payroll", "Capabilities: Payroll"],
     ]) assert.ok(names(query).includes(expected), `${query} → ${names(query).join(", ")}`);
@@ -43,9 +48,9 @@ describe("search", () => {
   it("leads to pages that exist and ranks names first", () => {
     const hits = searchRecords(model, "sap");
     assert.ok(hits[0].name.startsWith("SAP"), hits[0].name);
-    for (const hit of searchRecords(model, "e")) assert.match(hit.href, /^\/(applications|technologies|assets|transformations|capabilities)\/[0-9a-f-]{36}$/);
+    for (const hit of searchRecords(model, "e")) assert.match(hit.href, /^\/(applications|technologies|assets|interfaces|data-objects|transformations|capabilities)\/[0-9a-f-]{36}$/);
     const iface = model.interfaces[0];
-    assert.equal(searchRecords(model, iface.name).find((h) => h.id === iface.id)!.href, `/applications/${iface.sourceApplicationId}`);
+    assert.equal(searchRecords(model, iface.name).find((h) => h.id === iface.id)!.href, `/interfaces/${iface.id}`);
   });
 
   it("needs every word, takes characters literally and limits the hits per type", () => {

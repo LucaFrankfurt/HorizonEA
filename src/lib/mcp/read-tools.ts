@@ -2,15 +2,17 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ApiError } from "../api/records";
 import { capabilityPath, capabilityTree, flatten } from "../capabilities";
+import { loadComparison, loadDeployments } from "../data/flows";
 import { buildDashboard, eolGapFinder, eolInUse, listEolEntries } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import { addMonths } from "../dates";
-import type { Application, Asset, Initiative, Technology } from "../db/schema";
+import { connections, type Application, type Asset, type Initiative, type Interface, type Technology } from "../db/schema";
 import { interfaceDelta } from "../delta";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
   CRITICALITIES,
+  DATA_CLASSIFICATIONS,
   ENVIRONMENTS,
   HOSTING_MODELS,
   INITIATIVE_STATUSES,
@@ -30,8 +32,10 @@ import {
   applicationSummary,
   assetDetail,
   assetSummary,
+  dataObjectView,
   initiativeDetail,
   initiativeSummary,
+  interfaceDetail,
   interfaceView,
   isOverdue,
   initiativesFor,
@@ -94,13 +98,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "search",
     {
       title: "Search",
-      description: "Finds applications, technologies, assets, interfaces and initiatives by text when you do not know which collection a term belongs to.",
+      description: "Finds applications, technologies, assets, interfaces, data objects and initiatives by text when you do not know which collection a term belongs to.",
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(MAX_QUERY).describe("Words that must all appear in the record"), limit: page.limit, offset: page.offset }),
       annotations,
     },
     guarded(async ({ query: text, limit, offset }) => {
       const m = await model();
-      const hits = (["application", "technology", "asset", "initiative", "interface"] as const).flatMap((key) =>
+      const hits = (["application", "technology", "asset", "initiative", "interface", "dataObject"] as const).flatMap((key) =>
         rowsOf(m, key)
           .filter((row) => matchesText(text, labelOf(key, row), row.description, row.owner, row.vendor, row.businessDomain, row.location, row.notes, row.dataFlow, row.protocol, row.riskNotes))
           .map((row) => ({ type: key, id: row.id, name: labelOf(key, row), description: row.description ?? row.notes ?? row.dataFlow ?? null })),
@@ -155,7 +159,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
@@ -256,7 +260,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "list_interfaces",
     {
       title: "List interfaces",
-      description: "Interfaces (data flows) between applications. Filter by application to see everything connected to it.",
+      description: "Interfaces (data flows) between applications. Filter by application to see everything connected to it. get_interface adds the data objects, how it runs and whether it was seen.",
       inputSchema: z.strictObject({
         query,
         application: z.string().optional().describe("Name or id; matches the source or the target"),
@@ -278,6 +282,52 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
             equals(args.architectureState, i.architectureState),
         )
         .map((i) => interfaceView(m, i));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_interface",
+    {
+      title: "Get interface",
+      description:
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that the target runs in several places and nothing says which one answers, external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. linkId is what update_interface_data_object and delete_record need.",
+      inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const db = await ctx.getDb();
+      const iface = findRecord(m, "interface", args.interface) as unknown as Interface;
+      const names = new Map((await db.select({ id: connections.id, name: connections.name }).from(connections)).map(({ id, name }) => [id, name]));
+      return result(interfaceDetail(m, iface, await loadDeployments(m, db), (await loadComparison(m, db)).interfaces.get(iface.id)!, names));
+    }),
+  );
+
+  server.registerTool(
+    "list_data_objects",
+    {
+      title: "List data objects",
+      description:
+        "Business information such as Customer or Invoice with its classification and who has it. holders: the leading application and everyone who receives or sends it. externalRecipients: applications with the hosting model SaaS that get it or pass it on. Use it to answer where personal or confidential data goes.",
+      inputSchema: z.strictObject({
+        query,
+        classification: z.enum(DATA_CLASSIFICATIONS).optional(),
+        personalData: z.boolean().optional(),
+        application: z.string().optional().describe("Name or id; only what this application holds"),
+        external: z.boolean().optional().describe("true = only what goes to a SaaS, false = only what does not"),
+        state: z.enum(["as-is", "to-be"]).default("as-is").describe("Interfaces of the current or of the target landscape"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const holder = args.application ? labelOf("application", findRecord(m, "application", args.application)) : undefined;
+      const rows = m.dataObjects
+        .filter((o) => matchesText(args.query, o.name, o.description, o.owner) && equals(args.classification, o.classification) && equals(args.personalData, o.personalData))
+        .map((o) => dataObjectView(m, o, args.state))
+        .filter((o) => (holder === undefined || o.holders.some((h) => h.application === holder)) && equals(args.external, o.externalRecipients.length > 0));
       return result(paginate(rows, args));
     }),
   );
