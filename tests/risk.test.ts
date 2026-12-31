@@ -109,7 +109,7 @@ describe("assessPortfolio", () => {
       applications: [app("a1")],
       technologies: [tech("os", { category: "Operating System", standardizationStatus: "Prohibited" })],
       assets: [asset("srv", { operatingSystemId: "os", eolDate: "2027-03-01" })],
-      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, revision: 1, createdAt: ts, updatedAt: ts }],
+      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, environment: null, address: null, entryApplicationId: null, architectureState: "Both", revision: 1, createdAt: ts, updatedAt: ts }],
     });
     const risk = assessPortfolio(m, TODAY).get("a1")!;
     assert.equal(risk.level, "critical");

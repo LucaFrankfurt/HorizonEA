@@ -41,6 +41,8 @@ const SAMPLES: [ResourceKey, (ids: Record<string, string>) => Row, Row][] = [
   ["applicationAsset", (ids) => ({ applicationId: ids.application, assetId: ids.asset }), { role: "Database server" }],
   ["applicationCapability", (ids) => ({ applicationId: ids.application, capabilityId: ids.capability }), { supportLevel: "Partial" }],
   ["applicationCost", (ids) => ({ applicationId: ids.application, category: "Licence", annualAmount: 1200 }), { annualAmount: 1500 }],
+  ["dataObject", (ids) => ({ name: "Customer", personalData: true, leadingApplicationId: ids.application }), { classification: "Confidential" }],
+  ["interfaceDataObject", (ids) => ({ interfaceId: ids.interface, dataObjectId: ids.dataObject }), { direction: "Both ways" }],
   ["initiative", () => ({ name: "CRM renewal", strategy: "Replace" }), { status: "In Progress" }],
   ["initiativeItem", (ids) => ({ initiativeId: ids.initiative, kind: "Application", sourceApplicationId: ids.application }), { notes: "Pilot first" }],
   ["initiativePhase", (ids) => ({ initiativeId: ids.initiative, name: "Pilot" }), { status: "Completed" }],

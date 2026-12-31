@@ -245,8 +245,11 @@ describe("matching rows", () => {
   it("uses natural keys that agree with the unique indexes", () => {
     for (const { key, table, naturalKey } of Object.values(RESOURCES)) {
       const unique = getTableConfig(table).indexes.filter((index) => index.config.unique);
-      assert.equal(unique.length, hasUniqueKey(key) ? 1 : 0, key);
-      for (const index of unique) assert.deepEqual(index.config.columns.map((c) => (c as { name: string }).name), naturalKey.map((field) => table[field].name), key);
+      assert.equal(unique.length > 0, hasUniqueKey(key), key);
+      const columns = unique.map((index) => ({ names: index.config.columns.map((c) => (c as { name: string }).name), whole: !index.config.where }));
+      const names = naturalKey.map((field) => table[field].name);
+      // A key that may be empty in one column takes two partial indexes: with that column, and without it.
+      assert.deepEqual(columns.map((index) => index.names).sort((a, b) => b.length - a.length), !unique.length ? [] : columns.every((index) => index.whole) ? [names] : [names, names.slice(0, -1)], key);
     }
   });
 

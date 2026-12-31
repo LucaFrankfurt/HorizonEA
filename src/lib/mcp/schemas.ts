@@ -58,10 +58,11 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     name: "Interface name, e.g. Order events",
     sourceApplication: "Application that calls the other one (Synchronous API) or sends the data (all other patterns)",
     targetApplication: "Application that is called or receives the data; must differ from the source",
-    dataFlow: "What is transferred",
+    dataFlow: "What is transferred, as free text. Link data objects to it for the logical view",
     protocol: "Protocol, e.g. REST/HTTPS, Kafka, SFTP",
     integrationPattern: "Integration pattern",
-    direction: "Data flow direction",
+    viaApplication: "Application that only passes the data on, e.g. a message broker or an API gateway. Source and target stay the two real ends",
+    direction: "Bidirectional = both sides depend on each other. Which way the data goes is recorded per data object",
     architectureState: "As-Is = current landscape only, To-Be = target landscape only, Both = kept",
     description: "Free text",
   },
@@ -74,6 +75,10 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     application: "Application that runs on the asset",
     asset: "Asset it runs on",
     role: "Role of the asset, e.g. Application server",
+    environment: "Environment of the application there; leave out when it is that of the asset",
+    address: "Address under which others reach it there, e.g. https://shop.example.com or db.internal:5432. No access data",
+    entryApplication: "Application in front of it, e.g. a CDN or an API gateway",
+    architectureState: "As-Is = runs there today only, To-Be = will run there, Both = stays",
   },
   initiative: {
     name: "Unique initiative name",
@@ -126,6 +131,20 @@ export const FIELD_DESCRIPTIONS: Record<ResourceKey, Record<string, string>> = {
     validTo: `Last day the cost applies; must not be before validFrom. ${DATE}`,
     notes: "Free text, e.g. contract number",
   },
+  dataObject: {
+    name: "Unique name of the business information, e.g. Customer. Not a table or a file",
+    description: "What it contains",
+    classification: "How confidential it is",
+    personalData: "Whether it contains data about people",
+    leadingApplication: "Application that holds the leading copy",
+    owner: "Responsible person or team",
+  },
+  interfaceDataObject: {
+    interface: "Interface that carries it",
+    dataObject: "Data object it carries",
+    direction: "Which way the data goes. For a Synchronous API the source calls the target, but often gets the data from it",
+    notes: "Purpose or scope",
+  },
 };
 
 const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
@@ -134,6 +153,8 @@ const REFERENCE_HINT: Partial<Record<ResourceKey, string>> = {
   asset: "name or id",
   initiative: "name or id",
   capability: "name or id",
+  interface: "name or id",
+  dataObject: "name or id",
 };
 
 const isNullable = (schema: JsonSchema) => !!schema.anyOf?.some((option) => option.type === "null");

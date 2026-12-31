@@ -22,6 +22,8 @@ export function rowsOf(model: LoadedModel, key: ResourceKey): Row[] {
     capability: model.capabilities,
     applicationCapability: model.applicationCapabilities,
     applicationCost: model.applicationCosts,
+    dataObject: model.dataObjects,
+    interfaceDataObject: model.interfaceDataObjects,
   };
   return rows[key] as Row[];
 }
@@ -31,7 +33,7 @@ export const labelOf = (key: ResourceKey, row: Row) =>
   key === "technology" ? techLabel(row as unknown as Technology) : String(row.name ?? row.id);
 
 const fold = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost"];
+const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost", "interfaceDataObject"];
 
 /**
  * Finds one record by id or by its exact, case-insensitive name. Technologies

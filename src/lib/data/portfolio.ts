@@ -11,6 +11,8 @@ export interface LoadedModel extends PortfolioModel {
   capabilities: s.Capability[];
   applicationCapabilities: s.ApplicationCapability[];
   applicationCosts: s.ApplicationCost[];
+  dataObjects: s.DataObject[];
+  interfaceDataObjects: s.InterfaceDataObject[];
   today: string;
   risks: Map<string, ApplicationRisk>;
   deltas: Map<string, DeltaStatus>;
@@ -36,6 +38,8 @@ export async function loadModelIn(tx: Database): Promise<LoadedModel> {
   const capabilities = await tx.select().from(s.capabilities).orderBy(asc(s.capabilities.sortOrder), asc(s.capabilities.name));
   const applicationCapabilities = await tx.select().from(s.applicationCapabilities);
   const applicationCosts = await tx.select().from(s.applicationCosts).orderBy(asc(s.applicationCosts.category), asc(s.applicationCosts.validFrom));
+  const dataObjects = await tx.select().from(s.dataObjects).orderBy(asc(s.dataObjects.name));
+  const interfaceDataObjects = await tx.select().from(s.interfaceDataObjects).orderBy(asc(s.interfaceDataObjects.createdAt));
 
   const model: PortfolioModel = {
     applications,
@@ -51,5 +55,5 @@ export async function loadModelIn(tx: Database): Promise<LoadedModel> {
   const risks = assessPortfolio(model, today);
   const modified = modifiedApplicationIds(model);
   const deltas = new Map(applications.map((a) => [a.id, applicationDelta(a, modified)]));
-  return { ...model, initiativePhases, capabilities, applicationCapabilities, applicationCosts, today, risks, deltas };
+  return { ...model, initiativePhases, capabilities, applicationCapabilities, applicationCosts, dataObjects, interfaceDataObjects, today, risks, deltas };
 }

@@ -19,6 +19,7 @@ const PATH = "/settings/connections";
 const TOKEN_HELP: Record<ConnectionKind, string> = {
   coolify: "In Coolify under Keys & Tokens → API tokens. The permission “read” is enough.",
   github: "On GitHub under Settings → Developer settings → Fine-grained tokens. Give it access to these repositories with the permission “Contents: Read-only”.",
+  grafana: "In Grafana under Administration → Users and access → Service accounts. The role “Viewer” is enough.",
 };
 
 function fields(kind: ConnectionKind, stored: boolean): FieldDef[] {

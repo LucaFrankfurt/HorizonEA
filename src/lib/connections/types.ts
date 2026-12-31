@@ -6,13 +6,14 @@ import type { TechCategory } from "../domain";
  * products those components are and until when they are supported, and `plan.ts`
  * compares the result with the repository.
  */
-export const CONNECTION_KINDS = ["coolify", "github"] as const;
+export const CONNECTION_KINDS = ["coolify", "github", "grafana"] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 
-export const SOURCE_KINDS = ["server", "application", "service", "database", "repository"] as const;
+/** telemetry = something that sends traces, known by its service name. host = an address that others call. */
+export const SOURCE_KINDS = ["server", "application", "service", "database", "repository", "telemetry", "host"] as const;
 export type ItemKind = (typeof SOURCE_KINDS)[number];
 
-/** Servers become IT assets, everything else belongs to an application. */
+/** Servers become IT assets, everything else belongs to an application. A host may also be an asset, e.g. a database account. */
 export const collectionOf = (kind: ItemKind) => (kind === "server" ? "asset" : "application");
 
 /** new = nobody has decided yet, linked = kept in step with `recordId`, ignored = left out. */
@@ -73,8 +74,27 @@ export interface SourceItem {
   runsOn: string[];
 }
 
+/** traces = calls that really happened; configuration = an address that is set, whether it is used or not. */
+export const EVIDENCE = ["traces", "configuration"] as const;
+export type Evidence = (typeof EVIDENCE)[number];
+
+/** A call from one item to another, both named by their external id. */
+export interface SourceFlow {
+  from: string;
+  to: string;
+  evidence: Evidence;
+  /** Scheme, e.g. "https" or "postgresql". */
+  protocol?: string;
+  /** Where it was found, e.g. "SCHEDULER_URL". Never a value. */
+  detail?: string;
+  /** Calls within the last 24 hours, for traces. */
+  calls?: number;
+}
+
 export interface SourceSnapshot {
   items: SourceItem[];
+  /** Only sources that know who calls whom. */
+  flows?: SourceFlow[];
   /** Parts that could not be read, e.g. a repository the token may not see. Their items stay as they are. */
   problems: { externalId: string; message: string }[];
 }
@@ -96,4 +116,6 @@ export interface ReaderSettings {
   token: string;
   /** GitHub only: "owner/repo". */
   repositories: string[];
+  /** Coolify only: also take host names from environment variables. */
+  readAddresses?: boolean;
 }

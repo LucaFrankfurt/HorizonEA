@@ -7,7 +7,7 @@ import { withChanges } from "../changes";
 import type { Database } from "../db/client";
 import { readConsistently } from "../db/collections";
 import { applications, assets, connectionItems, connectionLinks, connections, type Connection, type ConnectionItem } from "../db/schema";
-import type { Environment } from "../domain";
+import { environmentOf } from "../runtime";
 import { unseal } from "../secret-box";
 import { zodIssues } from "../validation";
 import { planSync, publicPlan, type PlannedChange } from "./plan";
@@ -177,13 +177,6 @@ const decisionsSchema = z
   .min(1, "Must contain at least one decision");
 
 export type ItemDecision = z.input<typeof decisionsSchema>[number];
-
-/** "Shop / staging" or "db-dev-1"; everything that does not say so is taken for production. */
-function environmentOf({ name, snapshot }: ConnectionItem): Environment {
-  const words = `${name} ${snapshot.facts.Project ?? ""}`.toLowerCase().split(/[^a-z]+/);
-  if (words.some((word) => ["dev", "development"].includes(word))) return "Dev";
-  return words.some((word) => ["staging", "stage", "test", "testing"].includes(word)) ? "Staging" : "Prod";
-}
 
 /** Facts that change too often for a description, or that become a link. */
 const PASSING = new Set(["Status", "Image", "Proxy", "Server"]);

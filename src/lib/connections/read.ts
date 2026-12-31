@@ -1,9 +1,10 @@
 import { loadCatalog } from "./catalog";
 import { readCoolify } from "./coolify";
 import { readGitHub } from "./github";
+import { readGrafana } from "./grafana";
 import type { ConnectionKind, ItemSnapshot, ReaderSettings, SourceItem, SourceSnapshot } from "./types";
 
-const READERS: Record<ConnectionKind, (settings: ReaderSettings) => Promise<SourceSnapshot>> = { coolify: readCoolify, github: readGitHub };
+const READERS: Record<ConnectionKind, (settings: ReaderSettings) => Promise<SourceSnapshot>> = { coolify: readCoolify, github: readGitHub, grafana: readGrafana };
 
 export type ReadItem = ItemSnapshot & Pick<SourceItem, "kind" | "externalId" | "name">;
 

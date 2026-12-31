@@ -5,6 +5,8 @@ import {
   ASSET_TYPES,
   COST_CATEGORIES,
   CRITICALITIES,
+  DATA_CLASSIFICATIONS,
+  DATA_DIRECTIONS,
   ENVIRONMENTS,
   HOSTING_MODELS,
   INITIATIVE_STATUSES,
@@ -65,6 +67,21 @@ export function looseEnum<const T extends readonly [string, ...string[]]>(values
   return z.preprocess((v) => (v === null || (typeof v === "string" && v.trim() === "") ? undefined : v), fallback ? inner.default(fallback as never) : inner);
 }
 
+/** For spreadsheets as well, which write "yes" or "TRUE". */
+const flag = z.preprocess((v) => {
+  if (v === null || v === undefined || (typeof v === "string" && v.trim() === "")) return undefined;
+  const word = typeof v === "string" ? v.trim().toLowerCase() : v;
+  return word === "true" || word === "yes" ? true : word === "false" || word === "no" ? false : v;
+}, z.boolean("Must be true or false").default(false));
+
+/** "https://shop.example.com", "db.internal:5432" or "10.0.0.5". Everybody can read it, so it must not carry access data. */
+const optionalAddress = optionalText(300).superRefine((text, ctx) => {
+  if (!text) return;
+  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `tcp://${text}`;
+  if (/\s/.test(text) || !URL.canParse(url) || !new URL(url).hostname) ctx.addIssue({ code: "custom", message: "Enter an address, e.g. https://shop.example.com or db.internal:5432" });
+  else if (new URL(url).username || new URL(url).password) ctx.addIssue({ code: "custom", message: "The address must not contain a user name or password" });
+});
+
 // ---------------------------------------------------------------------------
 // Entity schemas (base objects; use `.partial()` for updates)
 // ---------------------------------------------------------------------------
@@ -113,6 +130,7 @@ export const interfaceSchema = z.object({
   dataFlow: optionalText(500),
   protocol: optionalText(120),
   integrationPattern: looseEnum(INTEGRATION_PATTERNS, "Synchronous API"),
+  viaApplicationId: optionalId,
   direction: looseEnum(INTERFACE_DIRECTIONS, "Unidirectional"),
   architectureState: looseEnum(ARCHITECTURE_STATES, "Both"),
   description: optionalText(),
@@ -128,6 +146,26 @@ export const applicationAssetSchema = z.object({
   applicationId: id,
   assetId: id,
   role: optionalText(200),
+  environment: z.preprocess((v) => (v === undefined || (typeof v === "string" && v.trim() === "") ? null : v), z.union([z.null(), looseEnum(ENVIRONMENTS)], { error: () => `Must be one of: ${ENVIRONMENTS.join(", ")}` })),
+  address: optionalAddress,
+  entryApplicationId: optionalId,
+  architectureState: looseEnum(ARCHITECTURE_STATES, "Both"),
+});
+
+export const dataObjectSchema = z.object({
+  name: requiredText(),
+  description: optionalText(),
+  classification: looseEnum(DATA_CLASSIFICATIONS, "Internal"),
+  personalData: flag,
+  leadingApplicationId: optionalId,
+  owner: optionalText(200),
+});
+
+export const interfaceDataObjectSchema = z.object({
+  interfaceId: id,
+  dataObjectId: id,
+  direction: looseEnum(DATA_DIRECTIONS, "Source to target"),
+  notes: optionalText(500),
 });
 
 export const initiativeSchema = z.object({
@@ -206,12 +244,16 @@ export const crossRules: Record<string, (rec: Rec) => Issues> = {
     ...dateOrder(r, "eolDate", "extendedSupportEndDate", "Extended support must end after the official EOL"),
   }),
   asset: () => ({}),
-  interface: (r): Issues =>
-    r.sourceApplicationId && r.sourceApplicationId === r.targetApplicationId
-      ? { targetApplicationId: "Source and target must be different applications" }
-      : {},
+  interface: (r) => {
+    const issues: Issues = {};
+    if (r.sourceApplicationId && r.sourceApplicationId === r.targetApplicationId) issues.targetApplicationId = "Source and target must be different applications";
+    if (r.viaApplicationId && (r.viaApplicationId === r.sourceApplicationId || r.viaApplicationId === r.targetApplicationId)) issues.viaApplicationId = "Must be neither the source nor the target";
+    return issues;
+  },
   applicationTechnology: () => ({}),
-  applicationAsset: () => ({}),
+  applicationAsset: (r): Issues => (r.entryApplicationId && r.entryApplicationId === r.applicationId ? { entryApplicationId: "An application cannot stand in front of itself" } : {}),
+  dataObject: () => ({}),
+  interfaceDataObject: () => ({}),
   initiative: (r) => dateOrder(r, "startDate", "targetDate", "Target completion must be after the start date"),
   initiativeItem: (r) => {
     const issues: Issues = {};

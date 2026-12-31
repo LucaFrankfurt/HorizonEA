@@ -51,6 +51,8 @@ function fixture(): LoadedModel {
     capabilities: [],
     applicationCapabilities: [],
     applicationCosts: [],
+    dataObjects: [],
+    interfaceDataObjects: [],
     today: TODAY,
     risks: assessPortfolio(base, TODAY),
     deltas: new Map(base.applications.map((a) => [a.id, applicationDelta(a, modified)])),

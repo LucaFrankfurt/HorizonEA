@@ -32,6 +32,11 @@ export const INTEGRATION_PATTERNS = [
 ] as const;
 export const INTERFACE_DIRECTIONS = ["Unidirectional", "Bidirectional"] as const;
 
+/** How far a data object may spread, the least confidential first. */
+export const DATA_CLASSIFICATIONS = ["Public", "Internal", "Confidential", "Restricted"] as const;
+/** Which way the data goes. For a synchronous call that says nothing about: source and target are caller and called. */
+export const DATA_DIRECTIONS = ["Source to target", "Target to source", "Both ways"] as const;
+
 export const MIGRATION_STRATEGIES = ["Rehost", "Replatform", "Refactor", "Replace", "Retire", "Retain"] as const;
 export const INITIATIVE_STATUSES = ["Backlog", "In Progress", "Blocked", "Completed"] as const;
 export const PHASE_STATUSES = ["Planned", "In Progress", "Completed"] as const;
@@ -53,6 +58,8 @@ export type AssetType = (typeof ASSET_TYPES)[number];
 export type Environment = (typeof ENVIRONMENTS)[number];
 export type IntegrationPattern = (typeof INTEGRATION_PATTERNS)[number];
 export type InterfaceDirection = (typeof INTERFACE_DIRECTIONS)[number];
+export type DataClassification = (typeof DATA_CLASSIFICATIONS)[number];
+export type DataDirection = (typeof DATA_DIRECTIONS)[number];
 export type MigrationStrategy = (typeof MIGRATION_STRATEGIES)[number];
 export type InitiativeStatus = (typeof INITIATIVE_STATUSES)[number];
 export type PhaseStatus = (typeof PHASE_STATUSES)[number];

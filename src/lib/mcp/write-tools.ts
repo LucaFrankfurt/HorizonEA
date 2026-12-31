@@ -26,6 +26,8 @@ const CREATE: Record<ResourceKey, string> = {
   capability: "Adds a business capability to the capability map.",
   applicationCapability: "Records that an application supports a business capability.",
   applicationCost: "Adds a yearly run cost line to an application.",
+  dataObject: "Adds a data object: business information such as Customer or Invoice, with its confidentiality.",
+  interfaceDataObject: "Records that an interface carries a data object, and which way it goes.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -42,6 +44,8 @@ const RECORD: Record<ResourceKey, string> = {
   capability: "Name or id of the capability to update",
   applicationCapability: "Id of the link, returned by get_application",
   applicationCost: "Id of the cost line, returned by get_application",
+  dataObject: "Name or id of the data object to update",
+  interfaceDataObject: "Id of the link, returned by get_interface",
 };
 
 // Built once: the schemas are the same for every request.

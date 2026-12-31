@@ -13,6 +13,8 @@ const singular: Record<ResourceKey, string> = {
   capability: "business capability",
   applicationCapability: "application-capability link",
   applicationCost: "run cost line",
+  dataObject: "data object",
+  interfaceDataObject: "interface-data object link",
 };
 
 /** What one record of the collection is called in a sentence. */
