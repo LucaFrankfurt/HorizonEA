@@ -162,7 +162,19 @@ test("a data object that is on the interface already is not added again", async 
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("This interface already carries this data object. Change that entry instead, e.g. its direction")).toBeVisible();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Change how E2E Employee flows" })).toBeVisible();
+  const entry = page.getByTitle("Change how E2E Employee flows"); // no role, which nothing behind an open dialog has
+  await expect(entry).toBeVisible();
+
+  // Without the entry the data object can be chosen again, but nobody has asked for the dialog.
+  await page.getByRole("button", { name: "Remove E2E Employee from this interface" }).click();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(entry).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+
+  await link("E2E Employee", id.lookup);
+  await page.reload();
+  await expect(entry).toBeVisible();
   await page.getByRole("button", { name: "Add data object" }).click();
   await expect(dialog.getByLabel("Data object", { exact: true }).getByRole("option", { name: /E2E Employee/ })).toHaveCount(0);
 });

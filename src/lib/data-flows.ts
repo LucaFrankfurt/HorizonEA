@@ -77,18 +77,22 @@ export const isSensitive = ({ classification, personalData }: Pick<DataObject, "
 const OPEN = new Set(["http", "ws", "ftp", "tftp", "telnet", "ldap"]);
 const PROTECTED = new Set(["https", "wss", "sftp", "ftps", "ldaps", "ssh", "tls", "mtls", "ssl", "starttls", "vpn", "encrypted"]);
 
-/** Whether the protocol, a free text, plainly names one without encryption. "HTTP over TLS", "HTTP(S)" and "HTTP/2" do not, and neither does "REST". */
+/** "not encrypted", "without TLS" and "no transport encryption" name a protection that is missing. */
+const MISSING = /\b(?:not|no|non|without|ohne|kein|keine)[\s-]+(?:(\w+)[\s-]+)?(?:encrypted|encryption|tls|ssl)\b/g;
+
+/** Whether the protocol, a free text, plainly names one without encryption, or says that there is none. "HTTP over TLS", "HTTP(S)" and "HTTP/2" do not, and neither does "REST". */
 export function isUnencrypted(protocol: string | null | undefined): boolean {
-  const words = (protocol ?? "")
-    .toLowerCase()
-    // "HTTP (not encrypted)" and "HTTP without TLS" name a protection that is missing.
-    .replace(/\b(?:not|no|non|without|ohne|kein|keine)[\s-]+(?:\w+[\s-]+)?(?:encrypted|encryption|tls|ssl)\b/g, " ")
+  const text = (protocol ?? "").toLowerCase();
+  // "No client TLS" only means that the caller shows no certificate.
+  const saysSo = /\bun(?:encrypted|verschlüsselt)/.test(text) || [...text.matchAll(MISSING)].some(([, which]) => which !== "client" && which !== "mutual");
+  const words = text
+    .replace(MISSING, " ")
     // On its own WS is WebSocket, but JAX-WS and WS-Security are about web services.
     .replace(/\bjax-ws\b|\bws-[\w*]+/g, " ")
     .replace(/\b(http|ws|ftp|ldap)(?:\(s\)|\/s\b)/g, "$1s")
-    .replace(/\bhttp\/?[23]\b/g, "https")
+    .replace(/\bhttp\/?[23]\b/g, " ")
     .split(/[^a-z]+/);
-  return words.some((word) => OPEN.has(word)) && !words.some((word) => PROTECTED.has(word));
+  return (saysSo || words.some((word) => OPEN.has(word))) && !words.some((word) => PROTECTED.has(word));
 }
 
 /** Something a person should look at. It follows from what is documented and is no verdict: contracts and tunnels are not known here. */

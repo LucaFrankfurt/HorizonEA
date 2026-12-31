@@ -92,12 +92,16 @@ export const latest = (flows: Pick<ObservedFlow, "lastSeenAt">[]) => flows.reduc
 /**
  * Calls within 24 hours, as of the last read that saw any; null without traces.
  * A call that a read does not show keeps its earlier number, which is one of
- * another day and must not be added.
+ * another day and must not be added. All that one read has found carries the
+ * same time, but two connections are never read at the same moment.
  */
-export function callsWithinDay(flows: Pick<ObservedFlow, "calls" | "lastSeenAt">[]): number | null {
+export function callsWithinDay(flows: Pick<ObservedFlow, "connectionId" | "calls" | "lastSeenAt">[]): number | null {
   const counted = flows.filter(({ calls }) => calls !== null);
   const last = latest(counted);
-  return last && counted.reduce((sum, { calls, lastSeenAt }) => (last.getTime() - lastSeenAt.getTime() < DAY ? sum + calls! : sum), 0);
+  const lastReads = new Map<string, number>();
+  for (const { connectionId, lastSeenAt } of counted) lastReads.set(connectionId, Math.max(lastReads.get(connectionId) ?? 0, lastSeenAt.getTime()));
+  const isCurrent = ({ connectionId, lastSeenAt }: (typeof counted)[number]) => lastSeenAt.getTime() === lastReads.get(connectionId) && last!.getTime() - lastSeenAt.getTime() < DAY;
+  return last && counted.filter(isCurrent).reduce((sum, { calls }) => sum + calls!, 0);
 }
 
 export function compareFlows(
@@ -140,7 +144,7 @@ export function compareFlows(
     const { integrationPattern, sourceApplicationId: owner, targetApplicationId: reader } = iface;
     // Its database may be recorded as an IT asset. On one that the reader uses as well, a call can be for its own data.
     const databases = integrationPattern === "Database Integration" ? model.applicationAssets.filter((link) => link.applicationId === owner && keepsData(link) && !linked.has(keyOf([reader, link.assetId]))) : [];
-    const callers = callersOf(iface, databases.map((link) => link.assetId));
+    const callers = callersOf(iface, [...new Set(databases.map((link) => link.assetId))]); // linked once for each environment
     return { iface, callers, sections: sectionsOf(iface, callers), planned: iface.architectureState === "To-Be" };
   });
   const documented = new Set([...linked, ...ways.flatMap(({ sections }) => sections.flat().map(keyOf))]);

@@ -509,7 +509,7 @@ Most of it is worked out. What only people know is entered once:
 
 Many at once: import the CSV files `data-objects` (`name,classification,personalData,leadingApplication,owner`) and `interface-data-objects` (`interface,dataObject,direction`).
 
-The page of a data object lists who has it, services outside first. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http` or `ftp`, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
+The page of a data object lists who has it, services outside first. An application counts as outside when its hosting model is SaaS. When personal, confidential or restricted data goes there, or over a protocol without encryption such as `http`, `ftp` or *MQTT without TLS*, the page asks you to check it. That is no verdict: HorizonEA does not know your contracts and tunnels.
 
 ### Where an application runs
 
