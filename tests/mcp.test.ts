@@ -438,8 +438,8 @@ describe("MCP server", () => {
       const base = { facts: {}, technologies: [], unresolved: [], runsOn: [] };
       const hosts = ["crm.example.com", "db.example.org", "new.example.org"];
       await readConnection(db, traces, async () => ({
-        items: [{ ...base, kind: "telemetry", externalId: "service:price-engine", name: "price-engine" }, ...hosts.map((name) => ({ ...base, kind: "host" as const, externalId: `host:${name}`, name }))],
-        flows: hosts.map((name, i) => ({ from: "service:price-engine", to: `host:${name}`, evidence: "traces" as const, calls: 10 * (i + 1) })),
+        items: [...["price-engine", "archive-job"].map((name) => ({ ...base, kind: "telemetry" as const, externalId: `service:${name}`, name })), ...hosts.map((name) => ({ ...base, kind: "host" as const, externalId: `host:${name}`, name }))],
+        flows: [...hosts.map((name, i) => ["price-engine", name, 10 * (i + 1)] as const), ["archive-job", "db.example.org", 1] as const].map(([from, to, calls]) => ({ from: `service:${from}`, to: `host:${to}`, evidence: "traces" as const, calls })),
         problems: [],
       }));
       await createRecord(db, "application", { name: "Price Archive", businessDomain: "Finance" }, SYSTEM);
@@ -452,18 +452,21 @@ describe("MCP server", () => {
 
       const found = await call(client, "compare_data_flows", { limit: 1 });
       assert.deepEqual([found.undocumented.total, found.undocumented.returned, found.undocumented.nextOffset], [2, 1, 1]);
-      const { undocumented, unknown, interfaces } = await call(client, "compare_data_flows");
+      const { undocumented, unknown, unknownCallers, interfaces } = await call(client, "compare_data_flows");
       assert.deepEqual(undocumented.items.map((c: Json) => [c.from, c.to, c.toIs, c.callsWithin24Hours, c.evidence]), [
         ["Price Engine", "Archive database", "IT asset", 20, ["traces: price-engine calls db.example.org"]],
         ["Price Engine", "Price CRM", "application", 10, ["traces: price-engine calls crm.example.com"]],
       ]);
-      assert.deepEqual(unknown.items.map((u: Json) => [u.address, u.calledBy]), [["new.example.org", ["Price Engine"]]]);
+      assert.deepEqual(unknown.items.map((u: Json) => [u.address, u.calledBy, u.connection]), [["new.example.org", ["Price Engine"], "Traces"]]);
+      assert.deepEqual(unknownCallers.items.map((u: Json) => [u.name, u.connection]), [["archive-job", "Traces"]]);
       assert.equal(interfaces.seen, 0);
       const [toDatabase, toCrm] = undocumented.items.map((c: Json) => c.flowId);
       await assert.rejects(call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: crypto.randomUUID(), decision: "add" }] }), /There is no such call/);
       const decided = await call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: toCrm, decision: "add", protocol: "REST" }] });
       assert.deepEqual([decided.decided, decided.added.map((a: Json) => a.name), decided.undocumented, decided.ignored], [2, ["Price Engine to Price CRM"], 0, 1]);
+      for (const { connection, itemId } of [...unknown.items, ...unknownCallers.items]) await call(client, "decide_connection_items", { connection, decisions: [{ item: itemId, decision: "ignored" }] });
       const now = await call(client, "compare_data_flows");
+      assert.deepEqual([now.unknown.total, now.unknownCallers.total], [0, 0]);
       assert.deepEqual([now.interfaces.seen, now.ignored.items[0].flowId], [1, toDatabase]);
       await call(client, "create_interface", { name: "Prices", sourceApplication: "Price Engine", targetApplication: "Price Archive" });
       assert.deepEqual((await call(client, "compare_data_flows")).notSeen.items.map((i: Json) => [i.name, i.source, i.target]), [["Prices", "Price Engine", "Price Archive"]]);

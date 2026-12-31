@@ -100,6 +100,7 @@ const CALLS: Record<string, JsonSchema> = {
   undocumented: listOf(ref("Call")),
   ignored: { ...listOf(ref("Call")), description: "Somebody has decided that they need no interface" },
   unknown: { ...listOf(ref("UnknownCall")), description: "Items that known applications call, and nobody has said what they are" },
+  unknownCallers: { ...listOf(object({ itemId: uuid, connectionId: uuid, name: { type: "string" } })), description: "Items that call others, and nobody has said which application they belong to. Their calls are in none of the lists yet" },
 };
 
 /** Every route besides the collections, keyed by its path. */
@@ -452,7 +453,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
             properties: {
               flowId: { ...uuid, description: "`id` of the call" },
               decision: { type: "string", enum: [...CALL_DECISIONS] },
-              name: text('Of the interface; "<caller> to <called>" by default'),
+              name: text('Of the interface; "<source> to <target>" by default'),
               integrationPattern: { type: "string", enum: [...INTEGRATION_PATTERNS], description: "Synchronous API by default. With Database Integration, the called application becomes the source" },
               protocol: text("Of the interface; what was found by default"),
               role: text('Of a link to an IT asset, e.g. "Database"'),
@@ -764,7 +765,7 @@ const CONNECTION_SCHEMAS: Record<string, JsonSchema> = {
       description: "What the entry is based on",
     },
   }),
-  UnknownCall: object({ itemId: uuid, name: text("Address, or name of the resource"), callers: { ...listOf({ type: "string" }), description: "Applications that call it" }, calls: callNumber, lastSeenAt: readAt }),
+  UnknownCall: object({ itemId: uuid, connectionId: uuid, name: text("Address, or name of the resource"), callers: { ...listOf({ type: "string" }), description: "Applications that call it" }, calls: callNumber, lastSeenAt: readAt }),
   Connection: object({
     id: uuid,
     kind: named(CONNECTION_KINDS),

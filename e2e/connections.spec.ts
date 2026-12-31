@@ -316,3 +316,36 @@ test("calls in the traces of Grafana become interfaces when somebody says so", a
   const interfaces = (await (await request.get(`/api/interfaces?sourceApplicationId=${shop.id}`)).json()) as { name: string; protocol: string | null }[];
   expect(interfaces.map(({ name, protocol }) => [name, protocol]).sort()).toEqual([["E2E Shop to E2E Pay", null], ["E2E catalogue", "REST"]]);
 });
+
+test("what is still undecided is named, and an interface to a database after its owner", async ({ page, request }) => {
+  for (const name of ["E2E Shop", "E2E Pay"]) expect((await request.post("/api/applications", { data: { name, businessDomain: "Finance" } })).status()).toBe(201);
+  const [pay] = await (await request.get("/api/applications?name=E2E+Pay")).json();
+  const url = `http://127.0.0.1:${(traces.address() as AddressInfo).port}`;
+  const { id } = await (await request.post("/api/connections", { data: { kind: "grafana", name: "E2E Grafana", url, token: TOKEN } })).json();
+  const { items } = (await (await request.post(`/api/connections/${id}/read`)).json()) as { items: { id: string; name: string }[] };
+  const itemId = items.find((item) => item.name === "api.e2e-pay.example")!.id;
+  expect((await request.put(`/api/connections/${id}/items`, { data: { decisions: [{ itemId, decision: "linked", recordId: pay.id }] } })).status()).toBe(200);
+
+  await page.goto(`/settings/connections/${id}`);
+  await expect(page.getByText("The calls of e2e-shop-web are not compared yet. Say below which application it belongs to.")).toBeVisible();
+  await expect(page.getByText("Every call that was found has an interface")).toHaveCount(0);
+  await page.getByRole("button", { name: "Accept the suggestion" }).click();
+  await page.getByRole("button", { name: "Save decisions" }).click();
+  await page.getByRole("button", { name: "Add interface from E2E Shop to E2E Pay" }).click();
+  await expect(page.getByText("are not compared yet")).toHaveCount(0);
+
+  const dialog = page.getByRole("dialog");
+  const [name, pattern] = [dialog.getByLabel("Interface name"), dialog.getByLabel("Integration pattern")];
+  await expect(name).toHaveValue("E2E Shop to E2E Pay");
+  await name.fill("E2E balances");
+  await pattern.selectOption("Database Integration");
+  await expect(name, "what somebody has typed stays").toHaveValue("E2E balances");
+  await pattern.selectOption("Synchronous API");
+  await name.fill("E2E Shop to E2E Pay");
+  await pattern.selectOption("Database Integration");
+  await expect(name).toHaveValue("E2E Pay to E2E Shop");
+  await expect(dialog.getByText("E2E Pay owns the database and becomes the source")).toBeVisible();
+  await expectAccessible(page);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("“E2E Pay to E2E Shop” added")).toBeVisible();
+});

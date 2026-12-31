@@ -184,7 +184,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
     {
       title: "Compare data flows with reality",
       description:
-        "Compares the documented interfaces with what connections have found: calls in the traces of Grafana, and addresses in the settings of Coolify applications. Returns how many interfaces were seen (called within 30 days), are configured (the address is set, no call recorded), not seen (the caller sends traces, but none shows this call) or not checked (nothing connected could have seen it); the interfaces not seen; undocumented calls between known records, each with a flowId for decide_data_flows, and those somebody has ignored; and unknown addresses that known applications call, to be settled with decide_connection_items. Not seen is a hint, not a verdict: a call may be rare or leave no trace, or go to one of the undecidedAddresses of the caller, so settle those first.",
+        "Compares the documented interfaces with what connections have found: calls in the traces of Grafana, and addresses in the settings of Coolify applications. Returns how many interfaces were seen (called within 30 days), are configured (the address is set, no call recorded), not seen (the caller sends traces, but none shows this call) or not checked (nothing connected could have seen it); the interfaces not seen; undocumented calls between known records, each with a flowId for decide_data_flows, and those somebody has ignored; unknown addresses that known applications call; and unknownCallers, services and applications of which nobody has said what they are, so that their calls are in none of the lists. Settle both with decide_connection_items, which needs the connection and the itemId named there. Not seen is a hint, not a verdict: a call may be rare or leave no trace, or go to one of the undecidedAddresses of the caller, so settle those first.",
       inputSchema: z.strictObject({
         limit: z.number().int().min(1).max(200).default(50).describe("Maximum number of entries in each list"),
         offset: z.number().int().min(0).default(0).describe("Entries to skip in each list; pass nextOffset of the list"),
@@ -195,6 +195,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
       const db = await ctx.getDb();
       const model = await loadContextModel(ctx);
       const [comparison, calls] = [await loadComparison(model, ctx.principal, db), await undocumentedCalls(db)];
+      const connections = new Map((await listConnections(db)).map(({ id, name }) => [id, name]));
       const nameOf = (id: string) => model.applications.find((app) => app.id === id)?.name ?? null;
       const interfaces: Record<InterfaceStatus, number> = { seen: 0, configured: 0, "not seen": 0, "not checked": 0 };
       for (const { status } of comparison.interfaces.values()) interfaces[status]++;
@@ -208,9 +209,10 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
         undocumented: paginate(calls.undocumented.map(callSummary), page),
         ignored: paginate(calls.ignored.map(callSummary), page),
         unknown: paginate(
-          calls.unknown.map(({ itemId, name, callers, calls: number, lastSeenAt }) => ({ itemId, address: name, calledBy: callers, callsWithin24Hours: number, lastSeenAt: lastSeenAt.toISOString() })),
+          calls.unknown.map(({ itemId, connectionId, name, callers, calls: number, lastSeenAt }) => ({ itemId, connection: connections.get(connectionId), address: name, calledBy: callers, callsWithin24Hours: number, lastSeenAt: lastSeenAt.toISOString() })),
           page,
         ),
+        unknownCallers: paginate(calls.unknownCallers.map(({ itemId, connectionId, name }) => ({ itemId, connection: connections.get(connectionId), name })), page),
       });
     }),
   );
@@ -227,7 +229,7 @@ export function registerConnectionTools(server: McpServer, ctx: McpContext) {
             z.strictObject({
               flowId: z.string().min(1).describe("flowId from compare_data_flows"),
               decision: z.enum(CALL_DECISIONS),
-              name: z.string().optional().describe('With add, for an interface: its name. Default: "<caller> to <called>"'),
+              name: z.string().optional().describe('With add, for an interface: its name. Default: "<source> to <target>", which are the caller and the called application, except with Database Integration'),
               integrationPattern: z.enum(INTEGRATION_PATTERNS).optional().describe('With add, for an interface. Default: Synchronous API, or Database Integration for a database protocol, which makes the called application the source'),
               protocol: z.string().optional().describe("With add, for an interface. Default: what the connection has found"),
               role: z.string().optional().describe('With add, for an IT asset: what it is for, e.g. "Database"'),

@@ -46,10 +46,18 @@ export interface Call {
 /** An address or a resource that is called, and nobody has said what it is. */
 export interface UnknownCall {
   itemId: string;
+  connectionId: string;
   name: string;
   callers: string[];
   calls: number | null;
   lastSeenAt: Date;
+}
+
+/** A service or application that calls others, and nobody has said which application it belongs to. */
+export interface UnknownCaller {
+  itemId: string;
+  connectionId: string;
+  name: string;
 }
 
 /** The answer of /api/connections/{id}/flows. The most called come first. */
@@ -57,6 +65,8 @@ export interface CallsView {
   undocumented: Call[];
   ignored: Call[];
   unknown: UnknownCall[];
+  /** Their calls are in none of the lists yet. */
+  unknownCallers: UnknownCaller[];
 }
 
 const sum = (flows: ObservedFlow[]) => (flows.some(({ calls }) => calls !== null) ? flows.reduce((all, { calls }) => all + (calls ?? 0), 0) : null);
@@ -65,7 +75,11 @@ const byCalls = <T extends { calls: number | null }>(nameOf: (entry: T) => strin
 
 function groups(flows: ObservedFlow[], keyOf: (flow: ObservedFlow) => string): ObservedFlow[][] {
   const byKey = new Map<string, ObservedFlow[]>();
-  for (const flow of flows) byKey.set(keyOf(flow), [...(byKey.get(keyOf(flow)) ?? []), flow]);
+  for (const flow of flows) {
+    const group = byKey.get(keyOf(flow));
+    if (group) group.push(flow);
+    else byKey.set(keyOf(flow), [flow]);
+  }
   return [...byKey.values()];
 }
 
@@ -89,6 +103,7 @@ export const unknownIn = (flows: ObservedFlow[], nameOf: (id: string) => string,
   groups(flows.filter((flow) => !connectionId || flow.connectionId === connectionId), ({ to }) => to.itemId)
     .map((group) => ({
       itemId: group[0].to.itemId,
+      connectionId: group[0].connectionId,
       name: group[0].to.name,
       callers: [...new Set(group.map(({ from }) => nameOf(from.record!.id)))].sort(),
       calls: sum(group),
@@ -98,12 +113,20 @@ export const unknownIn = (flows: ObservedFlow[], nameOf: (id: string) => string,
 
 const DATABASE = /^(postgres|mysql|maria|mongo|mssql|sqlserver|oracle|clickhouse|cassandra)/;
 
+/** Whoever reads from the database of another application calls it, but the data goes the other way: its owner is the source. */
+export const isOwnerSource = (integrationPattern: string) => integrationPattern === "Database Integration";
+
+/** Source and target of the interface that would document a call, and the name that follows from them. */
+export function interfaceEnds({ from, to }: Call, integrationPattern: string): { source: CallEnd; target: CallEnd; name: string } {
+  const [source, target] = isOwnerSource(integrationPattern) ? [to, from] : [from, to];
+  return { source, target, name: `${source.name} to ${target.name}`.slice(0, 200) };
+}
+
 /** The interface that would document a call. Everything can be changed before it is added. */
-export const interfaceDefaults = ({ from, to, protocol }: Call): { name: string; integrationPattern: (typeof INTEGRATION_PATTERNS)[number]; protocol: string | null } => ({
-  name: `${from.name} to ${to.name}`.slice(0, 200),
-  integrationPattern: DATABASE.test(protocol ?? "") ? "Database Integration" : "Synchronous API",
-  protocol: protocol?.slice(0, 120) ?? null,
-});
+export function interfaceDefaults(call: Call): { name: string; integrationPattern: (typeof INTEGRATION_PATTERNS)[number]; protocol: string | null } {
+  const integrationPattern = DATABASE.test(call.protocol ?? "") ? "Database Integration" : "Synchronous API";
+  return { name: interfaceEnds(call, integrationPattern).name, integrationPattern, protocol: call.protocol?.slice(0, 120) ?? null };
+}
 
 /** What an application calls an IT asset for. Both words also tell `../runtime.ts` that the application does not run there. */
 export const roleDefault = ({ protocol }: Call) => (DATABASE.test(protocol ?? "") ? "Database" : "Database or storage");

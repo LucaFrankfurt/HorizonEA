@@ -147,6 +147,27 @@ describe("calls between items", () => {
       assert.deepEqual([(await flows()).map((f) => f.call), (await itemOf(id, "a.example.org")).missingSince, !!(await itemOf(id, "b.example.org")).missingSince], [["shop a.example.org"], null, true]);
     });
 
+    it("keeps what was found in a variable before it was locked, but nothing else of that application", async () => {
+      const id = await coolify();
+      const shop = item("application", "shop");
+      const addresses = ["db.example.org", "old.example.org", "both.example.org"].map((name) => host(name));
+      await read(id, [shop, ...addresses], [configured("shop", "host:db.example.org", { detail: "DATABASE_URL" }), configured("shop", "host:old.example.org", { detail: "OLD_DATABASE_URL" }), configured("shop", "host:both.example.org", { detail: "A_URL, DATABASE_URL" })]);
+      await read(id, [shop], [], { locked: { shop: ["DATABASE_URL", "OTHER"], gone: ["X"] } });
+      assert.deepEqual((await flows()).map((f) => f.call), ["shop both.example.org", "shop db.example.org"]);
+      assert.deepEqual([(await itemOf(id, "db.example.org")).missingSince, !!(await itemOf(id, "old.example.org")).missingSince], [null, true]);
+      await read(id, [shop], [], { locked: {} });
+      assert.deepEqual(await flows(), [], "the variable is gone");
+    });
+
+    it("takes the services and calls of a very large source", async () => {
+      const id = await grafana();
+      const services = Array.from({ length: 13_500 }, (_, i) => `job-${i}`);
+      const hosts = ["a", "b", "c", "d", "e"].map((name) => `${name}.example.org`);
+      await read(id, [...services.map(service), ...hosts.map((name) => host(name))], services.flatMap((name) => hosts.map((to) => traced(name, to))));
+      const [{ count }] = (await db.select({ count: sql<number>`count(*)::int` }).from(schema.connectionFlows));
+      assert.equal(count, 67_500, "more than one statement can name");
+    });
+
     it("removes addresses and calls when they are no longer to be read", async () => {
       const id = await coolify();
       const asked: unknown[] = [];
@@ -226,6 +247,20 @@ describe("calls between items", () => {
       });
     });
 
+    it("is suggested without the domains of what Coolify no longer has", async () => {
+      const uuid = "xk4sggw0gw8cs0ocoowwks0g";
+      const servers = await coolify();
+      const [old, current] = [item("application", uuid, { Domains: "shop.example.com" }, "old"), item("application", "a2", { Domains: "shop.example.com" }, "new")];
+      await read(servers, [old, item("application", "a3")], []);
+      await link(servers, { old: await app("Old shop") });
+      await read(servers, [current, item("application", "a3")], []);
+      const traces = await grafana();
+      await read(traces, [host("shop.example.com"), host(uuid)], []);
+      assert.deepEqual(await suggestions(traces), { "shop.example.com": null, [uuid]: "application Old shop" }, "the id was never given to anything else");
+      await link(servers, { new: await app("New shop") });
+      assert.equal((await suggestions(traces))["shop.example.com"], "application New shop");
+    });
+
     it("is suggested when the company that owns it is called like a record, and never in doubt", async () => {
       for (const name of ["OpenFreeMap", "seven.io", "Pay", "Mail", "Twice"]) await app(name, { hostingModel: "SaaS" });
       for (const name of ["Object store", "Twice"]) await asset(name);
@@ -272,9 +307,21 @@ describe("calls between items", () => {
         ["Shop", "application", "Pay", 20, "shop-web", "api.pay.example"],
         ["Shop", "asset", "Ledger database", 5, "shop-web", "db.example.org"],
       ]);
-      assert.deepEqual([ignored, unknown.map((u) => [u.name, u.callers, u.calls])], [[], [["unknown.example.org", ["Billing"], 7]]]);
+      assert.deepEqual([ignored, unknown.map((u) => [u.name, u.callers, u.calls, u.connectionId])], [[], [["unknown.example.org", ["Billing"], 7, id]]]);
       await applyConnection(db, id, ana);
       assert.deepEqual([await interfaces(), await listRecords(db, "applicationAsset")], [[], []]);
+    });
+
+    it("say which callers nobody has decided about, because their calls are not compared", async () => {
+      const { id } = await landscape();
+      const waiting = async (of?: string) => (await undocumentedCalls(db, of)).unknownCallers.map((c) => [c.name, c.connectionId]);
+      assert.deepEqual(await waiting(id), []);
+      await read(id, [service("shop-web"), service("stock-api"), service("quiet"), host("api.pay.example")], [traced("shop-web", "api.pay.example"), traced("stock-api", "api.pay.example")]);
+      const servers = await coolify();
+      await read(servers, [item("application", "search"), item("application", "blog"), host("api.pay.example")], [configured("search", "host:api.pay.example")]);
+      assert.deepEqual([await waiting(id), await waiting(servers), await waiting()], [[["stock-api", id]], [["search", servers]], [["search", servers], ["stock-api", id]]], "not those that call nobody");
+      await decide(db, id, [{ itemId: (await itemOf(id, "stock-api")).id, decision: "ignored" }], ana);
+      assert.deepEqual(await waiting(id), []);
     });
 
     it("become an interface or a link, under the name of the person", async () => {
@@ -308,11 +355,17 @@ describe("calls between items", () => {
       const { undocumented: calls } = await undocumentedCalls(db, id);
       await decideCalls(db, calls.map((c) => ({ flowId: c.id, decision: "add" })), ana, id);
       assert.deepEqual((await interfaces()).map((i) => [i.name, i.sourceApplicationId, i.targetApplicationId, i.integrationPattern, i.protocol]), [
-        ["Reports to CRM", crm, reports, "Database Integration", "postgresql"],
+        ["CRM to Reports", crm, reports, "Database Integration", "postgresql"],
         ["Reports to Pay", reports, pay, "Synchronous API", "https"],
       ]);
       assert.deepEqual((await listRecords(db, "applicationAsset")).map((l) => l.role), ["Database or storage"], "a word that says it does not run there");
       assert.deepEqual(await undocumented(id), [], "the interface documents the call it was made from");
+    });
+
+    it("are named after the source and the target, whichever pattern somebody chooses", async () => {
+      const { id, call } = await landscape();
+      const { added } = await decideCalls(db, [{ flowId: await call("Billing"), decision: "add", integrationPattern: "Database Integration" }, { flowId: await call("Pay"), decision: "add", integrationPattern: "Database Integration", name: "Card data" }], ana, id);
+      assert.deepEqual(added.map((a) => a.name), ["Billing to Shop", "Card data"]);
     });
 
     it("can be ignored and brought back, without an entry in the history", async () => {
@@ -330,6 +383,22 @@ describe("calls between items", () => {
       await decideCalls(db, [{ flowId, decision: "ignore" }], ana, id);
       await decideCalls(db, [{ flowId, decision: "add" }], ana, id);
       assert.deepEqual(pairs((await undocumentedCalls(db, id)).ignored), [], "also one that was ignored can be added");
+    });
+
+    it("are open again when one of their ends turns out to be something else", async () => {
+      const { id, billing, pay, call } = await landscape();
+      await decideCalls(db, [{ flowId: await call("Billing"), decision: "ignore" }], ana, id);
+      const ignored = async () => pairs((await undocumentedCalls(db, id)).ignored);
+      await link(id, { "billing.example.com": billing });
+      assert.deepEqual(await ignored(), ["Shop → Billing"], "saved again without a change");
+      await link(id, { "billing.example.com": pay });
+      assert.deepEqual([await ignored(), (await undocumented(id)).includes("Shop → Pay")], [[], true]);
+
+      await decideCalls(db, [{ flowId: await call("Pay"), decision: "ignore" }], ana, id);
+      const { id: itemId } = await itemOf(id, "shop-web");
+      await decide(db, id, [{ itemId, decision: "new" }], ana);
+      await link(id, { "shop-web": billing });
+      assert.deepEqual([await ignored(), await undocumented(id)], [[], ["Billing → Pay", "Billing → Ledger database"]]);
     });
 
     it("come together when several connections have found the same", async () => {

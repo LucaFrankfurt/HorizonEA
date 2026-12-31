@@ -6,7 +6,7 @@ import { FormFields, type FieldDef } from "@/components/forms/entity-form";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { CallDecision } from "@/lib/connections/call-decisions";
-import { interfaceDefaults, roleDefault, type Call } from "@/lib/connections/calls";
+import { interfaceDefaults, interfaceEnds, isOwnerSource, roleDefault, type Call } from "@/lib/connections/calls";
 import { INTEGRATION_PATTERNS } from "@/lib/domain";
 import { pluralize } from "@/lib/utils";
 
@@ -69,7 +69,15 @@ export function AddCallDialog({ call, busy, onAdd }: { call: Call; busy: boolean
     setErrors(missing);
     return Object.keys(missing).length ? false : onAdd(values);
   };
+  const change = (name: string, value: string) =>
+    setValues((all) => {
+      const usual = (pattern: string) => interfaceEnds(call, pattern).name;
+      // The pattern says which end is the source, so the suggested name follows it. A name somebody has typed stays.
+      const follows = name === "integrationPattern" && all.name === usual(all.integrationPattern);
+      return { ...all, [name]: value, ...(follows && { name: usual(value) }) };
+    });
   const label = isAsset ? "Add link" : "Add interface";
+  const owner = !isAsset && isOwnerSource(values.integrationPattern) ? ` ${call.to.name} owns the database and becomes the source, because the data comes from there.` : "";
   return (
     <AddDialog
       trigger={
@@ -77,12 +85,12 @@ export function AddCallDialog({ call, busy, onAdd }: { call: Call; busy: boolean
           <Plus /> {label}
         </Button>
       }
-      title={isAsset ? `Link ${call.from.name} to ${call.to.name}` : `New interface from ${call.from.name} to ${call.to.name}`}
-      description={isAsset ? "An IT asset has no interfaces. The link says that the application uses it." : `${call.from.name} is the caller. You can change everything else about the interface later.`}
+      title={isAsset ? `Link ${call.from.name} to ${call.to.name}` : `New interface between ${call.from.name} and ${call.to.name}`}
+      description={isAsset ? "An IT asset has no interfaces. The link says that the application uses it." : `${call.from.name} is the caller.${owner} You can change everything else about the interface later.`}
       submitLabel={isAsset ? "Link" : "Add"}
       onSubmit={submit}
     >
-      <FormFields fields={fields} values={values} errors={errors} onChange={(name, value) => setValues((all) => ({ ...all, [name]: value }))} />
+      <FormFields fields={fields} values={values} errors={errors} onChange={change} />
     </AddDialog>
   );
 }

@@ -9,7 +9,7 @@ import { applicationAssets, applications, assets, connectionFlows, connectionIte
 import { INTEGRATION_PATTERNS } from "../domain";
 import { compareFlows } from "../observed";
 import { looseEnum, zodIssues } from "../validation";
-import { CALL_DECISIONS, callsIn, interfaceDefaults, roleDefault, unknownIn, type Call, type CallsView } from "./calls";
+import { CALL_DECISIONS, callsIn, interfaceDefaults, interfaceEnds, roleDefault, unknownIn, type Call, type CallsView } from "./calls";
 import { byId, loadItems, notFound } from "./store";
 
 /**
@@ -22,7 +22,7 @@ const decisionsSchema = z
     z.strictObject({
       flowId: z.guid("Must be the id of a call").toLowerCase(),
       decision: z.enum(CALL_DECISIONS, `Must be one of: ${CALL_DECISIONS.join(", ")}`),
-      /** With "add" and an application at the other end. What is missing is filled in as `interfaceDefaults` says. */
+      /** With "add" and an application at the other end. What is missing is filled in as `interfaceDefaults` says, the name as `interfaceEnds` does. */
       name: optional(200),
       integrationPattern: looseEnum(INTEGRATION_PATTERNS).nullish(),
       protocol: optional(120),
@@ -44,12 +44,21 @@ export interface Added {
 
 async function load(tx: Database, connectionId?: string): Promise<CallsView> {
   const model = { interfaces: await tx.select().from(interfaces), applicationAssets: await tx.select().from(applicationAssets) };
-  const { undocumented, ignored, unknown } = compareFlows(model, await loadItems(tx), await tx.select().from(connectionFlows));
+  const [items, flows] = [await loadItems(tx), await tx.select().from(connectionFlows)];
+  const { undocumented, ignored, unknown } = compareFlows(model, items, flows);
   const names = new Map(
     [...(await tx.select({ id: applications.id, name: applications.name }).from(applications)), ...(await tx.select({ id: assets.id, name: assets.name }).from(assets))].map(({ id, name }) => [id, name]),
   );
   const nameOf = (id: string) => names.get(id)!;
-  return { undocumented: callsIn(undocumented, nameOf, connectionId), ignored: callsIn(ignored, nameOf, connectionId), unknown: unknownIn(unknown, nameOf, connectionId) };
+  const callers = new Set(flows.map(({ fromItemId }) => fromItemId));
+  return {
+    undocumented: callsIn(undocumented, nameOf, connectionId),
+    ignored: callsIn(ignored, nameOf, connectionId),
+    unknown: unknownIn(unknown, nameOf, connectionId),
+    unknownCallers: items
+      .filter((item) => item.decision === "new" && !item.missingSince && callers.has(item.id) && (!connectionId || item.connectionId === connectionId))
+      .map((item) => ({ itemId: item.id, connectionId: item.connectionId, name: item.name })),
+  };
 }
 
 const assertConnection = async (tx: Database, id: string) => {
@@ -64,11 +73,10 @@ export const undocumentedCalls = (db: Database, id?: string): Promise<CallsView>
 function interfaceFor(call: Call, { name, integrationPattern, protocol }: CallDecision) {
   const defaults = interfaceDefaults(call);
   const pattern = integrationPattern || defaults.integrationPattern;
-  // Whoever reads from the database of another application calls it, but the data goes the other way: its owner is the source.
-  const [source, target] = pattern === "Database Integration" ? [call.to, call.from] : [call.from, call.to];
+  const { source, target, name: usual } = interfaceEnds(call, pattern);
   const seen = call.found.some(({ evidence }) => evidence === "traces");
   return {
-    name: name || defaults.name,
+    name: name || usual,
     sourceApplicationId: source.id,
     targetApplicationId: target.id,
     integrationPattern: pattern,

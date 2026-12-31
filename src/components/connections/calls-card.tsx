@@ -12,7 +12,7 @@ import { api, RequestError } from "@/lib/client-api";
 import type { Added, CallDecision } from "@/lib/connections/call-decisions";
 import type { Call, CallEnd, CallsView } from "@/lib/connections/calls";
 import { formatTimestamp } from "@/lib/dates";
-import { formatNumber, pluralize } from "@/lib/utils";
+import { formatNumber, listNames, pluralize } from "@/lib/utils";
 import { AddAllDialog, AddCallDialog } from "./add-call";
 
 /** Shown at once; the rest is one click away. */
@@ -89,7 +89,9 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
   const [busy, setBusy] = useState(false);
   /** The answer to the last decision counts until the page itself brings newer data. */
   const [answer, setAnswer] = useState<{ after: CallsView; view: CallsView }>();
-  const { undocumented, ignored, unknown } = answer?.after === loaded ? answer.view : loaded;
+  const { undocumented, ignored, unknown, unknownCallers } = answer?.after === loaded ? answer.view : loaded;
+
+  const waiting = unknownCallers.map(({ name }) => name);
 
   /** Answers whether it worked, so that a dialog knows whether to close. */
   async function decide(decisions: CallDecision[], done: (added: Added[]) => React.ReactNode): Promise<boolean> {
@@ -138,7 +140,7 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
         </div>
         {undocumented.length > 1 && <AddAllDialog calls={undocumented} busy={busy} onAdd={() => decide(undocumented.map(({ id }) => ({ flowId: id, decision: "add" })), (added) => `${added.length} calls documented`)} />}
       </CardHeader>
-      {undocumented.length === 0 && (
+      {undocumented.length === 0 && !(hasLinks && waiting.length) && (
         <CardContent className="text-sm">
           {hasLinks ? (
             <p className="flex gap-2">
@@ -156,6 +158,11 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
           <summary className="cursor-pointer px-5 py-3 text-sm text-primary">{undocumented.length - FIRST} more</summary>
           <ul className="divide-y border-t">{undocumented.slice(FIRST).map(row)}</ul>
         </details>
+      )}
+      {hasLinks && waiting.length > 0 && (
+        <p className="border-t px-5 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          The calls of {listNames(waiting.length > 3 ? [...waiting.slice(0, 2), `${waiting.length - 2} others`] : waiting)} are not compared yet. Say below which application {waiting.length === 1 ? "it belongs" : "each of them belongs"} to.
+        </p>
       )}
       {hasLinks && unknown.length > 0 && (
         <p className="border-t px-5 py-3 text-sm text-muted-foreground [overflow-wrap:anywhere]">
