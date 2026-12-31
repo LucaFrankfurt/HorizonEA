@@ -202,7 +202,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
     post: {
       tag: RESOURCES.dataObject.label,
       summary: "Create data objects and link them to interfaces",
-      description: "All or nothing. A data object that exists under the name keeps its values and only gets the links; links that exist stay as they are.",
+      description: "All or nothing. A data object that exists under the name keeps its values and only gets the links; links that exist stay as they are. Another letter case is the same name, unless a data object is written exactly like it.",
       role: "editor",
       body: asJson(
         object({

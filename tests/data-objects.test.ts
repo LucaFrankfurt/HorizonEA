@@ -7,13 +7,15 @@ process.env.SEED_DEMO_DATA = "false";
 delete process.env.DATABASE_URL;
 
 const { getDb } = await import("../src/lib/db/client");
-const { createRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
+const { createRecord, deleteRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
 const { SYSTEM } = await import("../src/lib/auth/principal");
 const { listHistory, parseHistoryQuery } = await import("../src/lib/audit");
 const { POST } = await import("../src/app/api/data-objects/link/route");
+const { POST: createLink } = await import("../src/app/api/interface-data-objects/route");
 
+const post = (path: string, body: unknown) => new NextRequest(`http://localhost/api/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 const link = async (body: unknown) => {
-  const res = await POST(new NextRequest("http://localhost/api/data-objects/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+  const res = await POST(post("data-objects/link", body));
   return { status: res.status, json: await res.json() };
 };
 const objects = async () => (await listRecords(await getDb(), "dataObject")) as { id: string; name: string; classification: string; personalData: boolean }[];
@@ -57,6 +59,26 @@ describe("creating data objects with their links", () => {
     const [after, ...others] = await objects();
     assert.deepEqual([after.name, after.classification, after.personalData, others.length], ["Order", "Restricted", true, 1]);
     assert.equal((await links()).find((l) => l.dataObjectId === order.id && l.interfaceId === id.Orders)!.direction, "Source to target", "the link that was there stays as it is");
+  });
+
+  it("finds the object that is written exactly like the name, before one in another letter case", async () => {
+    const db = await getDb();
+    for (const names of [["Tax", "TAX"], ["VAT", "Vat"]]) {
+      const ids: string[] = [];
+      for (const name of names) ids.push(String((await createRecord(db, "dataObject", { name }, SYSTEM)).id));
+      for (const [index, name] of names.entries()) {
+        assert.deepEqual((await link({ dataObjects: [{ name, interfaces: [{ id: id.Prices }] }] })).json, { created: 0, linked: 1 }, name);
+        assert.deepEqual((await links()).filter((l) => ids.includes(l.dataObjectId)).map((l) => l.dataObjectId).sort(), ids.slice(0, index + 1).sort(), name);
+      }
+      for (const dataObjectId of ids) await deleteRecord(db, "dataObject", dataObjectId, SYSTEM);
+    }
+  });
+
+  it("says in words that an interface carries a data object already", async () => {
+    const [{ interfaceId, dataObjectId }] = await links();
+    const again = await createLink(post("interface-data-objects", { interfaceId, dataObjectId }));
+    assert.equal(again.status, 409);
+    assert.match((await again.json()).error, /^This interface already carries this data object\. Change that entry/);
   });
 
   it("creates nothing when a part of it is wrong", async () => {

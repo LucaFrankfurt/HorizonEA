@@ -59,7 +59,7 @@ export default async function DataObjectDetailPage({ params }: Props) {
             object={object}
             interfaces={interfaces}
             links={links}
-            applications={model.applications.filter((a) => involved.has(a.id)).map(({ id: appId, name, hostingModel, businessDomain }) => ({ id: appId, name, hostingModel, businessDomain }))}
+            applications={model.applications.filter((a) => involved.has(a.id)).map(({ id: appId, name, hostingModel, businessDomain, architectureState }) => ({ id: appId, name, hostingModel, businessDomain, architectureState }))}
           />
         </div>
         <Card className="h-fit">

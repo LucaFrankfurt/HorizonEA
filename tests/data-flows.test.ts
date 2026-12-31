@@ -56,13 +56,17 @@ describe("logical data flows", () => {
     assert.deepEqual(roles("Customer"), [["CRM", "leading receives sends"], ["Shop", "sends"], ["ERP", "receives sends"], ["Billing", "receives"]]);
     assert.deepEqual(roles("Contract"), [["Archive", "leading"]], "without any interface");
     assert.deepEqual(holdersOf(model, "Nothing"), []);
+    // The CRM leads and is a holder in any case; the archive exists in the other architecture state only.
+    const without = (id: string) => ({ ...model, applications: model.applications.filter((a) => a.id !== id) });
+    assert.deepEqual(holdersOf(without("Archive"), "Contract"), []);
+    assert.deepEqual(holdersOf(without("CRM"), "Customer").filter((h) => h.leading), []);
   });
 });
 
 describe("protocols", () => {
   it("are unencrypted only when they plainly say so", () => {
-    for (const open of ["http", "HTTP", "SOAP/HTTP", "HTTP/JSON", "SOAP over HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws"]) assert.equal(isUnencrypted(open), true, open);
-    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "FTP with SSL", "JDBC", "IBM MQ", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC"]) assert.equal(isUnencrypted(other), false, String(other));
+    for (const open of ["http", "HTTP", "SOAP/HTTP", "HTTP/JSON", "SOAP over HTTP", "FTP (CSV, daily)", "ftp://", "Telnet", "LDAP", "ws", "HTTP (not encrypted)", "HTTP without TLS", "HTTP, no TLS", "HTTP ohne TLS", "HTTP, kein SSL", "FTP, not TLS-encrypted", "HTTP unencrypted", "JAX-WS over HTTP"]) assert.equal(isUnencrypted(open), true, open);
+    for (const other of [null, "", "https", "REST/HTTPS", "HTTP(S)", "HTTP/S", "HTTP over TLS", "HTTP/2", "gRPC/HTTP2", "HTTP through a VPN", "SFTP", "FTP with SSL", "JDBC", "IBM MQ", "CSV via SFTP", "FTPS", "wss", "REST", "Kafka → WebSocket", "IDoc / RFC", "SOAP (WS-Security)", "JAX-WS", "WS-Federation", "WS-*", "FTP(S)", "FTP/S", "LDAP(S)", "ws(s)", "HTTPS, no client TLS"]) assert.equal(isUnencrypted(other), false, String(other));
   });
 });
 
@@ -120,6 +124,16 @@ describe("suggested data objects", () => {
 
   it("count a name once per interface and leave out what is no name", () => {
     assert.deepEqual(names(landscape([["A>B", {}, { text: `Order, orders, Orders, x, ${"very ".repeat(20)}long text` }]])), ["Orders 1"]);
+  });
+
+  it("keep together what is one name, and leave out examples", () => {
+    const parts = (text: string) => suggestDataObjects(landscape([["A>B", {}, { text }]])).map(({ name }) => name);
+    assert.deepEqual(parts("Kunden- und Auftragsdaten"), ["Kunden- und Auftragsdaten"]);
+    assert.deepEqual(parts("Kunden-, Auftrags- und Rechnungsdaten; Preise und Bestände"), ["Bestände", "Kunden-, Auftrags- und Rechnungsdaten", "Preise"]);
+    assert.deepEqual(parts("Pre- and post-trade data, positions"), ["Positions", "Pre- and post-trade data"]);
+    assert.deepEqual(parts("1,000 orders,2 price lists"), ["1,000 orders", "2 price lists"]);
+    assert.deepEqual(parts("Customers, e.g. for billing, Egg prices"), ["Customers", "Egg prices"]);
+    assert.deepEqual(parts("Kunden, z. B. für Rechnungen, z.B. Mahnungen"), ["Kunden"]);
   });
 
   it("leave out what is linked already, whatever its spelling", () => {

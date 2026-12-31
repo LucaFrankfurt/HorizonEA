@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { pagePrincipal } from "@/lib/auth/page";
+import { hasRole } from "@/lib/auth/principal";
 import { carriedObjects, type CarriedObject } from "@/lib/data-flows";
 import { loadComparison, loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
@@ -34,7 +35,9 @@ export default async function InterfaceDetailPage({ params }: Props) {
   const ends = { source: nameOf(iface.sourceApplicationId), target: nameOf(iface.targetApplicationId) };
   const carried = carriedObjects(model).get(iface.id) ?? [];
   const links = new Map(model.interfaceDataObjects.map((link) => [link.id, link]));
-  const evidence = (await loadComparison(model, await pagePrincipal())).interfaces.get(iface.id)!;
+  const viewer = await pagePrincipal();
+  const canEdit = hasRole(viewer, "editor");
+  const evidence = (await loadComparison(model, viewer)).interfaces.get(iface.id)!;
   const deployments = (await loadDeployments(model)).filter((d) => d.applicationId === iface.sourceApplicationId || d.applicationId === iface.targetApplicationId);
   const involved = [iface.sourceApplicationId, iface.targetApplicationId, iface.viaApplicationId, ...deployments.map((d) => d.entryApplicationId)].flatMap((applicationId) => (applicationId ? [applications.get(applicationId)!] : []));
   // The reader of a database opens the connection, not its owner.
@@ -128,18 +131,26 @@ export default async function InterfaceDetailPage({ params }: Props) {
                 </ul>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  No data objects yet.{" "}
-                  {iface.dataFlow ? (
+                  No data objects yet.
+                  {iface.dataFlow && (
                     <>
-                      In words it says: <span className="text-foreground">{iface.dataFlow}</span>. Add these as data objects to see how confidential they are and who else has them. For several interfaces at once, use the{" "}
-                      <Link href="/data-objects#suggestions" className="text-primary underline underline-offset-4">
-                        suggestions
-                      </Link>
-                      .
+                      {" "}
+                      In words it says: <span className="text-foreground">{iface.dataFlow}</span>.
                     </>
-                  ) : (
-                    "Add what goes over this interface, e.g. Customer or Invoice, to see how confidential it is and who else has it."
                   )}
+                  {canEdit &&
+                    (iface.dataFlow ? (
+                      <>
+                        {" "}
+                        Add these as data objects to see how confidential they are and who else has them. For several interfaces at once, use the{" "}
+                        <Link href="/data-objects#suggestions" className="text-primary underline underline-offset-4">
+                          suggestions
+                        </Link>
+                        .
+                      </>
+                    ) : (
+                      " Add what goes over this interface, e.g. Customer or Invoice, to see how confidential it is and who else has it."
+                    ))}
                 </p>
               )}
             </CardContent>

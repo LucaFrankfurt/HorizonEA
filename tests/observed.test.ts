@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { callsIn } from "../src/lib/connections/calls";
 import type { ConnectionFlow } from "../src/lib/db/schema";
 import { compareFlows } from "../src/lib/observed";
 
@@ -21,9 +22,9 @@ const flow = (fromItemId: string, toItemId: string, more: Partial<ConnectionFlow
   id: `${fromItemId}>${toItemId}`, connectionId: "c", fromItemId, toItemId, evidence: "traces", protocol: null, detail: null, calls: 10, ignored: false, firstSeenAt: daysAgo(60), lastSeenAt: NOW, ...more,
 });
 
-/** Services and addresses of the applications shop, billing and broker. */
+/** Services and addresses of the applications shop, billing, broker and erp. */
 const ITEMS = [
-  ...["shop", "billing", "broker"].flatMap((app) => [item(`${app}-web`, "telemetry", app), item(`${app}.example.com`, "host", app)]),
+  ...["shop", "billing", "broker", "erp"].flatMap((app) => [item(`${app}-web`, "telemetry", app), item(`${app}.example.com`, "host", app)]),
   item("db.example.com", "host", "ledger", { recordCollection: "asset" }),
   item("unknown.example.com", "host", null),
 ];
@@ -101,6 +102,66 @@ describe("documented and observed calls", () => {
     assert.deepEqual(pairs(compare(via(), [flow("shop-web", "billing.example.com")]).undocumented), ["shop-web billing.example.com"], "past the broker");
   });
 
+  it("does not take the calls of an interface of today for those of a planned one", () => {
+    const soap = iface("soap", "shop", "billing", { architectureState: "As-Is" });
+    const rest = iface("i", "shop", "billing", { architectureState: "To-Be" });
+    const calls = [flow("shop-web", "billing.example.com"), flow("shop-web", "billing.example.com", { id: "set", evidence: "configuration", calls: null })];
+    const found = compare([rest, soap], calls);
+    assert.deepEqual([found.interfaces.get("soap")!.status, found.interfaces.get("i")!.status], ["seen", "not checked"]);
+    assert.deepEqual([found.interfaces.get("i")!.flows, found.interfaces.get("i")!.lastSeenAt], [[], null], "nothing of it belongs to the planned one");
+    assert.equal(statusOf([rest], calls), "seen 10", "no other interface explains the calls, so it runs already");
+
+    // The new receiver stands behind a broker that is in use.
+    const planned = [iface("i", "shop", "erp", { viaApplicationId: "broker", architectureState: "To-Be" }), iface("today", "shop", "billing", { viaApplicationId: "broker" })];
+    const inUse = [flow("shop-web", "broker.example.com"), flow("broker-web", "billing.example.com")];
+    assert.equal(statusOf(planned, inUse), "not checked");
+    assert.equal(statusOf(planned, [...inUse, flow("broker-web", "erp.example.com", { calls: 2 })]), "seen 2");
+  });
+
+  it("does not take a call to a shared broker for one of every interface through it", () => {
+    for (const integrationPattern of ["Synchronous API", "Event Streaming"] as const) {
+      const via = (id: string, source: string, target: string) => iface(id, source, target, { viaApplicationId: "broker", integrationPattern });
+      const toErp = via("i", "shop", "erp");
+      const toBilling = via("billing", "shop", "billing");
+      const flows = [flow("shop-web", "broker.example.com", { calls: 12 }), flow("broker-web", "billing.example.com")];
+      const found = compare([toErp, toBilling], flows).interfaces;
+      assert.deepEqual([found.get("i")!.status, found.get("i")!.lastSeenAt, found.get("i")!.flows.length], ["not seen", null, 1], integrationPattern);
+      assert.deepEqual([found.get("billing")!.status, found.get("billing")!.calls], ["seen", 10], "the leg of its own tells the number");
+      assert.equal(statusOf([via("i", "erp", "billing"), toBilling], flows), "not seen", "ERP sends nothing");
+      assert.equal(statusOf([toErp, toBilling], [...flows, flow("broker-web", "erp.example.com", { calls: 3 })]), "seen 3");
+      assert.deepEqual(compare([toErp, toBilling], [...flows, flow("broker-web", "erp.example.com", { lastSeenAt: daysAgo(40) })]).interfaces.get("i")!.lastSeenAt, daysAgo(40), "the last call of its own, not of the broker");
+
+      // Two interfaces between the same applications cannot be told apart.
+      const twice = [via("i", "shop", "billing"), toBilling, via("erp", "shop", "erp")];
+      assert.equal(statusOf(twice, flows), "seen 10");
+      assert.equal(statusOf(twice, [flows[0]]), "not seen", "nothing arrives");
+      // Nobody listens to the broker, so what is missing there proves nothing.
+      assert.equal(statusOf([toErp, toBilling], flows, { items: ITEMS.filter((entry) => entry.id !== "broker-web") }), "seen 12");
+    }
+  });
+
+  it("finds the calls to a database that is recorded as an IT asset", () => {
+    const reads = [iface("i", "shop", "billing", { integrationPattern: "Database Integration" })];
+    const calls = [flow("billing-web", "db.example.com")];
+    const ofShop = { applicationId: "shop", assetId: "ledger", role: "Database" };
+    const found = compare(reads, calls, { links: [ofShop] });
+    assert.deepEqual([found.interfaces.get("i")!.status, pairs(found.undocumented)], ["seen", []]);
+    // Two readers of one database: each is documented by its own interface.
+    assert.deepEqual(statusOf([iface("i", "shop", "erp", { integrationPattern: "Database Integration" }), ...reads.map((r) => ({ ...r, id: "other" }))], [flow("erp-web", "db.example.com")], { links: [ofShop] }), "seen 10");
+    assert.equal(statusOf(reads, calls, { links: [{ ...ofShop, role: null }] }), "not seen", "Shop runs there, but keeps no data there as far as anybody knows");
+    assert.equal(statusOf(reads, calls, { links: [ofShop, { ...ofShop, applicationId: "billing" }] }), "not seen", "Billing keeps data of its own there");
+    assert.equal(statusOf([iface("i", "shop", "billing")], calls, { links: [ofShop] }), "not seen", "only for this pattern");
+  });
+
+  it("does not add up numbers of different days", () => {
+    const items = [...ITEMS, item("shop-worker", "telemetry", "shop")];
+    const flows = [flow("shop-web", "billing.example.com"), flow("shop-worker", "billing.example.com", { calls: 5000, lastSeenAt: daysAgo(25) })];
+    assert.equal(statusOf([iface("i", "shop", "billing")], flows, { items }), "seen 10");
+    const [call] = callsIn(compare([], flows, { items }).undocumented, (id) => id);
+    assert.deepEqual([call.calls, call.lastSeenAt, call.found.length], [10, NOW, 2]);
+    assert.equal(callsIn(compare([], [flow("shop-web", "billing.example.com", { evidence: "configuration", calls: null })]).undocumented, (id) => id)[0].calls, null, "an address is no call");
+  });
+
   it("lists what nobody has documented, only between known and different records", () => {
     const flows = [
       flow("shop-web", "billing.example.com"),
@@ -113,7 +174,7 @@ describe("documented and observed calls", () => {
     const found = compare([], flows, { items });
     assert.deepEqual([pairs(found.undocumented), pairs(found.unknown)], [["shop-web billing.example.com", "shop-web db.example.com"], ["shop-web unknown.example.com"]]);
     assert.deepEqual(found.undocumented[1].to.record, { collection: "asset", id: "ledger" });
-    const documented = compare([iface("i", "shop", "billing")], flows, { items, links: [{ applicationId: "shop", assetId: "ledger" }] });
+    const documented = compare([iface("i", "shop", "billing")], flows, { items, links: [{ applicationId: "shop", assetId: "ledger", role: null }] });
     assert.deepEqual(documented.undocumented, [], "a link to the IT asset documents the call");
     const settled = items.map((entry) => (entry.id === "unknown.example.com" ? { ...entry, decision: "ignored" as const } : entry));
     assert.deepEqual(compare([], flows, { items: settled }).unknown, []);

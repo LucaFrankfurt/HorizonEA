@@ -530,11 +530,13 @@ With [traces from Grafana or addresses from Coolify](#connections), every interf
 | | |
 | --- | --- |
 | **Seen** | A call was recorded within the last 30 days. The number counts 24 hours, as of the last read that found any |
-| **Configured** | The address of the other end is set in an environment variable, but no call was recorded |
-| **Not seen** | The calling application sends traces, and none of them shows this call |
+| **Configured** | The address of the other end is set in an environment variable, but no call was recorded within the last 30 days |
+| **Not seen** | The calling application sends traces, and none of the last 30 days shows this call. When there was an earlier one, the page of the interface names its date |
 | **Not checked** | Nothing that could have seen it is connected, or the interface is only planned |
 
 *Not seen* is a hint and no proof. The call may be rare, such as a yearly report, or its library leaves no trace; and each read covers 24 hours only, so switch on **Read every day**. Ask the owner before you delete such an interface. *Seen* has its limits as well: it says that one application calls the other, not which data goes there, and several interfaces between the same two applications share their calls.
+
+Through a gateway or broker one recorded side is enough, as long as no other interface takes it. When several interfaces share it, such as everything a shop sends to its broker, the other side has to show calls as well, unless nobody would notice them there. Calls that an interface of today explains do not count for a planned one between the same applications. A **Database Integration** is also seen when the reader calls an IT asset that is linked to the owner as its database.
 
 The other way round, the page of the connection lists [calls without an interface](#calls-without-an-interface).
 

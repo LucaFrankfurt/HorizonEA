@@ -60,7 +60,7 @@ export function dataModelGuide(): string {
     "",
     "- **What flows** (`dataObjects`): the data objects linked to it, each with a direction of its own, because source and target of a Synchronous API are caller and called, not the way of the data.",
     "- **How it runs** (`paths`): the way it takes in each environment, worked out from where its two ends run.",
-    "- **What was seen** (`observed`): seen = a call was recorded within the last 30 days; configured = an address for it is set, but no call was recorded; not seen = the caller sends traces, and none of them shows this call; not checked = nothing that could have seen it is connected. Not seen is a hint and no proof: a call may be rare or leave no trace, so it is no reason on its own to delete an interface.",
+    "- **What was seen** (`observed`): seen = a call was recorded within the last 30 days; configured = an address for it is set, but no call was recorded in that time; not seen = the caller sends traces, and none of that time shows this call; not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt names the last recorded call, also an older one. Not seen is a hint and no proof: a call may be rare or leave no trace, so it is no reason on its own to delete an interface.",
     "",
     "A data object is business information such as Customer or Invoice, not a table or a file. Reuse an existing one instead of adding a variant of its name. list_data_objects says who holds it. Applications with the hosting model SaaS count as outside and are named as externalRecipients. Classifications:",
     "",

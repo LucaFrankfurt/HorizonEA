@@ -54,10 +54,12 @@ export function carriedObjects({ dataObjects, interfaceDataObjects }: Pick<FlowM
 export const highestClass = (classes: DataClassification[]): DataClassification | null =>
   classes.length ? DATA_CLASSIFICATIONS[Math.max(...classes.map((c) => DATA_CLASSIFICATIONS.indexOf(c)))] : null;
 
-/** The applications that have a data object: the leading one, and everyone it goes to or comes from. */
-export function holdersOf(model: Pick<FlowModel, "interfaces" | "interfaceDataObjects" | "dataObjects">, dataObjectId: string) {
+/** The applications that have a data object: the leading one, if it is among those of the model, and everyone it goes to or comes from. */
+export function holdersOf(model: Pick<FlowModel, "interfaces" | "interfaceDataObjects" | "dataObjects"> & { applications: Pick<Application, "id">[] }, dataObjectId: string) {
   const flows = dataFlowsOf(model).filter((flow) => flow.dataObjectId === dataObjectId);
-  const leading = model.dataObjects.find((object) => object.id === dataObjectId)?.leadingApplicationId;
+  const recorded = model.dataObjects.find((object) => object.id === dataObjectId)?.leadingApplicationId;
+  // An application of the other architecture state holds nothing in this one.
+  const leading = model.applications.some(({ id }) => id === recorded) ? recorded : null;
   const receives = new Set(flows.flatMap((flow) => (flow.bothWays ? [flow.from, flow.to] : [flow.to])));
   const sends = new Set(flows.flatMap((flow) => (flow.bothWays ? [flow.from, flow.to] : [flow.from])));
   return [...new Set([...(leading ? [leading] : []), ...flows.flatMap((flow) => [flow.from, flow.to])])].map((applicationId) => ({
@@ -77,7 +79,15 @@ const PROTECTED = new Set(["https", "wss", "sftp", "ftps", "ldaps", "ssh", "tls"
 
 /** Whether the protocol, a free text, plainly names one without encryption. "HTTP over TLS", "HTTP(S)" and "HTTP/2" do not, and neither does "REST". */
 export function isUnencrypted(protocol: string | null | undefined): boolean {
-  const words = (protocol ?? "").toLowerCase().replace(/\bhttp(\(s\)|\/s\b|\/?[23]\b)/g, "https").split(/[^a-z]+/);
+  const words = (protocol ?? "")
+    .toLowerCase()
+    // "HTTP (not encrypted)" and "HTTP without TLS" name a protection that is missing.
+    .replace(/\b(?:not|no|non|without|ohne|kein|keine)[\s-]+(?:\w+[\s-]+)?(?:encrypted|encryption|tls|ssl)\b/g, " ")
+    // On its own WS is WebSocket, but JAX-WS and WS-Security are about web services.
+    .replace(/\bjax-ws\b|\bws-[\w*]+/g, " ")
+    .replace(/\b(http|ws|ftp|ldap)(?:\(s\)|\/s\b)/g, "$1s")
+    .replace(/\bhttp\/?[23]\b/g, "https")
+    .split(/[^a-z]+/);
   return words.some((word) => OPEN.has(word)) && !words.some((word) => PROTECTED.has(word));
 }
 
@@ -127,13 +137,17 @@ export interface DataObjectSuggestion {
   interfaces: { id: string; name: string }[];
 }
 
-/** "Orders, deliveries (daily, XML) and stock levels" → three names. What is in brackets describes and is left out. */
+/**
+ * "Orders, deliveries (daily, XML) and stock levels" → three names. What is in
+ * brackets or follows "e.g." describes and is left out. "1,000 orders" and
+ * "pre- and post-trade data" are one name each.
+ */
 const partsOf = (text: string) =>
   text
     .replace(/\([^()]*\)/g, " ")
-    .split(/[,;\n]|\s(?:and|und|&)\s/i)
+    .split(/(?<!\S-)(?:(?<!\d),|,(?!\d)|\s(?:and|und|&)\s)|[;\n]/i)
     .map((part) => part.replace(/\s+/g, " ").replace(/^[\s\-–•]+|[\s.…]+$/g, ""))
-    .filter((part) => part.length > 1 && part.length <= 60 && !/^(etc|usw)$/i.test(part));
+    .filter((part) => part.length > 1 && part.length <= 60 && !/^((etc|usw)$|e\.\s?g\b|z\.\s?b\b)/i.test(part));
 
 /** For comparing names: "Deliveries" and "delivery" are the same thing. */
 const foldName = (name: string) =>

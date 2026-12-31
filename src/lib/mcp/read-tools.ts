@@ -32,7 +32,8 @@ import {
   applicationSummary,
   assetDetail,
   assetSummary,
-  dataObjectView,
+  dataObjectSummary,
+  holdersIn,
   initiativeDetail,
   initiativeSummary,
   interfaceDetail,
@@ -292,7 +293,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Get interface",
       description:
-        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there or only in other environments; external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there or only in other environments; external = a SaaS. observed: seen = calls were recorded within the last 30 days, configured = only an address is set, not seen = the caller is watched but the call did not show up within the last 30 days (a hint and no proof), not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt can be older than 30 days: it is the last recorded call. When it is null although evidence lists calls, these are on a part of the way through viaApplication that other interfaces share. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
       inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
       annotations,
     },
@@ -310,12 +311,12 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "List data objects",
       description:
-        "Business information such as Customer or Invoice with its classification and who has it. holders: the leading application and everyone who receives or sends it. externalRecipients: applications with the hosting model SaaS that get it or pass it on. Use it to answer where personal or confidential data goes.",
+        "Business information such as Customer or Invoice with its classification and who has it. leadingApplication holds the copy that counts; leadingApplicationInState = false means that none is recorded or that it does not exist in the chosen landscape. sends and receives: the applications that send it and those that get it. externalRecipients: applications with the hosting model SaaS that get it or pass it on. interfaces: which ones carry it; get_interface tells the details. Use it to answer where personal or confidential data goes.",
       inputSchema: z.strictObject({
         query,
         classification: z.enum(DATA_CLASSIFICATIONS).optional(),
         personalData: z.boolean().optional(),
-        application: z.string().optional().describe("Name or id; only what this application holds"),
+        application: z.string().optional().describe("Name or id; only what this application leads, sends or receives"),
         external: z.boolean().optional().describe("true = only what goes to a SaaS, false = only what does not"),
         state: z.enum(["as-is", "to-be"]).default("as-is").describe("Interfaces of the current or of the target landscape"),
         ...page,
@@ -324,11 +325,12 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     },
     guarded(async (args) => {
       const m = await model();
-      const holder = args.application ? labelOf("application", findRecord(m, "application", args.application)) : undefined;
+      const appId = args.application ? findRecord(m, "application", args.application).id : undefined;
       const rows = m.dataObjects
         .filter((o) => matchesText(args.query, o.name, o.description, o.owner) && equals(args.classification, o.classification) && equals(args.personalData, o.personalData))
-        .map((o) => dataObjectView(m, o, args.state))
-        .filter((o) => (holder === undefined || o.holders.some((h) => h.application === holder)) && equals(args.external, o.externalRecipients.length > 0));
+        .filter((o) => appId === undefined || holdersIn(m, o, args.state).some((h) => h.applicationId === appId))
+        .map((o) => dataObjectSummary(m, o, args.state))
+        .filter((o) => equals(args.external, o.externalRecipients.length > 0));
       return result(paginate(rows, args));
     }),
   );

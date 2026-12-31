@@ -93,6 +93,103 @@ test("the page of an interface shows how it runs in the chosen architecture stat
   await expect(page.getByText("Nobody has said yet where E2E Shop runs.")).toBeVisible();
 });
 
+test("the page of an interface says at which end it is open what answers", async ({ page, request }) => {
+  const runs = (app: string, asset: string, more: object = {}) => create(request, "application-assets", { applicationId: id[app], assetId: id[asset], ...more });
+  const region = (name: string) => page.getByRole("region", { name });
+  await test.step("a staging copy calls something that is only known in production", async () => {
+    await runs("E2E Shop", "e2e-old");
+    await runs("E2E Shop", "e2e-old", { environment: "Staging" });
+    await runs("E2E Billing", "e2e-new");
+    await page.goto(`/interfaces/${id.lookup}?mode=as-is`);
+    await expect(region("Staging").getByRole("listitem")).toHaveText([/^E2E ShopOn e2e-old, Berlin$/, /^E2E BillingPossibleOnly known in Prod$/]);
+    await expect(region("Staging")).toContainText("E2E Billing is not known to run in Staging, so nobody can say what answers there.");
+    await expect(region("Staging")).not.toContainText("places here");
+    await expect(region("Prod")).not.toContainText("Possible");
+  });
+
+  await test.step("a second place that is only planned makes nothing uncertain today", async () => {
+    await runs("E2E Billing", "e2e-old", { architectureState: "To-Be" });
+    await page.reload();
+    await expect(region("Prod").getByRole("listitem")).toHaveText([/^E2E Shop/, /^E2E BillingOn e2e-new, Paris$/]);
+    await expect(region("Prod")).not.toContainText("places here");
+    await page.getByRole("radio", { name: /To-Be/ }).click();
+    await expect(region("Prod")).toContainText("E2E Billing runs in 2 places here.");
+    await page.getByRole("radio", { name: /As-Is/ }).click();
+  });
+
+  await test.step("the owner of a database answers, not its reader", async () => {
+    await runs("E2E Shop", "e2e-new", { environment: "Prod" });
+    await request.patch(`/api/interfaces/${id.lookup}`, { data: { integrationPattern: "Database Integration" } });
+    await page.reload();
+    await expect(region("Prod").getByRole("listitem")).toHaveText([/^E2E ShopPossibleOn e2e-/, /^E2E BillingOn e2e-new, Paris$/]);
+    await expect(region("Prod")).toContainText("E2E Shop runs in 2 places here.");
+  });
+});
+
+test("the page of an interface does not ask for a place that is recorded for the other architecture state", async ({ page, request }) => {
+  await create(request, "application-assets", { applicationId: id["E2E Billing"], assetId: id["e2e-new"], architectureState: "To-Be" });
+  const card = page.locator("main");
+  await page.goto(`/interfaces/${id.lookup}?mode=as-is`);
+  await expect(card).toContainText("Where E2E Billing runs is recorded for the other architecture state only. Use the switch at the top to see it.");
+  await expect(card).not.toContainText("Nobody has said yet");
+  await page.getByRole("radio", { name: /To-Be/ }).click();
+  await expect(page.getByRole("region", { name: "Prod" })).toContainText("On e2e-new, Paris");
+  // An interface of one state does not follow the switch.
+  await request.patch(`/api/interfaces/${id.lookup}`, { data: { architectureState: "As-Is" } });
+  await page.reload();
+  await expect(card).toContainText("This interface is part of the As-Is state. On the page of the application you can add where it runs there.");
+});
+
+test("a data object that is on the interface already is not added again", async ({ page, request }) => {
+  const link = (name: string, interfaceId: string) => request.post("/api/data-objects/link", { data: { dataObjects: [{ name, interfaces: [{ id: interfaceId }] }] } });
+  await link("E2E Stock", id.lookup);
+  await link("E2E Employee", id.news);
+  const dialog = page.getByRole("dialog");
+  await page.goto(`/interfaces/${id.lookup}`);
+  await page.getByRole("button", { name: "Add data object" }).click();
+  const choice = dialog.getByLabel("Data object", { exact: true });
+  await choice.selectOption("new");
+  await dialog.getByLabel(/Name of the new/).fill("e2e stock");
+  await dialog.getByLabel("Which way").selectOption("Both ways");
+  await dialog.getByLabel("Notes").fill("only what is on sale");
+  await dialog.getByRole("button", { name: "Create and add" }).click();
+  await expect(page.getByText("e2e stock is on this interface already, so nothing was changed.")).toBeVisible();
+  await expect(dialog.getByLabel("Notes"), "what was entered stays").toHaveValue("only what is on sale");
+
+  // Somebody else adds the same one while the dialog is open.
+  await choice.selectOption({ label: "E2E Employee · Internal" });
+  await link("E2E Employee", id.lookup);
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(page.getByText("This interface already carries this data object. Change that entry instead, e.g. its direction")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Change how E2E Employee flows" })).toBeVisible();
+  await page.getByRole("button", { name: "Add data object" }).click();
+  await expect(dialog.getByLabel("Data object", { exact: true }).getByRole("option", { name: /E2E Employee/ })).toHaveCount(0);
+});
+
+test("the list of data objects follows the architecture state", async ({ page, request }) => {
+  await request.patch(`/api/interfaces/${id.lookup}`, { data: { architectureState: "As-Is" } });
+  const next = await create(request, "interfaces", { name: "E2E next", sourceApplicationId: id["E2E Shop"], targetApplicationId: id["E2E Mailing"], architectureState: "To-Be" });
+  const old = await create(request, "applications", { name: "E2E Old CRM", businessDomain: "E2E", architectureState: "As-Is" });
+  await request.post("/api/data-objects/link", { data: { dataObjects: [{ name: "E2E Contact", interfaces: [{ id: id.lookup }, { id: id.news }] }, { name: "E2E Price", interfaces: [{ id: id.news }, { id: next }] }, { name: "E2E Receipt", interfaces: [{ id: id.lookup }] }] } });
+  const receipt = (await rows(request, "data-objects")).find((row) => row.name === "E2E Receipt")!;
+  await request.patch(`/api/data-objects/${receipt.id}`, { data: { leadingApplicationId: old } });
+
+  const shown = page.locator("tbody tr");
+  await page.goto("/data-objects?mode=as-is&q=e2e&sort=interfaces");
+  await expect(shown).toHaveText([/^E2E Contact.*2$/, /^E2E Price.*1$/, /^E2E Receipt.*E2E Old CRM31$/]);
+  await page.getByRole("radio", { name: /To-Be/ }).click();
+  await expect(shown).toHaveText([/^E2E Price.*2$/, /^E2E Contact.*1$/, /^E2E Receipt.*E2E Old CRMOnly in the As-Is state00$/]);
+
+  await page.goto(`/data-objects/${receipt.id}?mode=to-be`);
+  const main = page.locator("main");
+  await expect(main).toContainText("The leading application, E2E Old CRM, exists only in the other architecture state.");
+  await expect(page.getByRole("heading", { name: /^Who has it/ })).toHaveText("Who has it");
+  await page.getByRole("radio", { name: /As-Is/ }).click();
+  await expect(page.getByRole("heading", { name: "Who has it (3)" })).toBeVisible();
+  await expect(main).not.toContainText("other architecture state");
+});
+
 test("suggestions become data objects with their links in one step", async ({ page, request }) => {
   await page.goto("/data-objects");
   const card = page.locator("#suggestions");

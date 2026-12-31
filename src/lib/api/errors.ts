@@ -14,7 +14,11 @@ export class ApiError extends Error {
 
 export const LINKED_THERE = "This application is already linked to this IT asset in this environment. Change that entry, or choose another environment";
 /** What a unique index means where its columns say nothing to people. */
-const TAKEN: Record<string, string> = { application_assets_uq: LINKED_THERE, application_assets_environment_uq: LINKED_THERE };
+const TAKEN: Record<string, string> = {
+  application_assets_uq: LINKED_THERE,
+  application_assets_environment_uq: LINKED_THERE,
+  interface_data_objects_uq: "This interface already carries this data object. Change that entry instead, e.g. its direction",
+};
 
 /** Maps PostgreSQL constraint errors (also wrapped by drizzle) to API errors. */
 export function toApiError(error: unknown): ApiError {
