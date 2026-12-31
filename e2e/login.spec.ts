@@ -122,6 +122,16 @@ test("the names of environment variables are for editors", async ({ page, browse
       expect(body).toContain("api.partner.example");
       expect(body).not.toContain("E2E_PARTNER_URL");
     }
+
+    // About an interface of which nothing is known, a viewer reads no advice that only editors can follow, and finds no link to a closed page.
+    const [source, target] = [await api("post", "applications", { name: "E2E Till", businessDomain: "Test" }), await api("post", "applications", { name: "E2E Printer", businessDomain: "Test" })];
+    const empty = await api("post", "interfaces", { name: "E2E receipts", sourceApplicationId: source.id, targetApplicationId: target.id, dataFlow: "Receipts" });
+    await viewer.goto(`/interfaces/${empty.id}`);
+    for (const text of ["No data objects yet. In words it says: Receipts.", "Nobody has said yet where E2E Till and E2E Printer run.", "Nothing that could have seen it is connected."]) await expect(viewer.getByText(text, { exact: true })).toBeVisible();
+    const advice = { name: /suggestions|Settings/ };
+    await expect(viewer.locator("main").getByRole("link", advice)).toHaveCount(0);
+    await page.goto(`/interfaces/${empty.id}`);
+    await expect(page.locator("main").getByRole("link", advice)).toHaveCount(3);
     await context.close();
   } finally {
     coolify.close();

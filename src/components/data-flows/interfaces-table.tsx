@@ -7,6 +7,7 @@ import { DataObjectBadge, DeltaBadge, OBSERVED_META, ObservedBadge, StateBadge }
 import { CsvButton, FilterSelect, SearchInput, SortableTH, useSort } from "@/components/data-table-tools";
 import { EntityFormDialog, type Option } from "@/components/forms/entity-form";
 import { interfaceFields } from "@/components/forms/fields";
+import { useHasRole } from "@/components/layout/access";
 import { EmptyState } from "@/components/layout/page-header";
 import { useViewMode } from "@/components/layout/view-mode";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,7 @@ const csvRow = (r: InterfaceTableRow) => ({
 
 export function InterfacesTable({ rows, applications, dataObjects }: { rows: InterfaceTableRow[]; applications: Option[]; dataObjects: string[] }) {
   const { mode } = useViewMode();
+  const canEdit = useHasRole("editor");
   const [q, setQ] = useUrlState("q");
   const [application, setApplication] = useUrlState("application");
   const [object, setObject] = useUrlState("data");
@@ -201,9 +203,13 @@ export function InterfacesTable({ rows, applications, dataObjects }: { rows: Int
         </p>
         <p>
           <span className="font-medium text-foreground">Observed</span> compares with what the{" "}
-          <Link href="/settings/connections" className="text-primary underline underline-offset-4">
-            connections
-          </Link>{" "}
+          {canEdit ? (
+            <Link href="/settings/connections" className="text-primary underline underline-offset-4">
+              connections
+            </Link>
+          ) : (
+            "connections"
+          )}{" "}
           have found:
         </p>
         <ul className="-mt-1 list-disc pl-4">

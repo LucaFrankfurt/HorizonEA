@@ -10,7 +10,7 @@ import { useHasRole } from "@/components/layout/access";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useRefresh } from "@/components/url-state";
-import { api } from "@/lib/client-api";
+import { api, RequestError } from "@/lib/client-api";
 import type { Interface, InterfaceDataObject } from "@/lib/db/schema";
 import type { DataDirection } from "@/lib/domain";
 
@@ -77,6 +77,8 @@ export function AddDataObject({ interfaceId, ends, options }: { interfaceId: str
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const isNew = values.dataObjectId === NEW;
+  /** Somebody else has added the chosen one meanwhile. The page behind the dialog shows the entry to change. */
+  const isTaken = !isNew && !options.some(({ value }) => value === values.dataObjectId);
   const visible = (v: Record<string, string>) => v.dataObjectId === NEW;
   const fields: FieldDef[] = [
     ...(options.length ? [{ name: "dataObjectId", label: "Data object", type: "select", options: [...options, { value: NEW, label: "New data object…" }], full: true } as FieldDef] : []),
@@ -94,9 +96,14 @@ export function AddDataObject({ interfaceId, ends, options }: { interfaceId: str
     setErrors({});
     try {
       if (isNew) {
-        const { created } = await api<{ created: number }>("POST", "/api/data-objects/link", {
+        const { created, linked } = await api<{ created: number; linked: number }>("POST", "/api/data-objects/link", {
           dataObjects: [{ name, classification, personalData: personalData === "true", interfaces: [{ id: interfaceId, direction, notes }] }],
         });
+        if (!linked) {
+          // Somebody else may have added it a moment ago.
+          refresh();
+          return void toast.error(`${name.trim()} is on this interface already, so nothing was changed. Change its direction and notes with the pencil next to it`);
+        }
         toast.success(created ? `${name.trim()} created and added` : `${name.trim()} exists already. It was added as it is`);
       } else {
         await api("POST", "/api/interface-data-objects", { interfaceId, dataObjectId, direction, notes });
@@ -106,6 +113,7 @@ export function AddDataObject({ interfaceId, ends, options }: { interfaceId: str
       refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Saving failed");
+      if (error instanceof RequestError && error.status === 409) refresh();
     } finally {
       setBusy(false);
     }
@@ -114,7 +122,7 @@ export function AddDataObject({ interfaceId, ends, options }: { interfaceId: str
   if (!canEdit) return null;
   return (
     <Dialog
-      open={open}
+      open={open && !isTaken}
       onOpenChange={(next) => {
         if (next) setValues(empty);
         setErrors({});
