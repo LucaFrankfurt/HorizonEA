@@ -291,7 +291,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Get interface",
       description:
-        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that the target runs in several places and nothing says which one answers, external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. linkId is what update_interface_data_object and delete_record need.",
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that the target runs in several places and nothing says which one answers, external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
       inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
       annotations,
     },
@@ -300,7 +300,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
       const db = await ctx.getDb();
       const iface = findRecord(m, "interface", args.interface) as unknown as Interface;
       const names = new Map((await db.select({ id: connections.id, name: connections.name }).from(connections)).map(({ id, name }) => [id, name]));
-      return result(interfaceDetail(m, iface, await loadDeployments(m, db), (await loadComparison(m, db)).interfaces.get(iface.id)!, names));
+      return result(interfaceDetail(m, iface, await loadDeployments(m, db), (await loadComparison(m, ctx.principal, db)).interfaces.get(iface.id)!, names));
     }),
   );
 

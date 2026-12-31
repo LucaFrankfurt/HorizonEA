@@ -186,6 +186,9 @@ export async function importData(db: Database, file: ImportFile, options: Import
     const deletes = replace ? Object.values(stored).reduce((sum, rows) => sum + rows.length, 0) : 0;
     const report: ImportReport = { mode: options.mode, dryRun, applied: false, deletes, summary: plan.summary, errors: plan.errors, warnings: plan.warnings };
     if (!total && !file.errors.length) report.warnings.push({ resource: Object.keys(file.collections).map((key) => RESOURCES[key as ResourceKey].slug).join(", "), message: "The import contains no records" });
+    // Snapshots from before data objects existed, and files with interfaces only, would lose them without a word.
+    const flows = replace && inFile.includes("interface") && !inFile.includes("interfaceDataObject") ? stored.interfaceDataObject!.length : 0;
+    if (flows) report.warnings.push({ resource: RESOURCES.interfaceDataObject.slug, message: `The file does not say which data objects its interfaces carry. Importing it removes ${flows === 1 ? "the only link" : `all ${flows} links`} between interfaces and data objects` });
     return { plan, report };
   };
   if (dryRun) return prepare(await loadConsistently(db, needed)).report;

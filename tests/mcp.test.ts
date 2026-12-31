@@ -323,6 +323,16 @@ describe("MCP server", () => {
       assert.equal((await listRecords(await getDb(), "interfaceDataObject")).length, 0);
       for (const name of ["Shop", "Broker"]) await remove("applications", name);
       await remove("data-objects", "Invoice");
+
+      // The same application twice on one asset: only the environment tells the two places apart.
+      await call(client, "create_application", { name: "Shop", businessDomain: "Test" });
+      await call(client, "create_asset", { name: "shared-host", assetType: "Server" });
+      const [{ created: place }] = [await call(client, "create_application_asset", { application: "Shop", asset: "shared-host" }), await call(client, "create_application_asset", { application: "Shop", asset: "shared-host", environment: "Staging" })];
+      const places = (await remove("assets", "shared-host", false)).alsoDeleted["application-assets"];
+      assert.deepEqual([places.count, places.records.sort()], [2, ["Shop → shared-host", "Shop → shared-host (Staging)"]]);
+      assert.equal((await remove("application-assets", place.id, false)).record.name, "Shop → shared-host");
+      await remove("applications", "Shop");
+      await remove("assets", "shared-host");
     });
 
     it("applies the same validation as the REST API", async () => {

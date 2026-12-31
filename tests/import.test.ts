@@ -542,6 +542,25 @@ describe("snapshots", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(await exportSnapshot(db))).data, snapshot.data, "also over other data");
   });
 
+  it("says when a snapshot knows nothing about the data of its interfaces", async () => {
+    await clearDatabase(db);
+    const data = {
+      applications: [app("Shop"), app("Billing")],
+      interfaces: [{ name: "Invoices", sourceApplication: "Shop", targetApplication: "Billing" }],
+      "data-objects": [{ name: "Invoice" }],
+      "interface-data-objects": [{ interface: "Invoices", dataObject: "Invoice" }],
+    };
+    assert.deepEqual((await importRecords(data, "replace")).warnings, []);
+    assert.deepEqual((await importRecords(data, "replace")).warnings, [], "the links come along");
+    const { applications, interfaces } = data;
+    assert.deepEqual((await importRecords({ applications, interfaces })).warnings, [], "a merge keeps them");
+    assert.equal((await rowsOf("interfaceDataObject")).length, 1);
+    assert.deepEqual((await importRecords({ applications, interfaces }, "replace")).warnings, [
+      { resource: "interface-data-objects", message: "The file does not say which data objects its interfaces carry. Importing it removes the only link between interfaces and data objects" },
+    ]);
+    assert.deepEqual((await importRecords({ applications, interfaces }, "replace")).warnings, [], "nothing to lose any more");
+  });
+
   it("refuses versions it does not know, and impossible times", async () => {
     const data = { applications: [app("A")] };
     assert.throws(() => readCollections({ format: "horizon-ea", version: 2, data }), /version 2, but this instance reads version 1/);

@@ -1,7 +1,8 @@
 import { isUnencrypted } from "@/lib/data-flows";
 import { visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
 import { ENVIRONMENTS, type Environment } from "@/lib/domain";
-import { keepsData, pathsOf, type Deployment } from "@/lib/runtime";
+import { isPublic, schemeOf, shortAddress } from "@/lib/place-addresses";
+import { calledAt, keepsData, pathsOf, type Deployment } from "@/lib/runtime";
 import { DELTA_SIGN } from "./colors";
 import type { LandscapeData, MapApp, MapAsset, MapInterface } from "./data";
 import { shorten } from "./layout";
@@ -61,15 +62,6 @@ export interface PhysicalGraph {
 /** Those in which something runs, production first. */
 export const environmentsOf = (deployments: Deployment[]): Environment[] => ENVIRONMENTS.filter((environment) => deployments.some((d) => d.environment === environment));
 
-const schemeOf = (address: string) => /^([a-z][a-z0-9+.-]*):\/\//i.exec(address)?.[1] ?? null;
-
-/** "https://shop.example.com/api" and "shop.example.com" are; "db.internal:5432", "10.0.0.5" and "db" are not. */
-export function isPublic(address: string): boolean {
-  const host = address.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "").toLowerCase();
-  if (/^[\d.]+$/.test(host)) return !/^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./.test(host);
-  return /^[^\s[\]]+\.[a-z][a-z0-9-]+$/.test(host) && !/\.(internal|intern|local|localdomain|localhost|lan|corp|home|private|test|arpa)$/.test(host);
-}
-
 type Unchanged<T> = T extends unknown ? Omit<T, "delta"> : never;
 interface Part {
   runs: Map<string, Omit<Run, "delta">>;
@@ -119,15 +111,17 @@ function partOf(data: LandscapeData, mode: Exclude<ViewMode, "delta">, environme
     const [source] = from ? [runs.get(runId(from))!] : runsOf(carrier.sourceApplicationId);
     const [target] = to ? [runs.get(runId(to))!] : runsOf(carrier.targetApplicationId);
     const between = viaApplicationId && apps.has(viaApplicationId) ? runsOf(viaApplicationId) : [];
-    const call = (a: typeof source, b: typeof source, sure: boolean) => {
-      const addresses = b.deployment?.addresses ?? [];
+    /** What passes the data on is called itself, and then calls or is asked by the target. */
+    const direct = { ...carrier, viaApplicationId: null };
+    const call = (a: typeof source, b: typeof source, sure: boolean, way: MapInterface) => {
+      const addresses = calledAt(way, { from: a.deployment, to: b.deployment });
       const protocol = carrier.protocol ?? (addresses.length === 1 ? schemeOf(addresses[0]) : null);
       add(a.id, b.id, carrier.id, { kind: "interface", interface: carrier, protocol, addresses, unencrypted: isUnencrypted(protocol), certain: sure });
     };
-    if (!between.length) call(source, target, certain);
+    if (!between.length) call(source, target, certain, direct);
     for (const broker of between) {
-      call(source, broker, between.length === 1);
-      call(broker, target, certain && between.length === 1);
+      call(source, broker, between.length === 1, direct);
+      call(broker, target, certain && between.length === 1, carrier);
     }
   }
 
@@ -181,10 +175,7 @@ const PLACE_TITLES = { front: "In front", external: "External services", unknown
 export const titleOf = ({ kind, asset }: Pick<Place, "kind" | "asset">) => (kind === "asset" ? asset!.name : PLACE_TITLES[kind]);
 /** The second line of a place: where it is and what passes requests on there. */
 export const subtitleOf = ({ kind, asset, proxy }: Place) =>
-  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by somebody else (SaaS)", unknown: "None is known in this environment" }[kind];
-
-/** An address as people say it. Only what is not encrypted keeps its scheme. */
-export const shortAddress = (address: string) => address.replace(/^https:\/\//i, "");
+  kind === "asset" ? [asset!.location, proxy && `Proxy: ${proxy}`].filter(Boolean).join(" · ") || asset!.assetType : { front: "Requests arrive here first", external: "Run by their vendors (SaaS)", unknown: "Not linked to an IT asset yet" }[kind];
 
 /** What an edge says without being opened: protocols or the public address, and what to look at. */
 export function edgeLabel({ source, reasons, certain, unencrypted, delta }: PhysicalEdge): string | null {

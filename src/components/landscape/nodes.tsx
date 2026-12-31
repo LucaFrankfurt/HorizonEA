@@ -4,10 +4,11 @@ import Link from "next/link";
 import { SeverityIcon } from "@/components/badges";
 import { stepsAway } from "@/components/impact/impact-card";
 import { DELTA_META, type DeltaStatus } from "@/lib/delta";
+import { isPublic, shortAddress } from "@/lib/place-addresses";
 import { cn } from "@/lib/utils";
 import { DELTA_COLOR } from "./colors";
 import type { MapApp } from "./data";
-import { isPublic, shortAddress, subtitleOf, titleOf, type Place, type Run } from "./physical";
+import { subtitleOf, titleOf, type Place, type Run } from "./physical";
 
 /** React Flow wants a place where edges start and end, although these lines bring their own way. */
 const Ends = ({ className }: { className: string }) => (

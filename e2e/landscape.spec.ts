@@ -48,6 +48,7 @@ test("the physical view shows servers, addresses and what is only possible", asy
   const website = await applicationId(request, "Corporate Website");
   const [{ id }] = (await (await request.get("/api/application-assets")).json()).filter((link: { applicationId: string }) => link.applicationId === website);
   await request.patch(`/api/application-assets/${id}`, { data: { address: "http://www.example.com" } });
+  const nowhere = (await (await request.post("/api/applications", { data: { name: "E2E Nowhere", businessDomain: "Test" } })).json()).id as string;
   try {
     await page.goto(`/landscape?mode=as-is&selected=app:${website}`);
     await page.getByRole("radio", { name: "Physical" }).click();
@@ -57,7 +58,8 @@ test("the physical view shows servers, addresses and what is only possible", asy
     await expect(details(page).getByText("http://www.example.com")).toBeVisible();
     await expect(drawn(page, "Internet to aws-prod-eu-central-1: http://www.example.com · not encrypted")).toBeAttached();
     await expect(drawn(page, /^Supplier Portal to Integration Hub.*possible$/).first()).toBeAttached();
-    await expect(page.locator(".react-flow").getByRole("link", { name: "FRA1-SAP-APP01" })).toHaveAttribute("href", /\/assets\//);
+    await expect(page.locator(".react-flow").getByRole("link", { name: "aws-prod-eu-central-1" })).toHaveAttribute("href", /\/assets\//);
+    await expect(page.getByRole("link", { name: "E2E Nowhere" }), "nobody has said where it runs").toBeVisible();
     await expectAccessible(page);
 
     await page.getByLabel("Environment").selectOption("Dev");
@@ -66,6 +68,7 @@ test("the physical view shows servers, addresses and what is only possible", asy
     await expect(drawn(page, "TransportHub on EKS-DEV-01")).toBeVisible();
   } finally {
     await request.patch(`/api/application-assets/${id}`, { data: { address: null } });
+    await request.delete(`/api/applications/${nowhere}`);
   }
 });
 

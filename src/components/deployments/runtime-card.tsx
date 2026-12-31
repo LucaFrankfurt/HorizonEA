@@ -9,9 +9,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { visibleInMode, type ViewMode } from "@/lib/delta";
 import type { ApplicationAsset } from "@/lib/db/schema";
 import type { EolStatus } from "@/lib/risk";
+import { addressText } from "@/lib/place-addresses";
 import type { OtherEnd, Place, RunsIn } from "@/lib/runtime-view";
 import { AddDeployment, PlaceActions } from "./deployment-actions";
-import { PlaceRoute, PlaceState, placeSource } from "./place-facts";
+import { elsewhereText, EXTERNAL, PlaceRoute, PlaceState, placeSource, UNLINKED_SERVER } from "./place-facts";
 
 /** What the page knows about an asset besides its name. */
 export type AssetFacts = Record<string, { platform: string | null; eol: { status: EolStatus; label: string } | null }>;
@@ -35,14 +36,14 @@ function PlaceRow({ place, facts, children }: { place: Place; facts: AssetFacts[
               {asset.name}
             </Link>
           ) : (
-            <span className="font-medium">Server not linked yet</span>
+            <span className="font-medium">On {UNLINKED_SERVER}</span>
           )}
           <PlaceState state={place.state} />
           {facts?.eol && <EolBadge {...facts.eol} />}
         </span>
         <PlaceRoute place={place} />
         <p className="text-xs text-muted-foreground">{about.join(" · ")}</p>
-        {!asset && <p className="text-xs text-muted-foreground">To see where it runs, link the server under Settings → Connections to an IT asset.</p>}
+        {!asset && <p className="text-xs text-muted-foreground">To see where it runs, say under Settings → Connections which IT asset the server is.</p>}
       </div>
       {children}
     </li>
@@ -63,14 +64,15 @@ function groupRows(ends: OtherEnd[]) {
 
 function whereabouts({ places, answers, elsewhere, partner }: OtherEnd, here: Set<string | undefined>) {
   if (places.length) {
-    const texts = places.map(({ asset, addresses }) => {
-      if (!asset) return addresses[0] ?? "on a server that is not linked yet";
-      return `${asset.name}${here.has(asset.id) ? " (same as above)" : asset.location ? `, ${asset.location}` : ""}${addresses[0] ? ` at ${addresses[0]}` : ""}`;
+    const texts = places.map(({ asset, calledAt }) => {
+      const at = calledAt.length ? ` at ${addressText(calledAt, 1)}` : "";
+      if (!asset) return `${UNLINKED_SERVER}${at}`;
+      return `${asset.name}${here.has(asset.id) ? " (same as above)" : asset.location ? `, ${asset.location}` : ""}${at}`;
     });
     return texts.join(answers ? " or " : " and ");
   }
-  if (elsewhere.length) return `Only known in ${elsewhere.join(" and ")}`;
-  return partner.hostingModel === "SaaS" ? "Outside, at its vendor (SaaS)" : null;
+  if (elsewhere.length) return elsewhereText(elsewhere);
+  return partner.hostingModel === "SaaS" ? EXTERNAL : null;
 }
 
 function OtherEnds({ runsIn: { environment, places, otherEnds }, mode, open }: { runsIn: RunsIn; mode: ViewMode; open: boolean }) {

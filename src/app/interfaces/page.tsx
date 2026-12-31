@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { InterfacesTable, type InterfaceTableRow } from "@/components/data-flows/interfaces-table";
 import { FLOW_TABS } from "@/components/data-flows/tabs";
 import { PageHeader, SubNav } from "@/components/layout/page-header";
+import { pagePrincipal } from "@/lib/auth/page";
 import { carriedObjects } from "@/lib/data-flows";
 import { loadComparison } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
@@ -11,7 +12,7 @@ export const metadata: Metadata = { title: "Interfaces" };
 
 export default async function InterfacesPage() {
   const model = await loadModel();
-  const { interfaces: evidence } = await loadComparison(model);
+  const { interfaces: evidence } = await loadComparison(model, await pagePrincipal());
   const nameOf = new Map(model.applications.map((a) => [a.id, a.name]));
   const carried = carriedObjects(model);
   const rows: InterfaceTableRow[] = model.interfaces.map((i) => {

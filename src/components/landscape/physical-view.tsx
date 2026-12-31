@@ -4,7 +4,8 @@ import type { Edge, Node } from "@xyflow/react";
 import { ExternalLink, Globe, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useMemo } from "react";
-import { DeltaBadge, LifecycleBadge, StateBadge } from "@/components/badges";
+import { DeltaBadge, LifecycleBadge } from "@/components/badges";
+import { PlaceState, placeSource } from "@/components/deployments/place-facts";
 import { useHasRole } from "@/components/layout/access";
 import { EmptyState } from "@/components/layout/page-header";
 import { useViewMode } from "@/components/layout/view-mode";
@@ -14,12 +15,13 @@ import { NativeSelect } from "@/components/ui/input";
 import { useUrlState } from "@/components/url-state";
 import { DELTA_META, type DeltaStatus } from "@/lib/delta";
 import type { Environment } from "@/lib/domain";
+import { addressText, isPublic, shortAddress } from "@/lib/place-addresses";
 import { pluralize } from "@/lib/utils";
 import { arrow, Details, LegendRow, MapCanvas, ROOM_FOR_LINES, sized, useSelection, type RouteEdgeData } from "./canvas";
 import { DELTA_COLOR, DELTA_SIGN, NEUTRAL } from "./colors";
 import type { LandscapeData } from "./data";
 import type { PlaceNodeData, RunNodeData } from "./nodes";
-import { edgeLabel, environmentsOf, INTERNET, isPublic, physicalGraph, subtitleOf, titleOf, type PhysicalEdge, type Reason, type Run } from "./physical";
+import { edgeLabel, environmentsOf, INTERNET, physicalGraph, subtitleOf, titleOf, type PhysicalEdge, type Reason, type Run } from "./physical";
 import { physicalLayout } from "./physical-layout";
 
 const UNENCRYPTED = "var(--status-serious)";
@@ -130,7 +132,7 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
             {graph.unplaced.slice(0, 3).map(({ id, name }, i) => (
               <span key={id}>
                 {i > 0 && ", "}
-                <Link href={`/applications/${id}`} className="text-foreground hover:text-primary hover:underline">
+                <Link href={`/applications/${id}`} className="text-foreground underline underline-offset-2 hover:text-primary">
                   {name}
                 </Link>
               </span>
@@ -249,15 +251,15 @@ function Place({ run: { deployment }, title, subtitle, delta, names }: { run: Ru
               {deployment.addresses.map((address) => (
                 <span key={address} className="flex items-center gap-1">
                   {isPublic(address) && <Globe className="size-3 shrink-0" aria-label="Reachable from the Internet" />}
-                  <span className="min-w-0 break-all">{address}</span>
+                  <span className="min-w-0 break-all">{shortAddress(address)}</span>
                 </span>
               ))}
             </Fact>
           )}
-          {deployment.entryApplicationId && <Fact term="In front">{names.get(deployment.entryApplicationId)}</Fact>}
-          <Fact term="Known from">{deployment.found ? "A connection" : "Entered by hand"}</Fact>
+          {deployment.entryApplicationId && <Fact term="In front of it">{names.get(deployment.entryApplicationId)}</Fact>}
         </dl>
       )}
+      {deployment && <p className="text-xs text-muted-foreground">{placeSource(deployment)}</p>}
       {delta ? (
         <div>
           <DeltaBadge status={delta} />
@@ -265,7 +267,7 @@ function Place({ run: { deployment }, title, subtitle, delta, names }: { run: Ru
       ) : (
         deployment && deployment.state !== "Both" && (
           <div>
-            <StateBadge value={deployment.state} />
+            <PlaceState state={deployment.state} />
           </div>
         )
       )}
@@ -281,7 +283,7 @@ function Addresses({ edge, names }: { edge: PhysicalEdge; names: Map<string, str
     <ul className="flex flex-col gap-2 text-xs">
       {addresses.map((r) => (
         <li key={`${r.applicationId} ${r.address}`} className="flex flex-col gap-1">
-          <span className="break-all text-sm font-medium">{r.address}</span>
+          <span className="break-all text-sm font-medium">{shortAddress(r.address)}</span>
           <span className="text-muted-foreground">leads to {names.get(r.applicationId)}</span>
           {r.unencrypted && (
             <span>
@@ -310,7 +312,7 @@ function Reasons({ reasons, names, delta }: { reasons: Reason[]; names: Map<stri
           </span>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
             {protocol && <Fact term="Protocol">{protocol}</Fact>}
-            {addresses.length > 0 && <Fact term="Target address">{addresses.join(", ")}</Fact>}
+            {addresses.length > 0 && <Fact term="Reached at">{addressText(addresses)}</Fact>}
             {i.viaApplicationId && <Fact term="Passed on by">{names.get(i.viaApplicationId)}</Fact>}
           </dl>
           {!certain && <p className="text-muted-foreground">Possible: what it leads to runs in several places, and nothing says which one answers.</p>}

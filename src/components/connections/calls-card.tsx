@@ -73,6 +73,16 @@ function CallRow({ call, children }: { call: Call; children: React.ReactNode }) 
   );
 }
 
+/** Leads to what was added: the interface, or for an IT asset the application that shows the link. */
+const Success = ({ added, call }: { added: Added; call: Call }) => (
+  <>
+    “{added.name}” added.{" "}
+    <Link href={added.collection === "interface" ? `/interfaces/${added.id}` : `/applications/${call.from.id}`} className="font-medium underline underline-offset-2">
+      {added.collection === "interface" ? "Say which data it carries" : `Open ${call.from.name}`}
+    </Link>
+  </>
+);
+
 /** Calls between linked items that no interface documents. They only ever become one when somebody says so. */
 export function CallsCard({ connectionId, view: loaded, hasLinks }: { connectionId: string; view: CallsView; hasLinks: boolean }) {
   const refresh = useRefresh();
@@ -82,7 +92,7 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
   const { undocumented, ignored, unknown } = answer?.after === loaded ? answer.view : loaded;
 
   /** Answers whether it worked, so that a dialog knows whether to close. */
-  async function decide(decisions: CallDecision[], done: (added: Added[]) => string): Promise<boolean> {
+  async function decide(decisions: CallDecision[], done: (added: Added[]) => React.ReactNode): Promise<boolean> {
     setBusy(true);
     try {
       const { added, ...view } = await api<CallsView & { added: Added[] }>("POST", `/api/connections/${connectionId}/flows`, { decisions });
@@ -98,11 +108,11 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
       setBusy(false);
     }
   }
-  const add = (decisions: CallDecision[]) => decide(decisions, (added) => (added.length === 1 ? `“${added[0].name}” added` : `${added.length} calls documented`));
+  const add = (call: Call, details: Partial<CallDecision>) => decide([{ flowId: call.id, decision: "add", ...details }], ([added]) => <Success added={added} call={call} />);
 
   const row = (call: Call) => (
     <CallRow key={call.id} call={call}>
-      <AddCallDialog call={call} busy={busy} onAdd={(details) => add([{ flowId: call.id, decision: "add", ...details }])} />
+      <AddCallDialog call={call} busy={busy} onAdd={(details) => add(call, details)} />
       <Button
         variant="ghost"
         size="sm"
@@ -126,7 +136,7 @@ export function CallsCard({ connectionId, view: loaded, hasLinks }: { connection
               : "What your applications call, compared with the interfaces you have documented."}
           </CardDescription>
         </div>
-        {undocumented.length > 1 && <AddAllDialog calls={undocumented} busy={busy} onAdd={() => add(undocumented.map(({ id }) => ({ flowId: id, decision: "add" })))} />}
+        {undocumented.length > 1 && <AddAllDialog calls={undocumented} busy={busy} onAdd={() => decide(undocumented.map(({ id }) => ({ flowId: id, decision: "add" })), (added) => `${added.length} calls documented`)} />}
       </CardHeader>
       {undocumented.length === 0 && (
         <CardContent className="text-sm">

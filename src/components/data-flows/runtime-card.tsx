@@ -2,14 +2,16 @@
 
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { StateBadge } from "@/components/badges";
+import { elsewhereText, EXTERNAL, PlaceState, UNLINKED_SERVER } from "@/components/deployments/place-facts";
 import { useViewMode } from "@/components/layout/view-mode";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Interface } from "@/lib/db/schema";
 import { visibleInMode, type ViewMode } from "@/lib/delta";
 import { ENVIRONMENTS } from "@/lib/domain";
-import { pathsOf, type Deployment } from "@/lib/runtime";
+import { addressText } from "@/lib/place-addresses";
+import { calledAt, callsTarget, pathsOf, type Deployment } from "@/lib/runtime";
+import { listNames } from "@/lib/utils";
 
 interface Step {
   title: React.ReactNode;
@@ -18,12 +20,6 @@ interface Step {
 
 /** An interface that exists in one landscape only is shown as it runs there, whatever the switch in the header says. */
 const landscapeOf = ({ architectureState }: Interface, mode: ViewMode): ViewMode => (architectureState === "As-Is" ? "as-is" : architectureState === "To-Be" ? "to-be" : mode);
-
-/** Whether others open the connection to the target. A broker keeps the data until the target fetches it, and a database is asked by its reader. */
-const callsTarget = ({ integrationPattern, viaApplicationId }: Interface) =>
-  integrationPattern !== "Database Integration" && !(viaApplicationId && (integrationPattern === "Asynchronous Messaging" || integrationPattern === "Event Streaming"));
-
-const withoutScheme = (address: string) => address.replace(/^https?:\/\//, "");
 
 /** The way an interface takes in every environment: place, what is in between, place. Worked out, not entered. */
 export function RuntimeCard({
@@ -45,7 +41,6 @@ export function RuntimeCard({
   const environments = ENVIRONMENTS.filter((environment) => paths.some((path) => path.environment === environment));
   const ends = [iface.sourceApplicationId, iface.targetApplicationId].map((id) => ({ id, ...applications[id] }));
   const [source, target] = ends;
-  const isDatabase = iface.integrationPattern === "Database Integration";
 
   const link = (id: string) => (
     <Link href={`/applications/${id}`} className="hover:text-primary hover:underline">
@@ -53,27 +48,27 @@ export function RuntimeCard({
     </Link>
   );
   const place = ({ assetId, state }: Deployment) => {
-    if (!assetId) return "on a server that is not linked to an IT asset yet";
+    if (!assetId) return `On ${UNLINKED_SERVER}`;
     const { name, location } = assets[assetId];
     return (
       <>
-        on{" "}
+        On{" "}
         <Link href={`/assets/${assetId}`} className="text-foreground underline underline-offset-2 hover:text-primary">
           {name}
         </Link>
         {location && `, ${location}`}
-        {landscape === "delta" && state !== "Both" && (
+        {landscape === "delta" && (
           <span className="ml-1.5">
-            <StateBadge value={state} />
+            <PlaceState state={state} />
           </span>
         )}
       </>
     );
   };
-  const end = ({ id, external }: (typeof ends)[number], places: Deployment[], environment: string): Step => ({
-    title: link(id),
-    lines: places.length ? places.map(place) : [external ? "external service (SaaS)" : `not known to run in ${environment}`],
-  });
+  const end = ({ id, external }: (typeof ends)[number], places: Deployment[], here: string): Step => {
+    const elsewhere = ENVIRONMENTS.filter((environment) => environment !== here && deployments.some((d) => d.applicationId === id && d.environment === environment && visibleInMode(d.state, landscape)));
+    return { title: link(id), lines: places.length ? places.map(place) : [external && !elsewhere.length ? EXTERNAL : elsewhereText(elsewhere)] };
+  };
 
   function chains(environment: (typeof ENVIRONMENTS)[number]) {
     const here = paths.filter((path) => path.environment === environment);
@@ -82,16 +77,11 @@ export function RuntimeCard({
     return [...new Set(here.map(({ to }) => to))].map((to) => {
       const certain = here.every((path) => path.to !== to || path.certain);
       const steps: Step[] = [end(source, sources, environment)];
-      // The website of an application is not where its database answers.
-      const addresses = isDatabase ? [...new Set(sources.flatMap((from) => from.addresses))].filter((address) => !/^https?:/.test(address)) : callsTarget(iface) ? (to?.addresses ?? []) : [];
-      if (iface.viaApplicationId) steps.push({ title: link(iface.viaApplicationId), lines: ["passes it on"] });
-      if (to?.entryApplicationId && callsTarget(iface)) steps.push({ title: link(to.entryApplicationId), lines: [`stands in front of ${target.name}`] });
-      if (addresses.length) {
-        steps.push({
-          title: addresses.slice(0, 2).map(withoutScheme).join(", "),
-          lines: [addresses.length > 2 && `and ${addresses.length - 2} more`, isDatabase || !to?.proxy ? "address" : `address, answered by ${to.proxy}`].filter(Boolean),
-        });
-      }
+      const addresses = [...new Set(here.filter((path) => path.to === to).flatMap((path) => calledAt(iface, path)))];
+      if (iface.viaApplicationId) steps.push({ title: link(iface.viaApplicationId), lines: ["Passes it on"] });
+      if (to?.entryApplicationId && callsTarget(iface)) steps.push({ title: link(to.entryApplicationId), lines: [`Stands in front of ${target.name}`] });
+      // The proxy of the server only passes on calls to an application, not those to its database.
+      if (addresses.length) steps.push({ title: <span title={addresses.join("\n")}>{addressText(addresses)}</span>, lines: [callsTarget(iface) && to?.proxy ? `Reached through ${to.proxy}` : "Address"] });
       const last = end(target, to ? [to] : [], environment);
       if (!certain) {
         last.title = (
@@ -149,10 +139,7 @@ export function RuntimeCard({
           ) : (
             <p className="text-sm text-muted-foreground">
               Nobody has said yet where{" "}
-              {ends
-                .filter((e) => !e.external)
-                .map((e) => e.name)
-                .join(" and ")}{" "}
+              {listNames(ends.filter((e) => !e.external).map((e) => e.name))}{" "}
               run{ends.filter((e) => !e.external).length === 1 && "s"}. Link an IT asset on the page of the application, or connect Coolify under{" "}
               <Link href="/settings/connections" className="text-primary underline underline-offset-4">
                 Settings → Connections

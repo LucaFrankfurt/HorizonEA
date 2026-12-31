@@ -50,7 +50,8 @@ export function ImportExportPanel({
           </CardTitle>
           <CardDescription>
             A JSON snapshot contains every collection and can be re-imported as a backup. CSV files contain one collection each, with readable
-            reference columns (e.g. <code>sourceApplication</code>) for reporting tools and spreadsheets.
+            reference columns (e.g. <code>sourceApplication</code>) for reporting tools and spreadsheets. Links are collections of their own: the file with the interfaces does not
+            say which data objects they carry.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">

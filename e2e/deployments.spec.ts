@@ -34,8 +34,8 @@ test("a place is entered by hand, completed and planned to move", async ({ page,
     await page.mouse.move(0, 0); // off the button, which is checked in its normal colours
     await expectAccessible(page);
     await dialog.getByRole("button", { name: "Add deployment" }).click();
-    await expect(card.getByRole("region", { name: "Prod" }).getByText("Reached at https://store.example.com through E2E Edge")).toBeVisible();
-    await expect(card.getByText("e2e-web (same as above) at https://ledger.example.com")).toBeVisible();
+    await expect(card.getByRole("region", { name: "Prod" }).getByText("Reached at store.example.com through E2E Edge")).toBeVisible();
+    await expect(card.getByText("e2e-web (same as above) at ledger.example.com")).toBeVisible();
     await expect(card.getByText("Passed on by E2E Queue")).toBeVisible();
     await expect(page.getByText("Not recorded yet where it runs")).toHaveCount(0);
   });
@@ -68,7 +68,7 @@ test("a place is entered by hand, completed and planned to move", async ({ page,
     await page.goto(`/assets/${web}`);
     await expect(page.getByRole("heading", { name: "Hosted applications (2)" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Staging" }).getByRole("link", { name: "E2E Store" })).toBeVisible();
-    await expect(page.getByText("Reached at https://store.example.com through E2E Edge")).toBeVisible();
+    await expect(page.getByText("Reached at store.example.com through E2E Edge")).toBeVisible();
     await expectAccessible(page);
     await page.goto(`/applications/${ids["E2E Edge"]}`);
     await expect(page.getByText("is reached through it")).toBeVisible();

@@ -493,7 +493,9 @@ On an interface, **Passed on by** names a message broker or gateway in between. 
 
 ### Completing an initiative
 
-**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why. A completed initiative offers **Update landscape** while something is still missing.
+**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. The same goes for the places where the applications run: links to IT assets that are only planned become current, and those that were to go, or belong to a retired application, are removed. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why.
+
+When the initiative names a replacement, it also takes over what the old application did for others: as the leading application of a data object, passing interfaces on, or standing in front of another application. Data objects that only a removed interface carried move to the interface that takes its place. When there is none yet, the removal is not ticked and names the data that would be lost. A completed initiative offers **Update landscape** while something is still missing.
 
 ### Capabilities
 
@@ -607,7 +609,7 @@ Grafana, and Coolify when it also reads addresses, tell who calls whom. Link the
 
 ### Security
 
-- Connections only read. They use no passwords or compose files that Coolify may show to a token with more rights. Environment variables are read only when you switch that on: scheme, host and port of the addresses in them are kept together with the names of the variables, everything else is dropped at once. An address of which the host is not certain, because its password is not encoded, is left out.
+- Connections only read. They use no passwords or compose files that Coolify may show to a token with more rights. Environment variables are read only when you switch that on: scheme, host and port of the addresses in them are kept together with the names of the variables, everything else is dropped at once. Only editors get to see those names. An address of which the host is not certain, because its password is not encoded, is left out.
 - Access tokens are stored encrypted (AES-256-GCM) and never shown again, neither in the app nor in the API, history or logs. Whoever changes the address has to enter the token again.
 - When `ENCRYPTION_KEY` changes or is lost, enter the tokens again. Everything else stays.
 - Redirects are not followed, and sources on private or loopback addresses are refused unless `CONNECTION_ALLOW_PRIVATE=true`. Connections do not use an outgoing proxy.

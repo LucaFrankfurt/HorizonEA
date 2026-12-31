@@ -33,7 +33,7 @@ test.beforeEach(() => {
 });
 
 test.afterEach(async ({ request }) => {
-  for (const [path, name] of [["connections", "E2E Coolify"], ["connections", "E2E Grafana"], ["applications", "E2E Shop"], ["applications", "E2E Shop 2"], ["applications", "E2E Pay"], ["assets", "e2e-server"], ["assets", "E2E Ledger"]]) {
+  for (const [path, name] of [["connections", "E2E Coolify"], ["connections", "E2E Grafana"], ["applications", "E2E Shop"], ["applications", "E2E Shop 2"], ["applications", "E2E Pay"], ["assets", "e2e-server"], ["assets", "E2E Ledger"], ["assets", "E2E Files"]]) {
     const records = (await (await request.get(`/api/${path}`)).json()) as { id: string; name: string }[];
     for (const record of records.filter((r) => r.name === name)) await request.delete(`/api/${path}/${record.id}`);
   }
@@ -234,7 +234,7 @@ for (const storage of ["with", "without"]) {
 }
 
 /** The traces of one service: address → calls. */
-const CALLS = { "www.example.com": 1204, "api.e2e-pay.example": 20, "ledger.example.org": 7 };
+const CALLS = { "www.example.com": 1204, "api.e2e-pay.example": 20, "ledger.example.org": 7, "files.example.net": 3 };
 const traces = http.createServer((req, res) => {
   const url = new URL(req.url!, "http://localhost");
   const query = url.searchParams.get("q") ?? "";
@@ -251,7 +251,7 @@ test.afterAll(() => new Promise((resolve) => traces.close(resolve)));
 
 test("calls in the traces of Grafana become interfaces when somebody says so", async ({ page, request }) => {
   expect((await request.post("/api/applications", { data: { name: "E2E Shop", businessDomain: "Sales & CRM" } })).status()).toBe(201);
-  expect((await request.post("/api/assets", { data: { name: "E2E Ledger", assetType: "Cloud Account" } })).status()).toBe(201);
+  for (const name of ["E2E Ledger", "E2E Files"]) expect((await request.post("/api/assets", { data: { name, assetType: "Cloud Account" } })).status()).toBe(201);
   await page.goto("/settings/connections");
   await page.getByRole("button", { name: "Connect Grafana" }).first().click();
   const dialog = page.getByRole("dialog");
@@ -272,11 +272,13 @@ test("calls in the traces of Grafana become interfaces when somebody says so", a
   await itemOf(page, "www.example.com").getByLabel("Application or IT asset").fill("Corporate Website");
   await itemOf(page, "ledger.example.org").getByText("Link", { exact: true }).click();
   await itemOf(page, "ledger.example.org").getByLabel("Application or IT asset").fill("E2E Ledger");
+  await itemOf(page, "files.example.net").getByText("Link", { exact: true }).click();
+  await itemOf(page, "files.example.net").getByLabel("Application or IT asset").fill("E2E Files");
   await itemOf(page, "api.e2e-pay.example").getByText("Create new").click();
   await itemOf(page, "api.e2e-pay.example").getByLabel("Name of the application").fill("E2E Pay");
   await itemOf(page, "api.e2e-pay.example").getByLabel("Business domain").fill("Finance");
   await page.getByRole("button", { name: "Save decisions" }).click();
-  await expect(page.getByText("4 decisions saved")).toBeVisible();
+  await expect(page.getByText("5 decisions saved")).toBeVisible();
 
   await expect(page.getByText("1,204 calls in 24 hours")).toBeVisible();
   await page.mouse.move(0, 0);
@@ -294,6 +296,12 @@ test("calls in the traces of Grafana become interfaces when somebody says so", a
   await dialog.getByLabel("Protocol").fill("REST");
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByText("“E2E catalogue” added")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Say which data it carries" })).toHaveAttribute("href", /^\/interfaces\/[0-9a-f-]{36}$/);
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Add link from E2E Shop to E2E Files" }).click();
+  await dialog.getByRole("button", { name: "Link", exact: true }).click();
+  await expect(page.getByText("“E2E Shop uses E2E Files” added")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open E2E Shop" })).toHaveAttribute("href", /^\/applications\/[0-9a-f-]{36}$/);
   await expect(dialog).toBeHidden();
 
   await page.getByRole("button", { name: "Add all 2" }).click();
