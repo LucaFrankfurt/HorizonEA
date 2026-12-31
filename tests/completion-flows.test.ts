@@ -13,7 +13,7 @@ const { completeInitiative, planCompletion } = await import("../src/lib/completi
 const { loadModelFrom } = await import("../src/lib/data/portfolio");
 import type { ResourceKey } from "../src/lib/api/resources";
 
-/** What completing an initiative means for places, interfaces and data objects. */
+/** What completing an initiative means for places, interfaces, data objects and flows. */
 describe("completing an initiative carries data flows over", () => {
   let db: Awaited<ReturnType<typeof getDb>>;
   let id: Record<string, string>;
@@ -186,5 +186,119 @@ describe("completing an initiative carries data flows over", () => {
     // Without a replacement the data flow ends with the application. That is the point of it.
     await initiative("Switch off", ["Old CRM", null]);
     assert.deepEqual((await plan("Switch off", "Interfaces")).map((step) => step.caution), ["Old CRM is also being changed by New CRM", "Old CRM is also being changed by New CRM"]);
+  });
+
+  describe("and the steps of flows", () => {
+    let position = 0;
+    /** A step over an interface or inside an application, after the one before unless `row` says otherwise. */
+    const step = (flow: string, name: string, place: string, row: Record<string, unknown> = {}) =>
+      add("flowStep", { flowId: id[flow], name, position: ++position, [Object.hasOwn(row, "applicationId") ? "applicationId" : "interfaceId"]: id[place], ...row });
+    const steps = async () => {
+      const names = new Map(Object.entries(id).map(([name, value]) => [value, name]));
+      return (await listRecords(db, "flowStep")).map((row) => `${row.name}: ${names.get(String(row.interfaceId ?? row.applicationId))}, ${row.direction}`).sort();
+    };
+    const removal = async (initiativeName: string, name: string) => {
+      const found = (await plan(initiativeName, "Interfaces")).find((s) => s.changes.at(-1)!.recordId === id[name])!;
+      return [found.text, found.caution];
+    };
+    beforeEach(async () => {
+      await apps("Old CRM", "ERP", "Archive", "CRM: To-Be");
+      for (const name of ["Onboarding", "Billing run"]) await named("flow", name);
+      for (const name of ["Customer", "Contract"]) await named("dataObject", name);
+    });
+
+    it("moves them with the removal of the interface, turned round where needed", async () => {
+      await iface("Customer sync", "Old CRM", "ERP");
+      await iface("CRM API", "ERP", "CRM", { architectureState: "To-Be" });
+      await iface("Reports", "ERP", "Archive");
+      const ids = [await step("Onboarding", "Send the customer", "Customer sync", { dataObjectId: id.Customer }), await step("Onboarding", "Answer", "Customer sync", { direction: "Target to source" })];
+      await step("Billing run", "Compare", "Customer sync", { direction: "Both ways" });
+      await step("Billing run", "Report", "Reports");
+      await initiative("New CRM", ["Old CRM", "CRM"]);
+
+      assert.deepEqual(await removal("New CRM", "Customer sync"), ['"Customer sync" (Old CRM → ERP) is removed. "Billing run" and "Onboarding" go over "CRM API" (ERP → CRM) instead', undefined]);
+      const untouched = await steps();
+      await completeInitiative(db, id["New CRM"], [], SYSTEM);
+      assert.deepEqual(await steps(), untouched, "whoever keeps the interface keeps the steps on it");
+      await complete("New CRM");
+      assert.deepEqual(await steps(), ["Answer: CRM API, Source to target", "Compare: CRM API, Both ways", "Report: Reports, Source to target", "Send the customer: CRM API, Target to source"]);
+      assert.deepEqual((await listRecords(db, "flowStep")).filter((row) => ids.includes(String(row.id))).length, 2, "the same records as before");
+    });
+
+    it("lets go of a step that the flow has over the new interface already", async () => {
+      await iface("Customer sync", "Old CRM", "ERP", { architectureState: "As-Is" });
+      await iface("CRM API", "CRM", "ERP", { architectureState: "To-Be" });
+      await step("Onboarding", "Send the customer", "Customer sync", { position: 1, dataObjectId: id.Customer });
+      const next = await step("Onboarding", "Send the customer to the ERP", "CRM API", { position: 1, dataObjectId: id.Customer });
+      await step("Onboarding", "Send the contract", "Customer sync", { position: 2, dataObjectId: id.Contract });
+      await step("Billing run", "Ask for the customer", "Customer sync", { position: 1 });
+      await step("Billing run", "Ask for the customer", "CRM API", { position: 4 });
+      await initiative("New CRM", ["Old CRM", "CRM"]);
+      assert.deepEqual(await removal("New CRM", "Customer sync"), ['"Customer sync" (Old CRM → ERP) is removed. "Billing run" and "Onboarding" go over "CRM API" (CRM → ERP) instead', undefined]);
+      const shown = (await plan("New CRM")).map((s) => s.id);
+      await step("Onboarding", "Send the customer again", "Customer sync", { position: 1, dataObjectId: id.Customer });
+      await assert.rejects(completeInitiative(db, id["New CRM"], shown, SYSTEM), /has changed since the preview/, "one more step would go");
+      await complete("New CRM");
+      assert.deepEqual(await steps(), ["Ask for the customer", "Send the contract", "Send the customer to the ERP"].map((name) => `${name}: CRM API, Source to target`));
+      assert.ok((await listRecords(db, "flowStep")).some((row) => row.id === next));
+    });
+
+    it("names the flows that lose a step", async () => {
+      await iface("Customer sync", "Old CRM", "ERP");
+      await iface("Old archive", "Old CRM", "Archive");
+      await step("Onboarding", "Send the customer", "Customer sync", { dataObjectId: id.Customer });
+      await initiative("New CRM", ["Old CRM", "CRM"]);
+      const [text, caution] = ['"Customer sync" (Old CRM → ERP) is removed. "Onboarding" loses a step', 'Let the step of "Onboarding" go over another interface first, or tick this if it is no longer needed'];
+      assert.deepEqual(await removal("New CRM", "Customer sync"), [text, caution]);
+      assert.deepEqual(await removal("New CRM", "Old archive"), ['"Old archive" (Old CRM → Archive) is removed', undefined]);
+
+      // Which of two takes over is for a person to say, unless only one carries what the step is about.
+      for (const name of ["Accounts", "Contracts"]) await iface(name, "CRM", "ERP", { architectureState: "To-Be" });
+      assert.deepEqual(await removal("New CRM", "Customer sync"), [text, caution]);
+      await carries("Contracts", "Contract");
+      await step("Onboarding", "Send the contract", "Customer sync", { dataObjectId: id.Contract });
+      assert.deepEqual(await removal("New CRM", "Customer sync"), ['"Customer sync" (Old CRM → ERP) is removed. "Onboarding" goes over "Contracts" (CRM → ERP) instead. "Onboarding" loses a step', caution]);
+      await step("Onboarding", "Send it again", "Customer sync");
+      await step("Billing run", "Send the customer", "Customer sync");
+      assert.deepEqual(await removal("New CRM", "Customer sync"), [
+        '"Customer sync" (Old CRM → ERP) is removed. "Onboarding" goes over "Contracts" (CRM → ERP) instead. "Billing run" and "Onboarding" lose 3 steps',
+        'Let the steps of "Billing run" and "Onboarding" go over another interface first, or tick this if they are no longer needed',
+      ]);
+      await complete("New CRM");
+      assert.deepEqual(await steps(), ["Send the contract: Contracts, Source to target"]);
+    });
+
+    it("says it without a caution when the application goes for good", async () => {
+      await iface("Customer sync", "Old CRM", "ERP");
+      for (const name of ["Send the customer", "Send it again"]) await step("Onboarding", name, "Customer sync");
+      await initiative("Switch off", ["Old CRM", null]);
+      assert.deepEqual(await removal("Switch off", "Customer sync"), ['"Customer sync" (Old CRM → ERP) is removed. "Onboarding" loses 2 steps', undefined]);
+    });
+
+    it("moves them to the planned interface when only the broker in between is replaced", async () => {
+      await apps("Old Broker", "Broker: To-Be");
+      await iface("Orders", "ERP", "Archive", { viaApplicationId: id["Old Broker"], architectureState: "As-Is" });
+      await iface("Order events", "ERP", "Archive", { viaApplicationId: id.Broker, architectureState: "To-Be" });
+      await step("Billing run", "Archive the order", "Orders");
+      await initiative("Broker change", ["Old Broker", "Broker"]);
+      await complete("Broker change");
+      assert.deepEqual(await steps(), ["Archive the order: Order events, Source to target"]);
+    });
+
+    it("lets a step inside the old application happen in the new one", async () => {
+      await apps("Second CRM: To-Be");
+      const inside = (flow: string, name: string, place: string, row: Record<string, unknown> = {}) => step(flow, name, place, { applicationId: id[place], ...row });
+      await inside("Onboarding", "Check the credit", "Old CRM");
+      await inside("Onboarding", "Welcome", "Old CRM");
+      await inside("Onboarding", "Welcome", "CRM");
+      await inside("Billing run", "Close the month", "ERP");
+      await initiative("Switch off", ["Old CRM", null]);
+      assert.deepEqual(await texts("Switch off", "Flows"), [], "without a replacement there is nothing to suggest");
+      await initiative("New CRM", ["Old CRM", "CRM"], ["Old CRM", "Second CRM"]);
+      assert.deepEqual(await texts("New CRM", "Flows"), ['"Check the credit" of "Onboarding" happens in CRM instead of Old CRM', '"Welcome" of "Onboarding" no longer happens in Old CRM, only in CRM']);
+      assert.deepEqual((await plan("New CRM", "Flows")).map((s) => s.caution), Array(2).fill("Old CRM is also being changed by Switch off. The initiative also names Second CRM"));
+      await complete("New CRM");
+      assert.deepEqual(await steps(), ["Check the credit: CRM", "Close the month: ERP", "Welcome: CRM"].map((text) => `${text}, Source to target`));
+    });
   });
 });

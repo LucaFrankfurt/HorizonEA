@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Flow, FlowStep, Interface, InterfaceDataObject } from "../src/lib/db/schema";
-import { factsOf, flowsThrough, stagesOf, wayOf } from "../src/lib/flows";
+import { factsOf, flowsThrough, modelIn, stagesOf, wayOf } from "../src/lib/flows";
 
 const apps = ["shop", "billing", "mail", "broker"].map((id) => ({ id, hostingModel: id === "mail" ? ("SaaS" as const) : ("Cloud" as const) }));
 const iface = (id: string, sourceApplicationId: string, targetApplicationId: string, more: Partial<Interface> = {}) => ({ id, name: id, sourceApplicationId, targetApplicationId, viaApplicationId: null, ...more });
@@ -57,6 +57,15 @@ describe("the steps of a flow", () => {
   it("say what the flow touches and who gets it outside", () => {
     assert.deepEqual(factsOf(stagesOf(model, "f").stages, model), { applicationIds: ["shop", "billing", "broker", "mail"], dataObjectIds: ["order", "customer"], classification: "Confidential", personalData: true, externalIds: ["mail"] });
     assert.deepEqual(factsOf([], model), { applicationIds: [], dataObjectIds: [], classification: null, personalData: false, externalIds: [] });
+  });
+
+  it("exist in a landscape when the interface and both its ends do", () => {
+    const state = (id: string) => (id === "mail" ? ("To-Be" as const) : id === "broker" ? ("As-Is" as const) : ("Both" as const));
+    const both = { ...model, applications: apps.map((a) => ({ ...a, architectureState: state(a.id) })), interfaces: interfaces.map((i) => ({ ...i, architectureState: "Both" as const })) };
+    const names = (mode: Parameters<typeof modelIn>[1]) => stagesOf(modelIn(both, mode), "f").stages.flat().map((s) => s.step.id);
+    assert.deepEqual([names("as-is"), names("to-be"), names("delta")], [["check", "bill", "answer"], ["check", "bill", "answer", "send"], ["check", "bill", "answer", "send"]], "what only passes it on may be missing");
+    const planned = { ...both, interfaces: both.interfaces.map((i) => ({ ...i, architectureState: i.id === "order" ? ("To-Be" as const) : ("Both" as const) })) };
+    assert.deepEqual(stagesOf(modelIn(planned, "as-is"), "f").missing.map((s) => s.id), ["bill", "answer", "gone", "send"]);
   });
 
   it("tell which flows go through an interface or an application", () => {

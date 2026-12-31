@@ -1,5 +1,6 @@
 import { dataFlowsOf, highestClass } from "./data-flows";
 import type { Application, DataObject, Flow, FlowStep, Interface, InterfaceDataObject } from "./db/schema";
+import { visibleInMode, type ViewMode } from "./delta";
 import type { DataClassification } from "./domain";
 
 /**
@@ -123,6 +124,13 @@ export function factsOf(
     personalData: objects.some((o) => o.personalData),
     externalIds: [...new Set(reached)].filter((id) => saas.has(id)),
   };
+}
+
+/** The applications and interfaces of one architecture state; what `stagesOf` misses there exists only in the other one. An interface needs both its ends. */
+export function modelIn<M extends { applications: Pick<Application, "id" | "architectureState">[]; interfaces: Pick<Interface, "sourceApplicationId" | "targetApplicationId" | "architectureState">[] }>(model: M, mode: ViewMode): M {
+  const applications = model.applications.filter((a) => visibleInMode(a.architectureState, mode));
+  const there = new Set(applications.map(({ id }) => id));
+  return { ...model, applications, interfaces: model.interfaces.filter((i) => visibleInMode(i.architectureState, mode) && there.has(i.sourceApplicationId) && there.has(i.targetApplicationId)) };
 }
 
 export interface FlowPart {

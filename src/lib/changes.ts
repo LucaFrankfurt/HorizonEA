@@ -74,22 +74,30 @@ interface ChangeOptions {
 
 /**
  * What listeners hear about. A link between an interface and a data object only
- * names those two, but the applications at both ends show it as well. When the
- * interface itself went with it, its own entry names them.
+ * names those two, but the applications at both ends show it as well. So do the
+ * applications a step of a flow goes through. When the interface itself went
+ * with it, its own entry names them.
  */
 async function feedOf(tx: Database, changes: (Change | RepositoryChange)[]): Promise<DataChange> {
   if (changes.some((change) => change.key === null)) return null;
   const records = changes as Change[];
-  const interfaceIds = ({ key, before, after }: Change) => (key === "interfaceDataObject" ? [before, after].flatMap((row) => (row ? [String(row.interfaceId)] : [])) : []);
+  const interfaceIds = ({ key, before, after }: Change) => (key === "interfaceDataObject" || key === "flowStep" ? [before, after].flatMap((row) => (row?.interfaceId ? [String(row.interfaceId)] : [])) : []);
   const wanted = [...new Set(records.flatMap(interfaceIds))];
-  const ends = new Map<string, string[]>();
+  const applications = new Map<string, { ends: string[]; via: string | null }>();
   for (let i = 0; i < wanted.length; i += 500) {
-    const rows = await tx.select({ id: interfaces.id, source: interfaces.sourceApplicationId, target: interfaces.targetApplicationId }).from(interfaces).where(inArray(interfaces.id, wanted.slice(i, i + 500)));
-    for (const { id, source, target } of rows) ends.set(id, [source, target]);
+    const rows = await tx.select({ id: interfaces.id, source: interfaces.sourceApplicationId, target: interfaces.targetApplicationId, via: interfaces.viaApplicationId }).from(interfaces).where(inArray(interfaces.id, wanted.slice(i, i + 500)));
+    for (const { id, source, target, via } of rows) applications.set(id, { ends: [source, target], via });
   }
   return records.map((change) => {
     const { key, before, after } = change;
-    const applicationIds = [...new Set(interfaceIds(change).flatMap((id) => ends.get(id) ?? []))];
+    const applicationIds = [
+      ...new Set(
+        interfaceIds(change).flatMap((id) => {
+          const { ends = [], via = null } = applications.get(id) ?? {};
+          return key === "flowStep" && via ? [...ends, via] : ends;
+        }),
+      ),
+    ];
     return { key, id: String((after ?? before)!.id), before, after, ...(applicationIds.length ? { applicationIds } : {}) };
   });
 }
