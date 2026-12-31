@@ -20,20 +20,22 @@ const schema = z.strictObject({
 
 /**
  * Creates data objects and links them to interfaces, all or nothing. An object
- * that exists under the name, in whatever letter case, only gets the links: a
- * list on somebody's screen may be older than what others have decided about it.
+ * that exists under the name only gets the links: a list on somebody's screen
+ * may be older than what others have decided about it. Another letter case is the
+ * same name, unless there is one that is written exactly like it.
  */
 export async function linkDataObjects(db: Database, input: Record<string, unknown>, by: Principal): Promise<{ created: number; linked: number }> {
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw new ApiError(422, "Validation failed", zodIssues(parsed.error));
 
   return withChanges(db, by, async (tx, changes) => {
-    const ids = new Map((await tx.select({ id: dataObjects.id, name: dataObjects.name }).from(dataObjects)).map(({ id, name }) => [name.toLowerCase(), id]));
+    const stored = await tx.select({ id: dataObjects.id, name: dataObjects.name }).from(dataObjects);
+    const ids = new Map([...stored.map(({ id, name }) => [name.toLowerCase(), id] as const), ...stored.map(({ id, name }) => [name, id] as const)]);
     const pair = (interfaceId: string, dataObjectId: string) => `${interfaceId} ${dataObjectId}`;
     const links = new Set((await tx.select().from(interfaceDataObjects)).map((link) => pair(link.interfaceId, link.dataObjectId)));
     const report = { created: 0, linked: 0 };
     for (const { interfaces, ...object } of parsed.data.dataObjects) {
-      let dataObjectId = ids.get(object.name.toLowerCase());
+      let dataObjectId = ids.get(object.name) ?? ids.get(object.name.toLowerCase());
       if (!dataObjectId) {
         dataObjectId = String((await createIn(tx, changes, "dataObject", object)).id);
         ids.set(object.name.toLowerCase(), dataObjectId);

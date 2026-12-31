@@ -99,10 +99,8 @@ describe("data flows for MCP clients", () => {
   it("list_data_objects names holders and who gets it outside", async () => {
     const { items } = await call("list_data_objects", {});
     assert.deepEqual(items.map((o: { name: string; externalRecipients: string[]; leadingApplication: string | null }) => [o.name, o.leadingApplication, o.externalRecipients]), [["Customer", null, ["Mailing"]], ["Invoice", "Billing", []]]);
-    assert.deepEqual(items[1].holders, [
-      { application: "Billing", leading: true, receives: false, sends: true },
-      { application: "Shop", leading: false, receives: true, sends: false },
-    ]);
+    // A row of a list has names only, so that many holders and interfaces do not fill the answer.
+    assert.deepEqual([items[1].sends, items[1].receives, items[1].interfaces, items[1].holders], [["Billing"], ["Shop"], ["Invoice lookup"], undefined]);
     const names = async (args: object) => (await call("list_data_objects", { ...args })).items.map((o: { name: string }) => o.name);
     assert.deepEqual(await names({ external: true }), ["Customer"]);
     assert.deepEqual(await names({ external: false }), ["Invoice"]);
@@ -110,7 +108,20 @@ describe("data flows for MCP clients", () => {
     assert.deepEqual(await names({ classification: "Confidential" }), ["Invoice"]);
     assert.deepEqual(await names({ application: "Archive" }), [], "the archive is planned");
     assert.deepEqual(await names({ application: "archive", state: "to-be" }), ["Invoice"]);
+    assert.deepEqual(await names({ application: "Billing" }), ["Invoice"]);
     assert.deepEqual(await names({ query: "custom" }), ["Customer"]);
+  });
+
+  it("list_data_objects does not name an application as leading in a landscape without it", async () => {
+    const db = await getDb();
+    const old = await createRecord(db, "application", { name: "Old CRM", businessDomain: "Sales", architectureState: "As-Is" }, SYSTEM);
+    await updateRecord(db, "dataObject", id.Customer, { leadingApplicationId: String(old.id) }, SYSTEM);
+    const customer = async (state: string) => {
+      const { items } = await call("list_data_objects", { query: "customer", state });
+      return [items[0].leadingApplication, items[0].leadingApplicationInState, (await call("list_data_objects", { application: "Old CRM", state })).total];
+    };
+    assert.deepEqual([await customer("as-is"), await customer("to-be")], [["Old CRM", true, 1], ["Old CRM", false, 0]]);
+    await deleteRecord(db, "application", String(old.id), SYSTEM);
   });
 
   it("get_application lists the data objects of each interface, and search finds them", async () => {

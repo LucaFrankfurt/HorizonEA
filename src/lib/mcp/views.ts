@@ -331,16 +331,25 @@ export function interfaceDetail(model: LoadedModel, iface: Interface, deployment
 }
 
 /** Who has a data object in one landscape. */
-export function dataObjectView(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
+export function holdersIn(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
+  const exists = ({ architectureState }: Pick<Interface, "architectureState">) => visibleInMode(architectureState, state);
+  return holdersOf({ ...model, applications: model.applications.filter(exists), interfaces: model.interfaces.filter(exists) }, object.id);
+}
+
+/** A row of the list: names only, because a data object in the middle of the landscape has many holders and interfaces. */
+export function dataObjectSummary(model: LoadedModel, object: DataObject, state: "as-is" | "to-be") {
   const applications = byId(model.applications);
   const nameOf = (id: string) => applications.get(id)!.name;
+  const holders = holdersIn(model, object, state);
   const interfaces = model.interfaces.filter((i) => visibleInMode(i.architectureState, state));
   const carriers = new Set(model.interfaceDataObjects.filter((link) => link.dataObjectId === object.id).map((link) => link.interfaceId));
   return {
     ...recordView(model, "dataObject", object as unknown as Row),
-    holders: holdersOf({ ...model, interfaces }, object.id).map(({ applicationId, ...roles }) => ({ application: nameOf(applicationId), ...roles })),
+    leadingApplicationInState: holders.some((h) => h.leading),
+    sends: holders.filter((h) => h.sends).map((h) => nameOf(h.applicationId)),
+    receives: holders.filter((h) => h.receives).map((h) => nameOf(h.applicationId)),
     externalRecipients: [...externalRecipients({ ...model, interfaces }, object.id).keys()].map(nameOf),
-    interfaces: interfaces.filter((i) => carriers.has(i.id)).map(({ id, name }) => ({ id, name })),
+    interfaces: interfaces.filter((i) => carriers.has(i.id)).map((i) => i.name),
   };
 }
 

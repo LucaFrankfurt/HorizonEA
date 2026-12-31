@@ -4,6 +4,7 @@ import { ArrowLeftRight, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { StateBadge } from "@/components/badges";
 import { Notice } from "@/components/connections/notice";
+import { useHasRole } from "@/components/layout/access";
 import { useViewMode } from "@/components/layout/view-mode";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +13,7 @@ import type { Application, DataObject, Interface, InterfaceDataObject } from "@/
 import { VIEW_MODES, visibleInMode } from "@/lib/delta";
 import { pluralize } from "@/lib/utils";
 
-type Named = Pick<Application, "id" | "name" | "hostingModel" | "businessDomain">;
+type Named = Pick<Application, "id" | "name" | "hostingModel" | "businessDomain" | "architectureState">;
 type Carrier = Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "dataFlow" | "protocol" | "integrationPattern" | "architectureState">;
 
 const AppLink = ({ app }: { app: Named }) => (
@@ -24,6 +25,7 @@ const AppLink = ({ app }: { app: Named }) => (
 /** Who has a data object, where it goes and what to look at, in the landscape chosen in the header. */
 export function DataObjectFlows({ object, interfaces: all, links, applications }: { object: DataObject; interfaces: Carrier[]; links: InterfaceDataObject[]; applications: Named[] }) {
   const { mode } = useViewMode();
+  const canEdit = useHasRole("editor");
   const interfaces = all.filter((i) => visibleInMode(i.architectureState, mode));
   const model = { applications, interfaces, dataObjects: [object], interfaceDataObjects: links };
   const apps = new Map(applications.map((a) => [a.id, a]));
@@ -38,12 +40,14 @@ export function DataObjectFlows({ object, interfaces: all, links, applications }
 
   const moves = flows.flatMap(({ from, to, bothWays }) => [{ from, to }, ...(bothWays ? [{ from: to, to: from }] : [])]);
   const names = (ids: string[]) => [...new Set(ids)].map((id) => apps.get(id)!.name).join(", ");
-  const holders = holdersOf(model, object.id).map((holder) => {
+  const here = applications.filter((a) => visibleInMode(a.architectureState, mode));
+  const holders = holdersOf({ ...model, applications: here }, object.id).map((holder) => {
     const app = apps.get(holder.applicationId)!;
     const gets = names(moves.filter((move) => move.to === app.id).map((move) => move.from));
     const sends = names(moves.filter((move) => move.from === app.id).map((move) => move.to));
     return { ...holder, app, outside: app.hostingModel === "SaaS", gets, sends };
   });
+  const leading = apps.get(object.leadingApplicationId ?? "");
   // First who gets it outside, because that is what people have to answer for.
   const groups = [
     { title: "Outside your own applications (SaaS)", rows: holders.filter((h) => h.outside).sort((a, b) => Number(b.receives) - Number(a.receives)) },
@@ -96,11 +100,22 @@ export function DataObjectFlows({ object, interfaces: all, links, applications }
         <CardContent className="flex flex-col gap-4">
           {holders.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              Nobody yet in this architecture state. Set the leading application with “Edit”, or add {object.name} on the pages of the{" "}
-              <Link href="/interfaces" className="text-primary underline underline-offset-4">
-                interfaces
-              </Link>{" "}
-              that carry it.
+              Nobody yet in this architecture state.
+              {canEdit && (
+                <>
+                  {" "}
+                  {leading ? "Add" : "Set the leading application with “Edit”, or add"} {object.name} on the pages of the{" "}
+                  <Link href="/interfaces" className="text-primary underline underline-offset-4">
+                    interfaces
+                  </Link>{" "}
+                  that carry it.
+                </>
+              )}
+            </p>
+          )}
+          {leading && !here.includes(leading) && (
+            <p className="text-sm text-muted-foreground">
+              The leading application, <AppLink app={leading} />, exists only in the other architecture state.
             </p>
           )}
           {groups.map(
@@ -137,7 +152,7 @@ export function DataObjectFlows({ object, interfaces: all, links, applications }
         <CardContent>
           {flows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {all.length ? `None in this architecture state. ${pluralize(all.length, "flow")} in the other one: use the switch at the top.` : "No interface carries it yet. Open an interface and add it there."}
+              {all.length ? `None in this architecture state. ${pluralize(all.length, "flow")} in the other one: use the switch at the top.` : `No interface carries it yet.${canEdit ? " Open an interface and add it there." : ""}`}
             </p>
           ) : (
             <ul className="flex flex-col divide-y">
