@@ -256,7 +256,7 @@ describe("the way of an interface", () => {
     // Whose data it is does not say that the application runs there.
     for (const role of ["Database for web and mobile app", "Database, web backups", "Storage for documents and web assets", "Primary database (web/app)", "Database + application logs", "Datenbank für Web und App", "Storage of the app"]) assert.ok(keepsData({ role }), role);
     for (const role of [null, "Web server", "Application & database server", "Application server + DB", "Web and database", "Anwendung und Datenbank", "Database, Application server"]) assert.ok(!keepsData({ role }), String(role));
-    for (const role of ["Webserver & DB", "Application servers, database", "Anwendungsserver und Datenbank", "Mobile app + database", "Database for orders, web server", "Application (with its database)"]) assert.ok(!keepsData({ role }), role);
+    for (const role of ["Webserver & DB", "Application servers, database", "Anwendungsserver und Datenbank", "Mobile app + database", "Database for orders, web server", "Application (with its database)", "Web- und Datenbankserver", "Anwendungs- und Datenbankserver", "App-/DB-Server", "Server for application and database", "Server (web and database)", "Web frontend and database"]) assert.ok(!keepsData({ role }), role);
     assert.deepEqual(paths([iface("i", "shop", "erp")], [...at("shop", "web"), ...at("erp", "data", { role: "Application & database server" }), ...at("erp", "new")]), ["Prod: shop@web Prod → erp@data Prod?", "Prod: shop@web Prod → erp@new Prod?"]);
   });
 

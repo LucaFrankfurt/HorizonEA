@@ -79,6 +79,9 @@ async function findGrafana(url: string, token: string): Promise<{ get: Get; list
     try {
       return { get, listed: await dataSources(get) };
     } catch (error) {
+      // A sign-in in front of the pages refuses the token as well, and may leave the way to Grafana itself open.
+      if (error instanceof SourceError && [401, 403].includes(error.sourceStatus) && above.length)
+        throw new SourceError(`${error.message}. The address contains the path of a page: enter only that of Grafana itself, such as ${origin}`, error.sourceStatus);
       if (!isPage(error)) throw error;
       problem = error;
     }

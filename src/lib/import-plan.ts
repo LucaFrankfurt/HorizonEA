@@ -185,13 +185,14 @@ function resolveReference(entry: Entry, { field, label, target }: Reference, rec
 const listOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB").format(fields.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field));
 
 /**
- * Fills in the `optionalKey` of rows that do not have the column, from the only
- * record they can mean. Not when another row of the file already stands for it.
+ * Finds the only record that rows without the column of the `optionalKey` can
+ * mean, and fills it in. Not when another row of the file already stands for it.
  */
-function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: Map<string, Entry>, meantBy: (row: Row) => string) {
+function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: Map<string, Entry>, meantBy: (row: Row) => string): Map<Entry, Row> {
   const { naturalKey: fields, optionalKey } = RESOURCES[key];
   const incomplete = optionalKey ? entries.filter((entry) => !entry.stored && !(optionalKey in entry.input)) : [];
-  if (!optionalKey || !incomplete.length) return;
+  const completed = new Map<Entry, Row>();
+  if (!optionalKey || !incomplete.length) return completed;
   const rest = fields.filter((field) => field !== optionalKey);
   const restOf = (row: Row) => fold(rest.map((field) => row[field] ?? "").join("\0"));
   const keyOf = inputKeyReader(key);
@@ -201,12 +202,17 @@ function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: 
     if (row) named.add(meantBy(row));
   }
   const similar = groupBy(stored.filter((row) => !taken.has(String(row.id)) && !named.has(meantBy(row))), restOf);
-  for (const { input, issues } of incomplete) {
+  for (const entry of incomplete) {
+    const { input, issues } = entry;
     const candidates = similar.get(restOf(input)) ?? [];
-    if (candidates.length === 1) input[optionalKey] = candidates[0][optionalKey];
+    if (candidates.length === 1) {
+      input[optionalKey] = candidates[0][optionalKey];
+      completed.set(entry, candidates[0]);
+    }
     // One that has nothing there either is what the row says.
     else if (candidates.length && candidates.every((row) => row[optionalKey])) issues._ = `${candidates.length} existing records have the same ${listOf(key, rest)}; add the ${optionalKey} or the id of the one to change`;
   }
+  return completed;
 }
 
 /**
@@ -233,7 +239,14 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning
     entry.stored = storedById.get(entry.fileId);
     entry.id = entry.fileId;
   }
-  completeKeys(key, entries, stored, taken, meantBy);
+  const completed = completeKeys(key, entries, stored, taken, meantBy);
+  /** The records a row without an id can stand for. The same words are not enough: the link of a connection leaves the environment empty as well, and can mean another one. */
+  const candidatesFor = (entry: Entry, input: Row) => {
+    const only = completed.get(entry);
+    if (only) return [only];
+    const same = storedByKey.get(naturalKey(key, input))?.filter((row) => meantBy(row) === meantBy(input));
+    return same?.length ? same : (storedByMeaning.get(meantBy(input)) ?? []);
+  };
 
   const keyed = new Map<Entry, Row>();
   const byMeaning = new Map<string, Entry>();
@@ -241,9 +254,13 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning
     if (entry.issues.id) continue;
     const input = keyOf({ ...entry.stored, ...entry.input });
     if (input) {
-      const free = entry.stored ? [entry.stored] : (storedByKey.get(naturalKey(key, input)) ?? storedByMeaning.get(meantBy(input)) ?? []).filter((row) => !taken.has(String(row.id)));
+      const free = entry.stored ? [entry.stored] : candidatesFor(entry, input).filter((row) => !taken.has(String(row.id)));
       const row = { ...(free.length === 1 && free[0]), ...input };
-      if (key === "applicationAsset" && free.length === 1) row.environment = entry.input.environment = keptEnvironment(entryOf(free[0]), entryOf(row), (link) => entryOf(meaning(link)).environment);
+      if (key === "applicationAsset") {
+        if (free.length === 1) row.environment = entry.input.environment = keptEnvironment(entryOf(free[0]), entryOf(row), (link) => entryOf(meaning(link)).environment);
+        // Only one entry can leave the environment empty. Next to another one it has to be named.
+        if (storedByKey.get(naturalKey(key, { ...row, environment: null }))?.some((other) => other !== free[0])) row.environment = entry.input.environment = entryOf(meaning(row)).environment;
+      }
       keyed.set(entry, row);
       const twin = byMeaning.get(meantBy(row));
       if (!twin) byMeaning.set(meantBy(row), entry);

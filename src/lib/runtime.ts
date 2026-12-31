@@ -119,13 +119,13 @@ export const servesOf = (link: Pick<ApplicationAsset, "role">, asset: Partial<Pi
   isFoundLink(link) ? undefined : asset?.assetType === "Storage" ? "data" : asset?.assetType === "Network Device" ? "network" : undefined;
 
 const DATA = /data ?base|datenbank|storage|speicher|\bdb\b/i;
-/** The last word says what something is: "Web server" and "Mobile app", but not "Web backups". */
-const APPLICATION = /\b(?:web|(?:web[\s-]?)?(?:app(?:lication)?|anwendung)(?:s|en)?)(?:[\s-]?servers?)?$/i;
-/** Whose data it is, or what for: "Database for web and mobile app", "Database (web/app)". */
-const EXPLANATION = /\([^)]*\)|\b(?:for|of|für)\b[^,;+]*/gi;
+/** The last word says what something is: "Web server" and "Mobile app", but not "Web backups". "Web-" is left over from "Web- und Datenbankserver". */
+const APPLICATION = /\b(?:(?:web|(?:web[\s-]?)?(?:app(?:lication)?|anwendung)(?:s|en)?)(?:[\s-]?(?:servers?|hosts?|nodes?|tier|containers?|services?))?|(?:web[\s-]?)?(?:front|back)[\s-]?end)-?$/i;
+/** Whose data it is, or what for: "Database for web and mobile app", "Database (web/app)". "Server for application and database" says what runs there. */
+const withoutExplanation = (role: string) => role.replace(/([^,;+(]*)(\([^)]*\)|\b(?:for|of|für)\b[^,;+]*)/gi, (whole, before: string) => (DATA.test(before) || !DATA.test(whole) ? before : whole));
 /** "Application & database server" names the application next to the data; "Application database" and "Database, Orders" do not. */
 const isDataRole = (role: string | null) =>
-  DATA.test(role ?? "") && !role!.replace(EXPLANATION, "").split(/[&+/,;]|\b(?:and|und)\b/i).some((part) => APPLICATION.test(part.trim()) && !DATA.test(part));
+  DATA.test(role ?? "") && !withoutExplanation(role!).split(/[&+/,;()]|\b(?:and|und|for|of|für)\b/i).some((part) => APPLICATION.test(part.trim()) && !DATA.test(part));
 
 type Purpose = Pick<Deployment, "role" | "serves">;
 /** An asset that only keeps data does not answer calls to the application, and does not make them. */

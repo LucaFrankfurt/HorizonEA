@@ -544,6 +544,8 @@ describe("Grafana", () => {
         answers[`${folder}/api/datasources`] = status(code);
         assert.match(await messageOf(read(folder)), message, "not that there is nothing further up");
         assert.deepEqual(received.filter((r) => !r.path.startsWith(folder)), [], `${folder} ${code}`);
+        // A sign-in in front of the pages only answers like this below them.
+        if (code < 429 && folder !== "/api/grafana") assert.match(await messageOf(read(folder)), /enter only that of Grafana itself, such as http:\/\/127\.0\.0\.1:\d+$/);
       }
       delete answers[`${folder}/api/datasources`];
     }

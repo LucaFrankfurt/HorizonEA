@@ -393,7 +393,9 @@ describe("matching rows", () => {
       await importLinks({ environment: null, role: "Runs here (staging)" });
       assert.equal((await importLinks({ environment: "Prod", role: "entered" })).summary.applicationAsset!.created, 1);
       assert.deepEqual(await links(), [" Runs here (staging)", "Prod entered"]);
-      assert.equal((await importLinks({ environment: null }, { environment: "Prod" })).summary.applicationAsset!.unchanged, 2);
+      assert.equal((await importLinks({ environment: null, role: "Runs here (staging)" }, { environment: "Prod" })).summary.applicationAsset!.unchanged, 2);
+      // Without its role the row means the environment of the asset, like the other one.
+      assert.deepEqual(problems(await importLinks({ environment: null }, { environment: "Prod" })), [[2, { _: "Same application, asset and environment as row 1" }]]);
     });
 
     it("restores two entries that a change of the asset has made one place", async () => {

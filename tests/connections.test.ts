@@ -794,6 +794,20 @@ describe("connections", () => {
           assert.deepEqual(await places(), [["Prod", "Both", null, prod], ["Staging", "Both", "Application server", link]]);
         });
 
+        it("become production when an import leaves the environment empty, however often", async () => {
+          const { link, place } = await copy();
+          for (const outcome of ["created", "unchanged"] as const) {
+            const { errors, summary } = await importData(db, readCollections({ "application-assets": [{ ...place, environment: "", role: "Application server", architectureState: "To-Be" }] }), { mode: "merge" }, ana);
+            assert.deepEqual([errors, summary.applicationAsset![outcome]], [[], 1]);
+            const [prod, staging] = await places();
+            assert.deepEqual([prod.slice(0, 3), staging], [["Prod", "To-Be", "Application server"], ["Staging", "Both", null, link]]);
+          }
+          // Without the column, the row means the one link there is.
+          await deleteRecord(db, "applicationAsset", (await places())[0][3] as string, ana);
+          await importData(db, readCollections({ "application-assets": [{ ...place, role: "Preview" }] }), { mode: "merge" }, ana);
+          assert.deepEqual(await places(), [["Staging", "Both", "Preview", link]]);
+        });
+
         it("change its entry when an import names the staging copy", async () => {
           const { link, place } = await copy();
           await importData(db, readCollections({ "application-assets": [{ ...place, environment: "Staging", role: "Preview" }] }), { mode: "merge" }, ana);
