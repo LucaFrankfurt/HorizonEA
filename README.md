@@ -53,7 +53,7 @@
 | **History and webhooks** | Every change with person, time, old and new value. Deleted records can be [restored](#change-history-and-webhooks) together with their links. Signed webhooks pass changes on to a CMDB, chat or ticket system. |
 | **Connections** | [Coolify and GitHub](#connections) tell which applications, databases and servers run and which languages, frameworks and images they use, with versions and end-of-life dates. Grafana tells who really calls whom. You decide once what belongs to which application; on request the rest follows every day. |
 | **Import / Export** | Full JSON snapshot (backup / restore), per-collection CSV & JSON export with readable reference columns, validated CSV/JSON import (merge or replace, dry run, all-or-nothing), demo-data reset. REST API with an [OpenAPI description](#rest-api). |
-| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 54 tools, resources, prompts, sign-in through your identity provider, access by role. |
+| **MCP server** | Claude and other AI assistants can query and maintain the landscape through the [Model Context Protocol](#mcp-server): 58 tools, resources, prompts, sign-in through your identity provider, access by role. |
 | **UX** | Responsive layout (mobile drawer navigation), light / dark / system theme, accessible status badges (colour is always paired with text or an icon). |
 
 ## Tech stack
@@ -742,6 +742,8 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Run costs | `GET/POST /api/application-costs` · `…/:id` |
 | Data objects | `GET/POST /api/data-objects` · `…/:id` |
 | Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) |
+| Flows | `GET/POST /api/flows` · `…/:id` |
+| Steps of flows | `GET/POST /api/flow-steps` · `…/:id` |
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |
 | Planning | `GET/POST /api/initiatives/:id/complete` (preview / apply) · `POST/PATCH /api/technologies/eol-lookup` (propose / accept) · `GET/POST /api/jobs/eol-digest` |
 | Change history | `GET /api/audit` · `POST /api/audit/:id/restore` |

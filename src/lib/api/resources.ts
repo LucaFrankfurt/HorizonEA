@@ -10,6 +10,8 @@ import {
   assetSchema,
   capabilitySchema,
   dataObjectSchema,
+  flowSchema,
+  flowStepSchema,
   initiativeItemSchema,
   initiativePhaseSchema,
   initiativeSchema,
@@ -48,7 +50,9 @@ export type ResourceKey =
   | "applicationCapability"
   | "applicationCost"
   | "dataObject"
-  | "interfaceDataObject";
+  | "interfaceDataObject"
+  | "flow"
+  | "flowStep";
 
 export const RESOURCES: Record<ResourceKey, ResourceDef> = {
   application: {
@@ -178,6 +182,24 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     orderBy: [s.interfaceDataObjects.createdAt],
     naturalKey: ["interfaceId", "dataObjectId"],
   },
+  flow: {
+    key: "flow",
+    slug: "flows",
+    label: "Flows",
+    table: s.flows,
+    schema: flowSchema,
+    orderBy: [s.flows.name],
+    naturalKey: ["name"],
+  },
+  flowStep: {
+    key: "flowStep",
+    slug: "flow-steps",
+    label: "Steps of flows",
+    table: s.flowSteps,
+    schema: flowStepSchema,
+    orderBy: [s.flowSteps.flowId, s.flowSteps.position, s.flowSteps.createdAt],
+    naturalKey: ["flowId", "name"],
+  },
 };
 
 /** Insert order respecting foreign keys (reverse for deletes). */
@@ -189,6 +211,8 @@ export const IMPORT_ORDER: ResourceKey[] = [
   "interface",
   "dataObject",
   "interfaceDataObject",
+  "flow",
+  "flowStep",
   "applicationTechnology",
   "applicationAsset",
   "applicationCapability",
@@ -230,4 +254,5 @@ export const REFERENCES: Partial<Record<ResourceKey, Reference[]>> = {
   capability: [unlink("parentId", "capability")],
   applicationCapability: [cascade("applicationId", "application"), cascade("capabilityId", "capability")],
   applicationCost: [cascade("applicationId", "application")],
+  flowStep: [cascade("flowId", "flow"), cascade("interfaceId", "interface"), cascade("applicationId", "application"), unlink("dataObjectId", "dataObject")],
 };

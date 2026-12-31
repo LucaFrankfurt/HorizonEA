@@ -28,6 +28,8 @@ const CREATE: Record<ResourceKey, string> = {
   applicationCost: "Adds a yearly run cost line to an application.",
   dataObject: "Adds a data object: business information such as Customer or Invoice, with its confidentiality.",
   interfaceDataObject: "Records that an interface carries a data object, and which way it goes.",
+  flow: "Adds a flow: something that runs from beginning to end over several interfaces, e.g. Customer books an appointment. Add its steps with create_flow_step.",
+  flowStep: "Adds a step to a flow: over an interface, or inside one application.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -46,6 +48,8 @@ const RECORD: Record<ResourceKey, string> = {
   applicationCost: "Id of the cost line, returned by get_application",
   dataObject: "Name or id of the data object to update",
   interfaceDataObject: "Id of the link, returned by get_interface",
+  flow: "Name or id of the flow to update",
+  flowStep: "Id of the step, returned by get_flow; its name works when it is unique",
 };
 
 // Built once: the schemas are the same for every request.

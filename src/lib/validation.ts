@@ -169,6 +169,24 @@ export const interfaceDataObjectSchema = z.object({
   notes: optionalText(500),
 });
 
+export const flowSchema = z.object({
+  name: requiredText(),
+  description: optionalText(),
+  trigger: optionalText(300),
+  owner: optionalText(200),
+});
+
+export const flowStepSchema = z.object({
+  flowId: id,
+  name: requiredText(),
+  position: sortOrder,
+  interfaceId: optionalId,
+  applicationId: optionalId,
+  dataObjectId: optionalId,
+  direction: looseEnum(DATA_DIRECTIONS, "Source to target"),
+  notes: optionalText(500),
+});
+
 export const initiativeSchema = z.object({
   name: requiredText(),
   description: optionalText(),
@@ -255,6 +273,13 @@ export const crossRules: Record<string, (rec: Rec) => Issues> = {
   applicationAsset: (r): Issues => (r.entryApplicationId && r.entryApplicationId === r.applicationId ? { entryApplicationId: "An application cannot stand in front of itself" } : {}),
   dataObject: () => ({}),
   interfaceDataObject: () => ({}),
+  flow: () => ({}),
+  flowStep: (r): Issues =>
+    r.interfaceId && r.applicationId
+      ? { applicationId: "A step goes over an interface or happens in one application, not both" }
+      : r.interfaceId || r.applicationId
+        ? {}
+        : { interfaceId: "Choose the interface the step goes over, or the application it happens in" },
   initiative: (r) => dateOrder(r, "startDate", "targetDate", "Target completion must be after the start date"),
   initiativeItem: (r) => {
     const issues: Issues = {};

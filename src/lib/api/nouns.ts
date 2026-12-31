@@ -15,6 +15,8 @@ const singular: Record<ResourceKey, string> = {
   applicationCost: "run cost line",
   dataObject: "data object",
   interfaceDataObject: "interface-data object link",
+  flow: "flow",
+  flowStep: "step of a flow",
 };
 
 /** What one record of the collection is called in a sentence. */
