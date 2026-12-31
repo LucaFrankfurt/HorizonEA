@@ -203,6 +203,6 @@ export async function readCoolify({ url, token, readAddresses: withAddresses }: 
   const items = [...serverItems.flat(), ...resources];
   if (!withAddresses) return { items, problems };
   const wildcards = servers.flatMap(({ settings }) => domains(settings?.wildcard_domain) || []);
-  const { items: hosts, flows, unread, problems: more } = await readAddresses(get, resources, wildcards);
-  return { items: [...items, ...hosts], problems: [...problems, ...more], flows, unread };
+  const { items: hosts, problems: more, ...calls } = await readAddresses(get, resources, wildcards);
+  return { items: [...items, ...hosts], problems: [...problems, ...more], ...calls };
 }

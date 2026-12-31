@@ -100,6 +100,8 @@ export interface SourceSnapshot {
   flows?: SourceFlow[];
   /** External ids of callers whose calls could not be read this time. What is known about those stays. */
   unread?: string[];
+  /** Variables whose values the source shows to nobody, by the external id of the caller. What was found in them before stays. */
+  locked?: Record<string, string[]>;
   /** Parts that could not be read, e.g. a repository the token may not see. Their items stay as they are. */
   problems: { externalId: string; message: string }[];
 }

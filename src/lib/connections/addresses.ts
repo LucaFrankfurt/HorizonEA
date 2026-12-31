@@ -16,8 +16,27 @@ export interface Address {
 }
 
 const SCHEME = /(?<![a-z0-9+.\-_])([a-z][a-z0-9+.-]{1,29}):\/\//gi;
-/** Look like an address, but name a file, a bucket or an entry of a password store. */
-const NO_ADDRESS = /^(file|sqlite3?|s3|gs|op|vault|secret|env|otpauth)$/;
+/**
+ * After these comes a host. After any other scheme it can be a file, a bucket or
+ * an access token, as in the addresses of notification services.
+ */
+const WITH_HOST = new Set(
+  [
+    "http https ws wss grpc grpcs thrift tcp tcps tcp4 tcp6 udp tls ssl net.tcp opc.tcp socks socks4 socks4a socks5 socks5h",
+    "postgres postgresql pgsql psql postgis cockroach cockroachdb redshift greenplum timescale timescaledb timescalegis edgedb gel",
+    "mysql mysql2 mysqli mysqlx mysqlgis mysql-connector trilogy mariadb singlestore singlestoredb memsql",
+    "mssql mssqlms sqlserver sybase oracle oracledb oraclegis db2 informix-sqli firebird firebirdsql hana vertica teradata teradatasql exasol",
+    "mongodb mongo cassandra cql scylla scylladb couchbase couchbases couchdb arangodb rethinkdb surrealdb neo4j neo4js bolt dgraph libsql prisma",
+    "clickhouse clickhouses clickhousedb influxdb questdb cratedb crate druid pinot trino presto hive hive2 impala snowflake databricks",
+    "redis rediss redis-sentinel redis-cluster rediscache valkey valkeys memcached memcache pymemcache hazelcast elasticsearch opensearch solr",
+    "amqp amqps amqpws amqpwss pyamqp librabbitmq rabbitmq kafka kafkas pulsar nats mqtt mqtts stomp stomps activemq artemis beanstalk beanstalkd rocketmq sb smf smfs",
+    "smtp smtps submission submissions lmtp imap imaps pop pop3 pops pop3s mailto mailtos ldap ldaps xmpp xmpps irc ircs sip sips",
+    "ftp ftps ftpes sftp scp ssh telnet rsync smb cifs nfs dav davs webdav webdavs git svn hdfs webhdfs abfs abfss wasb wasbs rtsp rtsps rtmp rtmps",
+    "dns doh ntp syslog syslogs gelf fluent fluentd statsd graphite otlp etcd consul zookeeper zk nacos dubbo rmi t3 t3s coap coaps",
+  ].flatMap((schemes) => schemes.split(" ")),
+);
+/** Also "postgresql+asyncpg", "mongodb+srv" and "smtp+tls". */
+const hasHost = (scheme: string) => scheme.split("+").some((part) => WITH_HOST.has(part));
 const NAME = /^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$/;
 /** Longer values are keys and certificates, not settings. */
 const MAX_LENGTH = 100_000;
@@ -56,7 +75,7 @@ function inText(text: string): Address[] {
   return starts.flatMap((match, i) => {
     const scheme = match[1].toLowerCase();
     const found = authorityOf(text.slice(match.index + match[0].length, starts[i + 1]?.index));
-    return found && !NO_ADDRESS.test(scheme) && !isLoopback(found.host) ? [{ scheme, ...found }] : [];
+    return found && hasHost(scheme) && !isLoopback(found.host) ? [{ scheme, ...found }] : [];
   });
 }
 

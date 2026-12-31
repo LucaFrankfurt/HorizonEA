@@ -12,14 +12,14 @@ import { readGrafana } from "../src/lib/connections/grafana";
 const TOKEN = "1|token-that-must-not-leak";
 type Answer = unknown | ((req: http.IncomingMessage, res: http.ServerResponse) => void);
 
-/** Answers per path: JSON, or a function that answers itself. 404 when not set. */
+/** Answers per path, with or without its query: JSON, or a function that answers itself. 404 when not set. */
 let answers: Record<string, Answer> = {};
 let received: { path: string; headers: http.IncomingHttpHeaders }[] = [];
 let base: string;
 const status = (code: number, headers: Record<string, string> = {}, body = "") => (_req: http.IncomingMessage, res: http.ServerResponse) => void res.writeHead(code, headers).end(body);
 const source = http.createServer((req, res) => {
   received.push({ path: req.url!, headers: req.headers });
-  const answer = answers[req.url!];
+  const answer = answers[req.url!] ?? answers[req.url!.split("?")[0]];
   if (typeof answer === "function") return answer(req, res);
   if (answer === undefined) return status(404)(req, res);
   res.setHeader("content-type", "application/json").end(JSON.stringify(answer));
@@ -315,6 +315,23 @@ describe("Addresses from Coolify", () => {
     assert.deepEqual([items.length, flows!.length, unread!.sort()], [8, 1, ["app-1", "app-2", "app-3"]]);
   });
 
+  it("tells locked variables from a missing permission", async () => {
+    const locked = (key: string) => ({ uuid: "v", key, is_preview: false, is_shown_once: true });
+    const PAY = env({ PAY: "https://api.pay.example" });
+    const cases: [string, unknown[], { problems: RegExp[]; locked: Record<string, string[]>; unread: string[]; flows: number }][] = [
+      ["all locked", [locked("A"), locked("B")], { problems: [/^2 environment variables are locked in Coolify/], locked: { "app-1": ["A", "B"] }, unread: [], flows: 0 }],
+      ["one of two locked", [locked("A"), ...PAY], { problems: [/^1 environment variable is locked in Coolify/], locked: { "app-1": ["A"] }, unread: [], flows: 1 }],
+      ["one that is null", [{ uuid: "v", key: "A", value: null, real_value: null }], { problems: [], locked: {}, unread: [], flows: 0 }],
+      ["locked, and no permission for the other one", [locked("A"), { uuid: "w", key: "B" }], { problems: [/permission "read:sensitive"/], locked: {}, unread: ["app-1"], flows: 0 }],
+    ];
+    for (const [name, variables, expected] of cases) {
+      withVariables({ "app-1": variables });
+      const { problems, locked, unread, flows } = await read();
+      assert.deepEqual([locked, unread, flows!.length, problems.length], [expected.locked, expected.unread, expected.flows, expected.problems.length], name);
+      expected.problems.forEach((message, i) => assert.match(problems[i].message, message, name));
+    }
+  });
+
   it("goes on when the variables of some cannot be read", async () => {
     withVariables({ "app-1": status(500), "app-2": status(500), "app-3": { message: "private-answer" }, "svc-1": env({ PAY: "https://api.pay.example" }) });
     const { flows, unread, problems } = await read();
@@ -425,6 +442,71 @@ describe("Grafana", () => {
     assert.match(await messageOf(read()), /The traces in "Tempo t3" cannot be read/);
   });
 
+  /**
+   * A Tempo that counts spans itself and refuses longer ranges than `maxHours`.
+   * Up to 2.9 a number belongs to the hour that begins at its time, and the last
+   * one knows only a piece of its hour. 2.10 names the end of the hour, and adds
+   * the hour before the range.
+   */
+  const countingTempo = (uid: string, version: "2.6" | "2.10", maxHours: number, spans: { service: string; address: string; at: number }[]) => {
+    const HOUR = 3_600_000;
+    answers[`/api/datasources/proxy/uid/${uid}/api/metrics/query_range`] = (req: http.IncomingMessage, res: http.ServerResponse) => {
+      const asked = new URL(req.url!, base).searchParams;
+      const since = asked.get("since");
+      const [start, end] = since ? [Date.now() - parseInt(since) * HOUR, Date.now()] : [Number(asked.get("start")) * 1000, Number(asked.get("end")) * 1000];
+      if (end - start > maxHours * HOUR) return status(400, {}, "private-answer")(req, res);
+      const keys = /by \((.*)\)/.exec(asked.get("q")!)![1].split(", ");
+      const [first, last] = [Math.floor(start / HOUR) * HOUR, Math.ceil(end / HOUR) * HOUR];
+      const rows = new Map<string, Map<number, number>>();
+      for (const { service, address, at } of spans) {
+        if (keys.includes("span.server.address") || (version === "2.6" ? at < first || at > last : at <= first - HOUR || at > last)) continue;
+        const hour = (version === "2.6" ? Math.floor : Math.ceil)(at / HOUR) * HOUR;
+        const row = JSON.stringify([service, address].slice(0, keys.length));
+        rows.set(row, (rows.get(row) ?? new Map()).set(hour, (rows.get(row)?.get(hour) ?? 0) + 1));
+      }
+      const series = [...rows].map(([row, hours]) => ({ labels: (JSON.parse(row) as string[]).map((stringValue, i) => ({ key: keys[i], value: { stringValue } })), samples: [...hours].map(([hour, value]) => ({ timestampMs: String(hour), value })) }));
+      res.end(JSON.stringify({ series }));
+    };
+  };
+
+  it("asks for the day in parts when Tempo refuses 24 hours at once, and counts every call once", async () => {
+    sources("t1");
+    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
+    // Three calls in each of 22 hours, one of them on the hour, where two parts meet.
+    const spans = Array.from({ length: 22 }, (_, i) => hour - i * 3_600_000).flatMap((at) => [at, at - 60_000, at - 1_800_000].map((time) => ({ service: "shop", address: "api.pay.example", at: time })));
+    for (const version of ["2.6", "2.10"] as const) {
+      countingTempo("t1", version, 3, [...spans, { service: "cron", address: "localhost", at: hour }]);
+      received = [];
+      const { items, flows, problems } = await read();
+      assert.deepEqual([flows!.map((f) => [f.from, f.calls]), items.map((i) => i.name), problems], [[["service:shop", 66]], ["shop", "cron", "api.pay.example"], []], version);
+      const ranges = received.map((r) => new URL(r.path, base).searchParams).filter((asked) => asked.has("start") && asked.get("q")!.startsWith("{ }")).map((asked) => [Number(asked.get("start")), Number(asked.get("end"))]);
+      assert.deepEqual([ranges.length, ranges.every(([start, end]) => end - start === 3 * 3600 && start % 3600 === 0), ranges.at(-1)![1] - ranges[0][0]], [8, true, 24 * 3600], version);
+    }
+    countingTempo("t1", "2.10", 1, spans);
+    assert.equal(await messageOf(read()), 'The traces in "Tempo t1" cannot be read. The source answered with HTTP 400. Tempo must allow a range of 3 hours or more: query_frontend.metrics.max_duration in its configuration');
+  });
+
+  it("rounds and limits what the database could not store, and leaves out names that are none", async () => {
+    sources("t1", "t2");
+    const long = "x".repeat(501);
+    tempo("t1", ["shop", "a\u0000b", long], [[["shop", "half.example.org"], [1.2, 1.3]], [["shop", "many.example.org"], [3e9]], [["shop", "wrong.example.org"], [-5]], [["a\u0000b", "a.example.org"], [5]], [[long, "b.example.org"], [5]]]);
+    tempo("t2", ["shop"], [[["shop", "sum.example.org:80"], [2e9]], [["shop", "sum.example.org"], [2e9]]]);
+    const { items, flows, problems } = await read();
+    assert.deepEqual(Object.fromEntries(flows!.map((f) => [f.to, f.calls])), { "host:half.example.org": 3, "host:many.example.org": 2_147_483_647, "host:sum.example.org": 2_147_483_647 });
+    assert.deepEqual(items.map((i) => i.name).sort(), ["half.example.org", "many.example.org", "shop", "sum.example.org"]);
+    assert.deepEqual(problems.map((p) => p.message), ['2 services in "Tempo t1" were left out: the name is longer than 500 characters or contains control characters']);
+  });
+
+  it("says so when Tempo delivers only a part", async () => {
+    sources("t1");
+    tempo("t1", ["shop"], [[["shop", "a.example.org"], [1]]]);
+    Object.assign(answers[query("t1", byAddress("span.net.peer.name"))] as object, { status: "PARTIAL", message: "private-answer" });
+    const { flows, problems } = await read();
+    assert.equal(flows!.length, 1, "what it has delivered counts");
+    assert.deepEqual(problems.map((p) => p.message), ['Tempo has delivered only a part of the calls in "Tempo t1", because there are more than its limit max_response_series allows. Interfaces can therefore appear as not seen']);
+    assert.ok(problems[0].message.length <= 300, "longer ones are cut off");
+  });
+
   it("explains what is missing", async () => {
     sources();
     assert.match(await messageOf(read()), /no data source of the type Tempo/);
@@ -444,6 +526,31 @@ describe("Grafana", () => {
     const hosts = items.filter((i) => i.kind === "host").map((i) => i.name);
     assert.deepEqual([hosts.length, flows!.length, hosts[0], hosts.includes("h4.example.org"), hosts.includes("h5.example.org")], [200, 200, "h204.example.org", false, true]);
     assert.deepEqual(problems.map((p) => p.message), ["Only the 200 most called of 205 addresses were taken"]);
+  });
+
+  it("finds a Grafana below a path that looks like one of its pages, and asks nothing else on that host", async () => {
+    sources("t1");
+    tempo("t1", ["shop"]);
+    const grafana = answers;
+    for (const [folder, pages] of [["/dashboards", ["", "/d/abc/requests", "/explore"]], ["/api/grafana", ["", "/login", "/d/abc/login"]], ["/d", ["", "/dashboards"]]] as const) {
+      answers = Object.fromEntries(Object.entries(grafana).map(([path, answer]) => [folder + path, answer]));
+      for (const page of pages) {
+        received = [];
+        assert.equal((await read(folder + page)).items.length, 1, folder + page);
+        assert.deepEqual(received.filter((r) => !r.path.startsWith(folder)), [], folder + page);
+      }
+      answers[`${folder}/api/datasources`] = status(401);
+      assert.match(await messageOf(read(folder)), /token was refused/, "not that there is nothing further up");
+      delete answers[`${folder}/api/datasources`];
+    }
+    answers = grafana;
+    // Grafana answers everything below its pages with a page, or with the way to the login.
+    for (const page of [(_req: unknown, res: http.ServerResponse) => res.end("<html>private-answer</html>"), status(302, { location: "/login" })]) {
+      answers["/d/abc/requests/api/datasources"] = page;
+      assert.equal((await read("/d/abc/requests")).items.length, 1);
+    }
+    sources();
+    assert.match(await messageOf(read("/dashboards")), /no data source of the type Tempo/);
   });
 
   it("accepts the address of any page, and works without endoflife.date", async () => {

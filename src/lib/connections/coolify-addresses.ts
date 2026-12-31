@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 import { ApiError } from "../api/errors";
+import { pluralize } from "../utils";
 import { addressesIn } from "./addresses";
 import { coolifyIdIn, domainsOf, hostItem, some } from "./hosts";
 import { inParallel, SourceError } from "./http";
@@ -14,16 +15,16 @@ import type { SourceFlow, SourceItem, SourceSnapshot } from "./types";
 const PARALLEL = 5;
 const DEFAULT_PORTS: Record<string, string> = { http: "80", https: "443", postgres: "5432", postgresql: "5432", mysql: "3306", mongodb: "27017", redis: "6379", amqp: "5672" };
 
-const secret = z.unknown().optional().transform((value) => (typeof value === "string" ? value : undefined));
+const secret = z.unknown().optional();
+const flag = z.boolean().catch(false);
+const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 const variable = z
-  .object({ key: z.string().regex(/^[\w.-]{1,100}$/).catch("a variable"), value: secret, real_value: secret, is_preview: z.boolean().catch(false) })
-  .transform(({ key, value, real_value, is_preview }) => ({
-    name: key,
-    preview: is_preview,
-    // Coolify leaves both out when the token may not see them; an empty variable has them.
-    hidden: value === undefined && real_value === undefined,
-    addresses: addressesIn(real_value || value || ""),
-  }));
+  .object({ key: z.string().regex(/^[\w.-]{1,100}$/).catch("a variable"), value: secret, real_value: secret, is_preview: flag, is_shown_once: flag })
+  .transform(({ key, value, real_value, is_preview, is_shown_once }) => {
+    // Coolify leaves both out when nobody may see them (locked), or this token may not. An empty variable has them.
+    const isMissing = value === undefined && real_value === undefined;
+    return { name: key, preview: is_preview, locked: isMissing && is_shown_once, hidden: isMissing && !is_shown_once, addresses: addressesIn(textOf(real_value) || textOf(value)) };
+  });
 const variables = z.array(variable);
 
 const HIDDEN =
@@ -46,6 +47,7 @@ export async function readAddresses(get: (path: string) => Promise<unknown>, res
   const hosts = new Map<string, { name: string; host: string; ports: Set<string>; variables: Set<string>; users: Set<string> }>();
   const calls = new Map<string, { from: string; to: string; protocols: Set<string>; variables: Set<string> }>();
   const unread: string[] = [];
+  const locked: Record<string, string[]> = {};
   const failures = new Map<string, SourceItem[]>();
   let hidden = false;
 
@@ -62,11 +64,13 @@ export async function readAddresses(get: (path: string) => Promise<unknown>, res
       else failures.set(error.message, [...(failures.get(error.message) ?? []), item]);
       return;
     }
-    if (found.length && found.every((entry) => entry.hidden)) {
+    const open = found.filter((entry) => !entry.locked);
+    if (open.length && open.every((entry) => entry.hidden)) {
       hidden = true;
       unread.push(item.externalId);
       return;
     }
+    if (open.length < found.length) locked[item.externalId] = found.filter((entry) => entry.locked).map(({ name }) => name);
     for (const { name: variable, addresses } of found) {
       for (const { scheme, host, port } of addresses) {
         const owners = ownersOf(host);
@@ -94,6 +98,7 @@ export async function readAddresses(get: (path: string) => Promise<unknown>, res
     }
   });
 
+  const lockedCount = Object.values(locked).flat().length;
   return {
     items: [...hosts.values()].map(({ name, host, ports, variables, users }) =>
       hostItem(name, {
@@ -105,8 +110,10 @@ export async function readAddresses(get: (path: string) => Promise<unknown>, res
     ),
     flows: [...calls.values()].map(({ from, to, protocols, variables }): SourceFlow => ({ from, to, evidence: "configuration", protocol: some(protocols), detail: some(variables) })),
     unread,
+    locked,
     problems: [
       ...(hidden ? [{ externalId: "", message: HIDDEN }] : []),
+      ...(lockedCount ? [{ externalId: "", message: `${pluralize(lockedCount, "environment variable is", "environment variables are")} locked in Coolify, which shows the value to nobody. Addresses in there are unknown` }] : []),
       ...[...failures].map(([reason, items]) => ({
         externalId: items[0].externalId,
         message: `The environment variables of "${items[0].name}"${items.length > 1 ? ` and ${items.length - 1} more` : ""} cannot be read. ${reason}`,

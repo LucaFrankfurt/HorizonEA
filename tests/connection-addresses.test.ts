@@ -50,6 +50,21 @@ describe("addresses in settings", () => {
     for (const value of values) assert.deepEqual(found(value), [], value);
   });
 
+  it("are found after the schemes of databases, queues, mail and other servers", () => {
+    const schemes =
+      "https wss grpc tcp socks5 postgres postgresql pgsql postgis cockroachdb redshift mysql mysql2 mariadb sqlserver mssql oracle db2 mongodb mongodb+srv cassandra neo4j neo4j+s bolt libsql clickhouse influxdb trino " +
+      "redis rediss redis-sentinel valkey memcached elasticsearch opensearch amqp amqps pyamqp kafka pulsar pulsar+ssl nats mqtt mqtts stomp sb smtp smtps smtp+tls submission imaps pop3 ldap ldaps ftp sftp ssh smb nfs git+ssh rtsp syslog otlp " +
+      "postgresql+asyncpg mysql+pymysql mssql+pyodbc oracle+cx cockroachdb+psycopg clickhouse+native redis+sentinel ws+unix prisma+postgres svn+ssh";
+    for (const scheme of schemes.split(" ")) assert.deepEqual(found(`${scheme}://u:SECRET@a.example.com:1234/x`), [`${scheme} a.example.com 1234`]);
+  });
+
+  it("are left out after other schemes, where a token can stand in the place of the host", () => {
+    const token = "o.Ab3dEfGh1JkLmNoPqRsTuVwXyZ012345";
+    const id = "65f1c2a9d6fc05a1b2c3d4e5";
+    for (const value of [`pushbullet://${token}/device`, `pbul://${token}`, `msg91://${id}/491700000000`, `slack://${token}`, `ntfy://${token}`, `chrome-extension://${id}/x`, `custom+notify://${token}`]) assert.deepEqual(found(value), [], value);
+    assert.deepEqual(found(`https://a.example.com pushbullet://${token} redis://b.example.com`), ["https a.example.com", "redis b.example.com"]);
+  });
+
   it("leave out this machine, placeholders, files and everything that is no address", () => {
     const values = [
       "http://localhost:3000", "http://app.localhost", "http://127.0.0.1:80", "http://0.0.0.0:80", "http://[::1]:80", "http://[::ffff:127.0.0.1]/", "http://2130706433/",
