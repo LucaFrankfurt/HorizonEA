@@ -323,7 +323,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
         personalData: z.boolean().optional(),
         application: z.string().optional().describe("Name or id; only what this application leads, sends or receives"),
         external: z.boolean().optional().describe("true = only what goes to a SaaS, false = only what does not"),
-        state: z.enum(["as-is", "to-be"]).default("as-is").describe("Interfaces of the current or of the target landscape"),
+        state: z.enum(["as-is", "to-be"]).default("as-is").describe("The current or the target landscape. An interface counts where it and both its applications exist"),
         ...page,
       }),
       annotations,

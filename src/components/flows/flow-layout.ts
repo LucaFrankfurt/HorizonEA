@@ -1,3 +1,4 @@
+import type { DeltaStatus } from "@/lib/delta";
 import { factsOf, type FlowStage, type FlowStepView } from "@/lib/flows";
 
 /** Where the steps of a flow stand between the applications next to each other. Columns are counted from 0. */
@@ -34,4 +35,18 @@ export function arrowsOf({ from, to, bothWays, via }: FlowStepView, columns: str
 export function rangeOf(view: FlowStepView, columns: string[]): [first: number, last: number] {
   const used = [view.from, view.to, ...(view.via === null ? [] : [view.via])].map((id) => columns.indexOf(id));
   return [Math.min(...used), Math.max(...used)];
+}
+
+/**
+ * Whether one step takes the place of the other: they stand at the same place,
+ * but one exists only today and the other one only in the target state. `changeOf`
+ * is what the delta view says about an interface or an application.
+ */
+export function isReplacement(stage: FlowStage, changeOf: (id: string) => DeltaStatus | undefined): boolean {
+  const onlyIn = (status: DeltaStatus, never: DeltaStatus) =>
+    stage.some(({ step, from, to }) => {
+      const changes = [step.interfaceId ?? "", from, to].map(changeOf);
+      return changes.includes(status) && !changes.includes(never);
+    });
+  return stage.length === 2 && onlyIn("new", "removed") && onlyIn("removed", "new");
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { DataObject, FlowStep, Interface, InterfaceDataObject } from "../src/lib/db/schema";
 import {
-  absenceOf, allStages, completeStep, draftSteps, insertStep, linkStep, lostSteps, moveStep, orderOf, outsideSteps, summaryOf, withOrder, type FlowInterface, type StepValues,
+  absenceOf, allStages, completeStep, draftSteps, insertStep, isStoredOrder, linkStep, lostSteps, moveStep, orderOf, outsideSteps, summaryOf, withOrder, type FlowInterface, type StepValues,
 } from "../src/lib/flow-view";
 import { modelIn, stagesOf } from "../src/lib/flows";
 
@@ -68,6 +68,23 @@ describe("the order of the steps", () => {
     const steps = [step("a", 1, { interfaceId: "sync" }), step("b", 5, { applicationId: "Shop" }), step("c", 5, { interfaceId: "fax" })];
     assert.deepEqual(orderOf(allStages(model, steps, "f")), [["a"], ["b", "c"]]);
     assert.deepEqual(orderOf(allStages(model, withOrder(steps, [["c"], ["a", "b"]]), "f")), [["c"], ["a", "b"]]);
+  });
+
+  it("does not swap steps that are joined, so that taking them apart brings back what was there", () => {
+    const steps = ["a", "b", "c"].map((id, i) => step(id, i + 1, { applicationId: "Shop" }));
+    const shown = (order: string[][]) => orderOf(allStages(model, withOrder(steps, order), "f"));
+    // "c" was added last and moved to the front.
+    const front = [["c"], ["a"], ["b"]];
+    const joined = shown(linkStep(front, "a", true));
+    assert.deepEqual(joined, [["c", "a"], ["b"]]);
+    assert.deepEqual(shown(linkStep(joined, "a", false)), front);
+  });
+
+  it("knows when it is stored, whatever the order of those at the same time", () => {
+    const stored = [{ id: "a", position: 1 }, { id: "b", position: 2 }, { id: "c", position: 1 }];
+    assert.ok(isStoredOrder(stored, [["c", "a"], ["b"]]));
+    assert.ok(!isStoredOrder(stored, [["c"], ["a"], ["b"]]));
+    assert.ok(!isStoredOrder(stored, [["c", "a"], ["b"], ["new"]]) && !isStoredOrder(stored, [["c", "a"]]), "somebody has added or deleted one");
   });
 });
 

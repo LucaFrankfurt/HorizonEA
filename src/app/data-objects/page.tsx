@@ -6,18 +6,15 @@ import { PageHeader, SubNav } from "@/components/layout/page-header";
 import { holdersOf, suggestDataObjects } from "@/lib/data-flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions } from "@/lib/data/options";
-import { VIEW_MODES, visibleInMode, type ViewMode } from "@/lib/delta";
+import { VIEW_MODES, type ViewMode } from "@/lib/delta";
+import { modelIn } from "@/lib/flows";
 
 export const metadata: Metadata = { title: "Data objects" };
 
 export default async function DataObjectsPage() {
   const model = await loadModel();
   const applications = new Map(model.applications.map((a) => [a.id, a]));
-  const inMode = VIEW_MODES.map(({ value }) => ({
-    value,
-    applications: model.applications.filter((a) => visibleInMode(a.architectureState, value)),
-    interfaces: model.interfaces.filter((i) => visibleInMode(i.architectureState, value)),
-  }));
+  const inMode = VIEW_MODES.map(({ value }) => ({ value, ...modelIn(model, value) }));
   const rows: DataObjectRow[] = model.dataObjects.map((object) => {
     const links = model.interfaceDataObjects.filter((link) => link.dataObjectId === object.id);
     const counts = inMode.map(({ value, applications: here, interfaces }) => {

@@ -88,6 +88,7 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
   );
 }
 
+/** A choice that is not among the options, e.g. because it exists only in the other architecture state, stays visible: it still filters. */
 export function FilterSelect({
   label,
   value,
@@ -102,7 +103,7 @@ export function FilterSelect({
   return (
     <NativeSelect value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className="w-full sm:w-auto sm:min-w-36">
       <option value="">All {label.toLowerCase()}</option>
-      {options.map((o) => (
+      {(!value || options.includes(value) ? options : [value, ...options]).map((o) => (
         <option key={o} value={o}>
           {o}
         </option>

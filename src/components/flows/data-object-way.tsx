@@ -3,7 +3,7 @@
 import { useViewMode } from "@/components/layout/view-mode";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { VIEW_MODES } from "@/lib/delta";
-import { pluralize } from "@/lib/utils";
+import { carriedElsewhere } from "@/lib/flow-view";
 import { WayDiagram } from "./way-diagram";
 import { ChangeLegend } from "./change-legend";
 import { diagramNames, waysIn, type WaysModel } from "./ways";
@@ -24,9 +24,7 @@ export function DataObjectWay({ model }: { model: WaysModel }) {
         <WayDiagram way={way} object={object} {...diagramNames(model, mode)} />
         {!way.edges.length && (
           <p className="text-sm text-muted-foreground">
-            {model.interfaces.length
-              ? `In the other one ${pluralize(model.interfaces.length, "interface carries", "interfaces carry")} it: use the switch at the top.`
-              : "Its way is drawn here as soon as it is added to the interfaces that carry it."}
+            {model.interfaces.length ? carriedElsewhere(model.interfaces.length) : "Its way is drawn here as soon as it is added to the interfaces that carry it."}
           </p>
         )}
         {mode === "delta" && <ChangeLegend />}

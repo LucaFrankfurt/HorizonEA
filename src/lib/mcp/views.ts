@@ -7,7 +7,7 @@ import { carriedObjects, externalRecipients, holdersOf } from "../data-flows";
 import { buildDashboard } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, DataObject, Flow, Initiative, Interface, Technology } from "../db/schema";
-import { interfaceDelta, TRANSFORMING_STRATEGIES, visibleInMode } from "../delta";
+import { interfaceDelta, TRANSFORMING_STRATEGIES } from "../delta";
 import { factsOf, flowsThrough, modelIn, stagesOf, type FlowStepView } from "../flows";
 import type { InterfaceEvidence } from "../observed";
 import { eolStatus, techLabel } from "../risk";
@@ -392,17 +392,14 @@ export function flowDetail(model: LoadedModel, flow: Flow, state: LandscapeState
 }
 
 /** Who has a data object in one landscape. */
-export function holdersIn(model: LoadedModel, object: DataObject, state: LandscapeState) {
-  const exists = ({ architectureState }: Pick<Interface, "architectureState">) => visibleInMode(architectureState, state);
-  return holdersOf({ ...model, applications: model.applications.filter(exists), interfaces: model.interfaces.filter(exists) }, object.id);
-}
+export const holdersIn = (model: LoadedModel, object: DataObject, state: LandscapeState) => holdersOf(modelIn(model, state), object.id);
 
 /** A row of the list: names only, because a data object in the middle of the landscape has many holders and interfaces. */
 export function dataObjectSummary(model: LoadedModel, object: DataObject, state: LandscapeState) {
   const applications = byId(model.applications);
   const nameOf = (id: string) => applications.get(id)!.name;
   const holders = holdersIn(model, object, state);
-  const interfaces = model.interfaces.filter((i) => visibleInMode(i.architectureState, state));
+  const { interfaces } = modelIn(model, state);
   const carriers = new Set(model.interfaceDataObjects.filter((link) => link.dataObjectId === object.id).map((link) => link.interfaceId));
   return {
     ...recordView(model, "dataObject", object as unknown as Row),

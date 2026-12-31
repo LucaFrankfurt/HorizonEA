@@ -8,12 +8,12 @@ import { DELTA_META, type DeltaStatus } from "@/lib/delta";
 import type { FlowStage, FlowStepView } from "@/lib/flows";
 import type { InterfaceStatus } from "@/lib/observed";
 import { cn } from "@/lib/utils";
-import { arrowsOf, columnsOf, MAX_COLUMNS, rangeOf } from "./flow-layout";
+import { arrowsOf, columnsOf, isReplacement, MAX_COLUMNS, rangeOf } from "./flow-layout";
 import { ApplicationLink, IN_TEXT, Marks, OUTSIDE } from "./way-diagram";
 import { marksOf, type DiagramApplication } from "./way-layout";
 
 interface Names {
-  /** Also those of the other architecture state: an interface can lead there. */
+  /** Also those of the other architecture state: what passes an interface on can be from there. */
   applications: Record<string, DiagramApplication>;
   objects: Record<string, Pick<DataObject, "name" | "classification" | "personalData">>;
   /** Names. */
@@ -54,7 +54,7 @@ export function FlowDiagram({ stages, ...names }: Names & { stages: FlowStage[] 
       <ol aria-label="Steps" className={cn("flex flex-col gap-2", room?.list)}>
         {stages.map((stage) => (
           <li key={stage[0].step.id} className={cn(stage.length > 1 && "rounded-xl border-l-4 bg-muted/50 p-2")}>
-            {stage.length > 1 && <p className="mb-1.5 text-xs font-medium text-muted-foreground">At the same time</p>}
+            {stage.length > 1 && <p className="mb-1.5 text-xs font-medium text-muted-foreground">{togetherOf(stage, names)}</p>}
             <ol className="flex flex-col gap-2">
               {stage.map((view) => (
                 <StepCard key={view.step.id} view={view} {...names} />
@@ -71,6 +71,9 @@ const StepNumber = ({ children }: { children: string }) => <span className="mr-1
 
 /** Stands in the middle and covers the dashed lines behind it. */
 const ON_LINES = "justify-center gap-x-1 text-center *:rounded-md *:bg-card *:px-1";
+
+/** What joins steps at the same place. */
+const togetherOf = (stage: FlowStage, { applications, deltas }: Names) => (isReplacement(stage, (id) => deltas?.[id] ?? applications[id]?.delta) ? "One replaces the other" : "At the same time");
 
 const isInside = ({ from, to }: FlowStepView) => from === to;
 
@@ -161,39 +164,44 @@ function Picture({ stages, columns, ...names }: Names & { stages: FlowStage[]; c
   );
   const passesOnly = (id: string) => !stages.flat().some(({ from, to }) => from === id || to === id);
   return (
-    <div style={{ maxWidth: `${columns.length * 18}rem` }}>
-      {/* Below the bar of the app, which is 3.5rem high. */}
-      <ul aria-label="Applications, in the order in which the flow reaches them" className="sticky top-14 z-10 flex items-stretch bg-card pb-px pt-1 print:static">
-        {columns.map((id) => {
-          const application = applications[id];
-          return (
-            <li key={id} className="flex min-w-0 flex-1 px-1">
-              <div className={cn("flex w-full min-w-0 flex-col justify-center rounded-lg border bg-card px-1 py-1.5 text-center shadow-xs", passesOnly(id) && "border-dashed")} style={application.external ? { borderColor: OUTSIDE } : undefined}>
-                <ApplicationLink id={id} name={application.name} className={cn("font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]", columns.length > 6 ? "text-xs" : "text-[13px]")} />
-                {marksOf(application, { broker: passesOnly(id), leading: false }).map((mark) => (
-                  <span key={mark} className="text-[10.5px] leading-tight text-muted-foreground">
-                    {mark}
-                  </span>
-                ))}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="relative pb-4 pt-3">
-        {lifelines}
-        <ol aria-label="Steps" className="relative flex flex-col gap-5">
-          {stages.map((stage) => (
-            <li key={stage[0].step.id} className={cn(stage.length > 1 && "relative -mx-2 rounded-xl border-2 border-dotted border-[var(--axis)] px-[6px] pb-3 pt-7")}>
-              {stage.length > 1 && <p className="absolute left-3 top-1.5 bg-card px-1 text-xs font-medium text-muted-foreground">At the same time</p>}
-              <ol className="flex flex-col gap-4">
-                {stage.map((view) => (
-                  <Row key={view.step.id} view={view} columns={columns} share={share} {...names} />
-                ))}
-              </ol>
-            </li>
-          ))}
-        </ol>
+    // On paper a table: only the head of a table is repeated on every page, and only when it is not split itself.
+    <div className="print:table print:w-full print:table-fixed" style={{ maxWidth: `${columns.length * 18}rem` }}>
+      <div className="contents print:table-header-group print:break-inside-avoid">
+        {/* Below the bar of the app, which is 3.5rem high. */}
+        <ul aria-label="Applications, in the order in which the flow reaches them" className="sticky top-14 z-10 flex items-stretch bg-card pb-px pt-1 print:static">
+          {columns.map((id) => {
+            const application = applications[id];
+            return (
+              <li key={id} className="flex min-w-0 flex-1 px-1">
+                <div className={cn("flex w-full min-w-0 flex-col justify-center rounded-lg border bg-card px-1 py-1.5 text-center shadow-xs", passesOnly(id) && "border-dashed")} style={application.external ? { borderColor: OUTSIDE } : undefined}>
+                  <ApplicationLink id={id} name={application.name} className={cn("font-semibold leading-tight tracking-tight [overflow-wrap:anywhere]", columns.length > 6 ? "text-xs" : "text-[13px]")} />
+                  {marksOf(application, { broker: passesOnly(id), leading: false }).map((mark) => (
+                    <span key={mark} className="text-[10.5px] leading-tight text-muted-foreground">
+                      {mark}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="contents print:table-row-group">
+        <div className="relative pb-4 pt-3">
+          {lifelines}
+          <ol aria-label="Steps" className="relative flex flex-col gap-5">
+            {stages.map((stage) => (
+              <li key={stage[0].step.id} className={cn(stage.length > 1 && "relative -mx-2 rounded-xl border-2 border-dotted border-[var(--axis)] px-[6px] pb-3 pt-7")}>
+                {stage.length > 1 && <p className="absolute left-3 top-1.5 bg-card px-1 text-xs font-medium text-muted-foreground">{togetherOf(stage, names)}</p>}
+                <ol className="flex flex-col gap-4">
+                  {stage.map((view) => (
+                    <Row key={view.step.id} view={view} columns={columns} share={share} {...names} />
+                  ))}
+                </ol>
+              </li>
+            ))}
+          </ol>
+        </div>
       </div>
     </div>
   );

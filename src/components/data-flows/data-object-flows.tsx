@@ -10,8 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { checksOf, dataFlowsOf, holdersOf, type FlowCheck } from "@/lib/data-flows";
 import type { Application, DataObject, Interface, InterfaceDataObject } from "@/lib/db/schema";
-import { VIEW_MODES, visibleInMode } from "@/lib/delta";
-import { pluralize } from "@/lib/utils";
+import { VIEW_MODES } from "@/lib/delta";
+import { carriedElsewhere } from "@/lib/flow-view";
+import { modelIn } from "@/lib/flows";
 
 type Named = Pick<Application, "id" | "name" | "hostingModel" | "businessDomain" | "architectureState">;
 type Carrier = Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "dataFlow" | "protocol" | "integrationPattern" | "architectureState">;
@@ -26,7 +27,7 @@ const AppLink = ({ app }: { app: Named }) => (
 export function DataObjectFlows({ object, interfaces: all, links, applications }: { object: DataObject; interfaces: Carrier[]; links: InterfaceDataObject[]; applications: Named[] }) {
   const { mode } = useViewMode();
   const canEdit = useHasRole("editor");
-  const interfaces = all.filter((i) => visibleInMode(i.architectureState, mode));
+  const { applications: here, interfaces } = modelIn({ applications, interfaces: all }, mode);
   const model = { applications, interfaces, dataObjects: [object], interfaceDataObjects: links };
   const apps = new Map(applications.map((a) => [a.id, a]));
   const carriers = new Map(interfaces.map((i) => [i.id, i]));
@@ -40,7 +41,6 @@ export function DataObjectFlows({ object, interfaces: all, links, applications }
 
   const moves = flows.flatMap(({ from, to, bothWays }) => [{ from, to }, ...(bothWays ? [{ from: to, to: from }] : [])]);
   const names = (ids: string[]) => [...new Set(ids)].map((id) => apps.get(id)!.name).join(", ");
-  const here = applications.filter((a) => visibleInMode(a.architectureState, mode));
   const holders = holdersOf({ ...model, applications: here }, object.id).map((holder) => {
     const app = apps.get(holder.applicationId)!;
     const gets = names(moves.filter((move) => move.to === app.id).map((move) => move.from));
@@ -152,7 +152,7 @@ export function DataObjectFlows({ object, interfaces: all, links, applications }
         <CardContent>
           {flows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {all.length ? `None in this architecture state. ${pluralize(all.length, "flow")} in the other one: use the switch at the top.` : `No interface carries it yet.${canEdit ? " Open an interface and add it there." : ""}`}
+              {all.length ? carriedElsewhere(all.length) : `No interface carries it yet.${canEdit ? " Open an interface and add it there." : ""}`}
             </p>
           ) : (
             <ul className="flex flex-col divide-y">

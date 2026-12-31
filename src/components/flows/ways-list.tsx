@@ -82,7 +82,7 @@ export function WaysList({ model }: { model: WaysModel }) {
         />
       )}
       {ways.map(({ object, way }) => (
-        <Card key={object.id}>
+        <Card key={object.id} className="break-inside-avoid">
           <CardHeader className="flex-row flex-wrap items-center gap-2">
             <CardTitle className="mr-1 text-base [overflow-wrap:anywhere]">
               <Link href={`/data-objects/${object.id}`} className="hover:text-primary hover:underline">
