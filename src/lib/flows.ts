@@ -10,6 +10,14 @@ import type { DataClassification } from "./domain";
  */
 type Carrier = Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId">;
 
+/** What one interface does on a way, seen in the direction of the edge. */
+export interface WayCarrier {
+  interfaceId: string;
+  via: string | null;
+  there: boolean;
+  back: boolean;
+}
+
 /** Everything a data object does between two applications. */
 export interface WayEdge {
   from: string;
@@ -19,6 +27,8 @@ export interface WayEdge {
   interfaceIds: string[];
   /** Applications that only pass it on, e.g. a message broker. */
   via: string[];
+  /** Which interface goes which way and through what, in the order of `interfaceIds`. */
+  carriers: WayCarrier[];
 }
 
 export interface Way {
@@ -46,16 +56,21 @@ export function wayOf(
   const edges = new Map<string, WayEdge>();
   for (const { interfaceId, from, to, bothWays } of dataFlowsOf({ interfaces: model.interfaces.map((i) => ({ ...i, dataFlow: null })), interfaceDataObjects: model.interfaceDataObjects.filter((link) => link.dataObjectId === dataObjectId) })) {
     const back = edges.get(`${to} ${from}`);
-    const edge = back ?? edges.get(`${from} ${to}`) ?? { from, to, bothWays: false, interfaceIds: [], via: [] };
+    const edge = back ?? edges.get(`${from} ${to}`) ?? { from, to, bothWays: false, interfaceIds: [], via: [], carriers: [] };
     edge.bothWays ||= bothWays || !!back;
     edge.interfaceIds.push(interfaceId);
     const via = carriers.get(interfaceId)!.viaApplicationId;
     if (via && !edge.via.includes(via)) edge.via.push(via);
+    edge.carriers.push({ interfaceId, via, there: bothWays || !back, back: bothWays || !!back });
     if (!back) edges.set(`${from} ${to}`, edge);
   }
   const list = [...edges.values()];
   // Drawn from left to right, so what goes both ways starts at the end that has it first.
-  for (const edge of list) if (edge.bothWays && edge.to === leading) [edge.from, edge.to] = [edge.to, edge.from];
+  for (const edge of list) {
+    if (!edge.bothWays || edge.to !== leading) continue;
+    [edge.from, edge.to] = [edge.to, edge.from];
+    for (const carrier of edge.carriers) [carrier.there, carrier.back] = [carrier.back, carrier.there];
+  }
   return { dataObjectId, leadingApplicationId: leading, applicationIds: [...new Set([...(leading ? [leading] : []), ...list.flatMap(({ from, to }) => [from, to])])], edges: list };
 }
 

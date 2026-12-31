@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { ClassificationBadge, PersonalDataBadge } from "@/components/badges";
 import { DataObjectHeaderActions } from "@/components/data-flows/data-object-actions";
 import { DataObjectFlows } from "@/components/data-flows/data-object-flows";
+import { DataObjectWay } from "@/components/flows/data-object-way";
+import { waysModel } from "@/components/flows/ways";
 import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,6 +55,9 @@ export default async function DataObjectDetailPage({ params }: Props) {
           {object.personalData && <PersonalDataBadge />}
         </div>
       </PageHeader>
+      <div className="mb-4">
+        <DataObjectWay model={waysModel(model, object.id)} />
+      </div>
       <div className="grid grid-cols-1 gap-4 [overflow-wrap:anywhere] xl:grid-cols-3">
         <div className="flex flex-col gap-4 xl:col-span-2">
           <DataObjectFlows

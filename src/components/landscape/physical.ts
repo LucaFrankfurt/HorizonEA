@@ -1,12 +1,12 @@
 import { isUnencrypted } from "@/lib/data-flows";
-import { visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
+import { commonDelta, visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
 import { ENVIRONMENTS, type Environment } from "@/lib/domain";
 import { isPublic, schemeOf, shortAddress } from "@/lib/place-addresses";
 import { calledAt, callable, keepsData, pathsOf, runsApplication, type Deployment } from "@/lib/runtime";
 import { DELTA_SIGN } from "./colors";
 import type { LandscapeData, MapApp, MapAsset, MapInterface } from "./data";
 import { shorten } from "./layout";
-import { commonDelta, namesOf } from "./logical";
+import { namesOf } from "./logical";
 
 /** The view "Physical": where the applications of one environment run, and which way the interfaces take there. */
 export const INTERNET = "internet";

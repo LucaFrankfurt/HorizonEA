@@ -1,5 +1,5 @@
 import { dataFlowsOf, highestClass } from "@/lib/data-flows";
-import { interfaceDelta, visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
+import { commonDelta, interfaceDelta, visibleInMode, type DeltaStatus, type ViewMode } from "@/lib/delta";
 import { DATA_CLASSIFICATIONS, type DataClassification } from "@/lib/domain";
 import { DELTA_SIGN } from "./colors";
 import type { LandscapeData, MapApp, MapDataObject, MapInterface } from "./data";
@@ -37,11 +37,6 @@ export interface LogicalGraph {
   edges: LogicalEdge[];
   /** Interfaces that do not say which data they carry, drawn or not. */
   undescribed: number;
-}
-
-/** What several interfaces make of a line: mixed changes modify it. */
-export function commonDelta(states: DeltaStatus[]): DeltaStatus {
-  return states.every((state) => state === states[0]) ? states[0] : "modified";
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
