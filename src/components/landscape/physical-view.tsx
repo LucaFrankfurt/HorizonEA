@@ -132,7 +132,7 @@ export function PhysicalView({ data }: { data: LandscapeData }) {
             {graph.unplaced.slice(0, 3).map(({ id, name }, i) => (
               <span key={id}>
                 {i > 0 && ", "}
-                <Link href={`/applications/${id}`} className="text-foreground hover:text-primary hover:underline">
+                <Link href={`/applications/${id}`} className="text-foreground underline underline-offset-2 hover:text-primary">
                   {name}
                 </Link>
               </span>

@@ -13,7 +13,11 @@ import type { LoadedModel } from "./portfolio";
  */
 export const loadDeployments = async (model: LoadedModel, db?: Database): Promise<Deployment[]> => deploymentsOf(model, await loadItems(db ?? (await getDb())));
 
-/** The names of the environment variables an address was found in are for editors only, like the pages of the connections. They are left out here, so that no page or tool has to think of it. */
+/**
+ * The names of the environment variables an address was found in are for editors
+ * only, like the pages of the connections. They are left out here, so that no
+ * page or tool has to think of it.
+ */
 export async function loadComparison(model: LoadedModel, viewer: Principal, db?: Database): Promise<FlowComparison> {
   const from = db ?? (await getDb());
   const flows = await from.select().from(connectionFlows);
