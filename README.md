@@ -493,7 +493,9 @@ On an interface, **Passed on by** names a message broker or gateway in between. 
 
 ### Completing an initiative
 
-**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why. A completed initiative offers **Update landscape** while something is still missing.
+**Complete** on an initiative, or dragging its card to *Completed*, shows what changes in the landscape: old applications are retired and their run costs end, new ones become active, technology links and platforms move to the new version, interfaces of retired applications are removed and planned ones become current. The same goes for the places where the applications run: links to IT assets that are only planned become current, and those that were to go, or belong to a retired application, are removed. An initiative with the strategy *Retain* changes nothing. Untick what does not apply; the rest is applied in one step or not at all. Changes that also affect something outside the initiative are not ticked and say why.
+
+When the initiative names a replacement, it also takes over what the old application did for others: as the leading application of a data object, passing interfaces on, or standing in front of another application. Data objects that only a removed interface carried move to the interface that takes its place. When there is none yet, the removal is not ticked and names the data that would be lost. A completed initiative offers **Update landscape** while something is still missing.
 
 ### Capabilities
 

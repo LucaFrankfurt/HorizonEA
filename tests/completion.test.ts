@@ -68,11 +68,13 @@ describe("completing an initiative", () => {
   });
 
   it("records what dropped interfaces take along, so that each can be restored in full", async () => {
-    const { initiative, steps } = await load("Legacy CRM Replacement");
-    const dropped = steps.flatMap((s) => (s.group === "Interfaces" && !s.changes[0].set ? [s.changes[0].recordId!] : []));
+    const { initiative, steps: before } = await load("Legacy CRM Replacement");
+    const dropped = before.flatMap((s) => (s.group === "Interfaces" && !s.changes[0].set ? [s.changes[0].recordId!] : []));
     assert.ok(dropped.length > 1);
     const customer = await make("dataObject", { name: "Customer", leadingApplicationId: (await app("Siebel CRM")).id });
     const links = await Promise.all(dropped.map((interfaceId) => make("interfaceDataObject", { interfaceId, dataObjectId: customer })));
+    assert.equal((await complete(initiative.id, before.map((s) => s.id))).status, 409, "the preview did not say that data objects are affected");
+    const { steps } = await load("Legacy CRM Replacement");
     assert.equal((await complete(initiative.id, steps.map((s) => s.id))).status, 200);
 
     const history = async (filter: [string, string][]) => (await listHistory(db, parseHistoryQuery(filter))).entries;
@@ -192,7 +194,7 @@ describe("completing an initiative", () => {
     assert.equal(steps.find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, undefined);
     assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Siebel CRM is also being changed by CRM archive");
     const cautious = planCompletion(await loadModelFrom(db), initiative.id).filter((s) => s.caution);
-    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "Interfaces", "Run costs"], "what depends on it is not ticked either");
+    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "IT assets", "Interfaces", "Run costs"], "what depends on it is not ticked either");
   });
 
   it("changes nothing when the landscape has moved on or a step fails", async () => {
