@@ -3,6 +3,7 @@ export const VIEW_PAGES: Record<string, { mode: boolean }> = {
   "/applications": { mode: true },
   "/interfaces": { mode: true },
   "/data-objects": { mode: true },
+  "/flows": { mode: true },
   "/technologies": { mode: false },
   "/technologies/timeline": { mode: false },
   "/assets": { mode: false },

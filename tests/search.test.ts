@@ -28,6 +28,8 @@ describe("search", () => {
     const { interfaces } = await loadModelFrom(db);
     const { id } = await createRecord(db, "dataObject", { name: "Consignment note", classification: "Restricted" }, SYSTEM);
     await createRecord(db, "interfaceDataObject", { interfaceId: interfaces.find((i) => i.name === "Freight orders")!.id, dataObjectId: id }, SYSTEM);
+    const { id: flowId } = await createRecord(db, "flow", { name: "Customer orders furniture", trigger: "An order comes in" }, SYSTEM);
+    await createRecord(db, "flowStep", { flowId, name: "Print the parcel label", interfaceId: interfaces[0].id }, SYSTEM);
     model = await loadModelFrom(db);
   });
   const names = (q: string) => searchRecords(model, q).map((hit) => `${hit.type}: ${hit.name}`);
@@ -40,6 +42,8 @@ describe("search", () => {
       [model.interfaces[0].name, `Interfaces: ${model.interfaces[0].name}`],
       ["consignment", "Data objects: Consignment note"],
       ["consignment", "Interfaces: Freight orders"],
+      ["furniture", "Flows: Customer orders furniture"],
+      ["parcel label", "Steps of flows: Print the parcel label"],
       ["legacy crm", "Initiatives: Legacy CRM Replacement"],
       ["payroll", "Capabilities: Payroll"],
     ]) assert.ok(names(query).includes(expected), `${query} → ${names(query).join(", ")}`);
@@ -48,9 +52,12 @@ describe("search", () => {
   it("leads to pages that exist and ranks names first", () => {
     const hits = searchRecords(model, "sap");
     assert.ok(hits[0].name.startsWith("SAP"), hits[0].name);
-    for (const hit of searchRecords(model, "e")) assert.match(hit.href, /^\/(applications|technologies|assets|interfaces|data-objects|transformations|capabilities)\/[0-9a-f-]{36}$/);
+    for (const hit of searchRecords(model, "e")) assert.match(hit.href, /^\/(applications|technologies|assets|interfaces|data-objects|flows|transformations|capabilities)\/[0-9a-f-]{36}(#step-[0-9a-f-]{36})?$/);
     const iface = model.interfaces[0];
     assert.equal(searchRecords(model, iface.name).find((h) => h.id === iface.id)!.href, `/interfaces/${iface.id}`);
+    const [step] = model.flowSteps.filter(({ name }) => name === "Print the parcel label");
+    const [hit] = searchRecords(model, "parcel label");
+    assert.deepEqual([hit.href, hit.detail], [`/flows/${step.flowId}#step-${step.id}`, "In Customer orders furniture"]);
   });
 
   it("needs every word, takes characters literally and limits the hits per type", () => {

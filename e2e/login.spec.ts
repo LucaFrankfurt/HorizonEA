@@ -58,6 +58,7 @@ test("an admin adds a viewer, who can read but not change anything", async ({ pa
     ["/technologies", /New technology|Look up/],
     ["/transformations", /New initiative/],
     ["/capabilities", /New capability/],
+    ["/flows", /New flow/],
     ["/import-export", /Import|Reset|Clear/],
     ["/settings/history", /Restore/],
     ["/settings/connections", /Connect|Read|Edit/],

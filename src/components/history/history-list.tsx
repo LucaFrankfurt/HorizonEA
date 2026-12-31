@@ -10,7 +10,7 @@ import { pluralize } from "@/lib/utils";
 import { RestoreButton } from "./restore-button";
 
 /** Collections with a page per record. */
-const PAGES: Record<string, string> = { applications: "/applications", technologies: "/technologies", assets: "/assets", initiatives: "/transformations", interfaces: "/interfaces", "data-objects": "/data-objects" };
+const PAGES: Record<string, string> = { applications: "/applications", technologies: "/technologies", assets: "/assets", initiatives: "/transformations", interfaces: "/interfaces", "data-objects": "/data-objects", flows: "/flows" };
 
 const noun = (collection: string) => {
   const text = nounOf(resourceBySlug(collection)!.key);

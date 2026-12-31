@@ -47,7 +47,7 @@ export default async function DataObjectDetailPage({ params }: Props) {
 
   return (
     <>
-      <PageHeader breadcrumb={{ href: "/data-objects", label: "Data objects" }} title={object.name} description={object.description} actions={<DataObjectHeaderActions object={object} applications={applicationOptions(model.applications)} />}>
+      <PageHeader breadcrumb={{ href: "/data-objects", label: "Data objects" }} title={object.name} description={object.description} actions={<DataObjectHeaderActions object={object} applications={applicationOptions(model.applications)} carriers={links.length} steps={model.flowSteps.filter((step) => step.dataObjectId === object.id).length} />}>
         <div className="flex flex-wrap gap-1.5">
           <ClassificationBadge value={object.classification} />
           {object.personalData && <PersonalDataBadge />}

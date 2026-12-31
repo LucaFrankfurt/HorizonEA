@@ -5,6 +5,7 @@ import { DataObjectBadge, ObservedBadge, StateBadge } from "@/components/badges"
 import { EvidenceCard } from "@/components/data-flows/evidence-card";
 import { AddDataObject, EditDataObjectLink, InterfaceHeaderActions } from "@/components/data-flows/interface-actions";
 import { RuntimeCard } from "@/components/data-flows/runtime-card";
+import { FlowsThrough } from "@/components/flows/flows-through";
 import { RecordHistory } from "@/components/history/record-history";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { carriedObjects, type CarriedObject } from "@/lib/data-flows";
 import { loadComparison, loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions } from "@/lib/data/options";
+import { flowsThrough } from "@/lib/flows";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -43,6 +45,8 @@ export default async function InterfaceDetailPage({ params }: Props) {
   // The reader of a database opens the connection, not its owner.
   const callerId = iface.integrationPattern === "Database Integration" ? iface.targetApplicationId : iface.sourceApplicationId;
   const places = new Set(deployments.map((d) => d.assetId));
+
+  const flows = flowsThrough(model, { interfaceId: iface.id });
 
   const appLink = (applicationId: string) => (
     <Link href={`/applications/${applicationId}`} className="font-medium text-foreground hover:text-primary hover:underline">
@@ -88,7 +92,7 @@ export default async function InterfaceDetailPage({ params }: Props) {
             {appLink(iface.sourceApplicationId)} {iface.direction === "Bidirectional" ? "↔" : "→"} {appLink(iface.targetApplicationId)}
           </>
         }
-        actions={<InterfaceHeaderActions iface={iface} applications={applicationOptions(model.applications)} />}
+        actions={<InterfaceHeaderActions iface={iface} applications={applicationOptions(model.applications)} steps={flows.flatMap(({ steps }) => steps).length} />}
       >
         <div className="flex flex-wrap gap-1.5">
           <StateBadge value={iface.architectureState} />
@@ -155,6 +159,8 @@ export default async function InterfaceDetailPage({ params }: Props) {
               )}
             </CardContent>
           </Card>
+
+          <FlowsThrough parts={flows} noun="interface" />
 
           <RuntimeCard
             iface={iface}
