@@ -15,9 +15,11 @@ import { VIEW_MODES } from "@/lib/delta";
 import { absenceOf, allStages, outsideSteps, summaryOf, withOrder, type StepOrder } from "@/lib/flow-view";
 import type { InterfaceStatus } from "@/lib/observed";
 import { pluralize } from "@/lib/utils";
+import { ChangeLegend } from "./change-legend";
 import { FlowDiagram } from "./flow-diagram";
 import type { StepChoices } from "./step-form";
 import { StepList } from "./step-list";
+import { diagramNames } from "./ways";
 
 /**
  * The steps in the order on the screen. A change shows at once and is saved in
@@ -122,12 +124,12 @@ export function FlowDetails({ flow, steps: stored, choices, observed }: { flow: 
             <CardDescription>The steps from top to bottom, with arrows in the direction of the data. {landscape}.</CardDescription>
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-4">
+            {mode === "delta" && stages.length > 0 && <ChangeLegend />}
             {stages.length > 0 && (
               <FlowDiagram
                 stages={stages}
-                applications={Object.fromEntries(model.applications.map((a) => [a.id, { name: a.name, external: a.hostingModel === "SaaS" }]))}
+                {...diagramNames(model, mode)}
                 objects={Object.fromEntries(objects)}
-                interfaces={Object.fromEntries(model.interfaces.map((i) => [i.id, i.name]))}
                 observed={observed}
               />
             )}

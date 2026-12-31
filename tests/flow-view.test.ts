@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { DataObject, FlowStep, Interface, InterfaceDataObject } from "../src/lib/db/schema";
 import {
-  absenceOf, allStages, completeStep, draftSteps, insertStep, landscapeIn, linkStep, lostSteps, moveStep, orderOf, outsideSteps, summaryOf, withOrder, type FlowInterface, type StepValues,
+  absenceOf, allStages, completeStep, draftSteps, insertStep, linkStep, lostSteps, moveStep, orderOf, outsideSteps, summaryOf, withOrder, type FlowInterface, type StepValues,
 } from "../src/lib/flow-view";
-import { stagesOf } from "../src/lib/flows";
+import { modelIn, stagesOf } from "../src/lib/flows";
 
 const app = (id: string, architectureState: Interface["architectureState"] = "Both", hostingModel: "Cloud" | "SaaS" = "Cloud") => ({ id, name: id, hostingModel, architectureState });
 const applications = [app("Shop"), app("Billing"), app("Mail", "Both", "SaaS"), app("Broker", "Both", "SaaS"), app("CRM", "To-Be")];
@@ -23,7 +23,7 @@ const step = (id: string, position: number, more: Partial<FlowStep> = {}): FlowS
 
 describe("a flow in an architecture state", () => {
   const flowSteps = [step("order", 1, { interfaceId: "orders" }), step("old", 2, { interfaceId: "fax" }), step("new", 3, { interfaceId: "sync" }), step("plan", 4, { applicationId: "CRM" })];
-  const missing = (mode: Parameters<typeof landscapeIn>[1]) => stagesOf({ ...landscapeIn(model, mode), flowSteps }, "f").missing.map((s) => `${s.id}: ${absenceOf(s, model, mode)!.name} ${absenceOf(s, model, mode)!.state}`);
+  const missing = (mode: Parameters<typeof modelIn>[1]) => stagesOf({ ...modelIn(model, mode), flowSteps }, "f").missing.map((s) => `${s.id}: ${absenceOf(s, model, mode)!.name} ${absenceOf(s, model, mode)!.state}`);
 
   it("names what a step lacks: the interface, one of its ends or the application", () => {
     assert.deepEqual(missing("as-is"), ["new: CRM To-Be", "plan: CRM To-Be"]);

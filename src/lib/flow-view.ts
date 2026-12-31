@@ -2,7 +2,7 @@ import { dataFlowsOf, isSensitive } from "./data-flows";
 import type { Application, DataObject, FlowStep, Interface, InterfaceDataObject } from "./db/schema";
 import { visibleInMode, type ViewMode } from "./delta";
 import type { ArchitectureState, DataDirection } from "./domain";
-import { factsOf, stagesOf, type FlowFacts, type FlowStage } from "./flows";
+import { factsOf, modelIn, stagesOf, type FlowFacts, type FlowStage } from "./flows";
 import type { InterfaceStatus } from "./observed";
 import { pluralize } from "./utils";
 
@@ -21,13 +21,6 @@ export interface FlowLandscape {
   interfaces: FlowInterface[];
   dataObjects: FlowDataObject[];
   interfaceDataObjects: FlowLink[];
-}
-
-/** The applications and interfaces of an architecture state. An interface also needs both of its ends. */
-export function landscapeIn<T extends Pick<FlowLandscape, "applications" | "interfaces">>(model: T, mode: ViewMode): T {
-  const applications = model.applications.filter((a) => visibleInMode(a.architectureState, mode));
-  const ids = new Set(applications.map(({ id }) => id));
-  return { ...model, applications, interfaces: model.interfaces.filter((i) => visibleInMode(i.architectureState, mode) && ids.has(i.sourceApplicationId) && ids.has(i.targetApplicationId)) };
 }
 
 /** What a step needs and the architecture state does not have. Null when the step exists there. */
@@ -50,7 +43,7 @@ export interface FlowSummary extends FlowFacts {
 
 /** What a flow looks like in an architecture state. */
 export function summaryOf(model: FlowLandscape & { flowSteps: FlowStep[] }, flowId: string, mode: ViewMode, observed: Record<string, InterfaceStatus>): FlowSummary {
-  const { stages, missing } = stagesOf(landscapeIn(model, mode), flowId);
+  const { stages, missing } = stagesOf(modelIn(model, mode), flowId);
   const statuses = stages.flat().flatMap(({ step }) => (step.interfaceId ? [observed[step.interfaceId]] : []));
   const known = statuses.some((status) => status !== "not checked");
   return { stages, missing, ...factsOf(stages, model), calls: statuses.length, seen: known ? statuses.filter((status) => status === "seen").length : null };

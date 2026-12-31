@@ -6,7 +6,8 @@ import type { Principal } from "./auth/principal";
 import { withChanges } from "./changes";
 import type { Database } from "./db/client";
 import { applications, flowSteps, interfaceDataObjects, interfaces, type DataObject, type FlowStep } from "./db/schema";
-import { draftSteps, landscapeIn } from "./flow-view";
+import { draftSteps } from "./flow-view";
+import { modelIn } from "./flows";
 import { flowSchema, zodIssues } from "./validation";
 
 const orderSchema = z.strictObject({ steps: z.array(z.array(z.guid("Must be a valid id").toLowerCase()).min(1, "Name at least one step").max(500)).max(500) });
@@ -54,7 +55,7 @@ export async function flowFromWay(db: Database, dataObjectId: string, input: Rec
       dataObjects: [object],
       interfaceDataObjects: await tx.select().from(interfaceDataObjects).where(eq(interfaceDataObjects.dataObjectId, object.id)).orderBy(interfaceDataObjects.createdAt),
     };
-    const steps = draftSteps(state ? landscapeIn(model, state === "As-Is" ? "as-is" : "to-be") : model, object);
+    const steps = draftSteps(state ? modelIn(model, state === "As-Is" ? "as-is" : "to-be") : model, object);
     if (!steps.length) throw new ApiError(422, `No interface carries ${object.name}${state ? ` in the ${state} state` : ""}, so there is nothing to make steps of`);
     const flow = await createIn(tx, changes, "flow", details);
     for (const [index, step] of steps.entries()) await createIn(tx, changes, "flowStep", { ...step, flowId: flow.id, dataObjectId: object.id, position: index + 1 });

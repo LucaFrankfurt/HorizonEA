@@ -545,6 +545,7 @@ A named flow has a name people use, something that starts it, somebody who answe
 
 - What counts is the way of the data in this step. A call and its answer are two steps over the same interface.
 - Steps can happen at the same time.
+- **Make a flow from this** on the page of a data object creates a draft with one step for each connection. Put the steps in order and take out what does not belong there.
 - Protocol, servers and addresses stay with the interface. Change them there, and every flow is right.
 
 There is one flow for *As-Is* and *To-Be*. Steps that do not exist in the chosen state are named instead of drawn. For a planned change, add the step over the new interface at the place of the one it replaces, as *Invoice to payment* in the demo data does. When the initiative is [completed](#completing-an-initiative), the old step goes.
@@ -785,7 +786,7 @@ All endpoints accept and return JSON; a write needs `Content-Type: application/j
 | Application ↔ capability | `GET/POST /api/application-capabilities` · `…/:id` |
 | Run costs | `GET/POST /api/application-costs` · `…/:id` |
 | Data objects | `GET/POST /api/data-objects` · `…/:id` |
-| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) |
+| Data objects of interfaces | `GET/POST /api/interface-data-objects` · `…/:id` · `POST /api/data-objects/link` (creates data objects and links them, all or nothing) · `POST /api/data-objects/:id/flow` (makes a flow from the way of a data object) |
 | Flows | `GET/POST /api/flows` · `…/:id` · `POST …/:id/order` (puts all steps in order, all or nothing) |
 | Steps of flows | `GET/POST /api/flow-steps` · `…/:id` |
 | Analytics | `GET /api/dashboard` (KPIs, EOL list, risk radar) · `GET /api/health` (liveness + database status) · `GET /api/health?ready` (503 unless the database works) · `GET /api/impact` · `GET /api/search?q=` |

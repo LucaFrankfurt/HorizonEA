@@ -231,3 +231,21 @@ test("the pages of flows fit a phone", async ({ page, request }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), path).toBeLessThanOrEqual(0);
   }
 });
+
+test("the impact analysis names the flows that stop, and leads to them", async ({ page, request }) => {
+  await page.goto(`/applications/${(await rows(request, "applications")).find((a) => a.name === "Integration Hub (BizTalk)")!.id}`);
+  const stop = page.getByText("Flows that stop").locator("..");
+  await stop.getByRole("link", { name: "Goods to the customer" }).click();
+  await expect(page.getByRole("heading", { name: "Goods to the customer", level: 1 })).toBeVisible();
+});
+
+test("the ways of the data objects can be searched, and only what goes outside shown", async ({ page }) => {
+  await page.goto("/flows?view=ways&mode=as-is");
+  await expect(page.getByRole("link", { name: "Employee", exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Stock level", exact: true }).first()).toBeVisible();
+  await page.getByLabel(/Only what goes outside/).check();
+  await expect(page).toHaveURL(/outside=1/);
+  await expect(page.getByRole("link", { name: "Stock level", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Employee", exact: true }).first()).toBeVisible();
+  await expectAccessible(page);
+});
