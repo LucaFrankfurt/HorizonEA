@@ -291,7 +291,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Get interface",
       description:
-        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that the target runs in several places and nothing says which one answers, external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. linkId is what update_interface_data_object and delete_record need.",
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there or only in other environments; external = a SaaS. observed: seen = calls were recorded within 30 days, configured = only an address is set, not seen = the caller is watched but the call never showed up (a hint and no proof), not checked = nothing that could have seen it is connected. linkId is what update_interface_data_object and delete_record need.",
       inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
       annotations,
     },
