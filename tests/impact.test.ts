@@ -233,10 +233,11 @@ describe("impact analysis", () => {
     });
 
     it("stop for certain when one of their steps does, and those come first", () => {
-      let model = landscape([["Owner", "Reader", "Database Integration"], ["Reader", "Next", "Event Streaming"], ["Owner", "Other", "Event Streaming"]]);
+      let model = landscape([["Owner", "Reader", "Database Integration"], ["Reader", "Next", "Event Streaming"], ["Next", "Last", "Event Streaming"], ["Owner", "Other", "Event Streaming"]]);
       model = flow(model, "a-perhaps", ["Owner-Other"]);
       model = flow(model, "b-both", ["Owner-Other", "Reader-Next"]);
-      assert.deepEqual(stopped(model, app("Reader")), ["b-both 2 Reader-Next: Reader", "a-perhaps? 1 Owner-Other: Owner"]);
+      model = flow(model, "c-further", ["Owner", "Last"]);
+      assert.deepEqual(stopped(model, app("Reader")), ["b-both 2 Reader-Next: Reader", "c-further 2 Last: Last", "a-perhaps? 1 Owner-Other: Owner"], "a certain step counts for more than a nearer one");
     });
 
     it("stop with an asset or a technology, through the applications there", () => {
