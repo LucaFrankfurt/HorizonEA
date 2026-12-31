@@ -74,6 +74,9 @@ test("an interface to an application that is only planned does not count before 
   await expect(main.getByText("1 interface carries it")).toHaveCount(0);
   await page.goto("/data-objects?mode=as-is&q=e2e+plan");
   await expect(page.locator("tbody tr")).toHaveText([/^E2E plan.*00$/]);
+  await page.goto("/interfaces?mode=as-is&q=e2e+sync");
+  await expect(page.getByText("No interfaces match"), "the list behind the number follows the same rule").toBeVisible();
+  await page.goto("/data-objects?mode=as-is&q=e2e+plan");
   await page.getByRole("radio", { name: /To-Be/ }).click();
   await expect(page.locator("tbody tr")).toHaveText([/^E2E plan.*21$/]);
   await page.getByRole("radio", { name: /As-Is/ }).click();
