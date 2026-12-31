@@ -36,6 +36,8 @@ export interface FieldDef {
   suggestions?: string[];
   /** Allow an empty choice for selects. */
   allowEmpty?: boolean;
+  /** What the empty choice means, e.g. "As the asset". */
+  emptyLabel?: string;
   /** Only show this field when the predicate is true. */
   visible?: (values: Record<string, string>) => boolean;
 }
@@ -115,7 +117,7 @@ export function FormFields({
                 <Textarea {...common} rows={3} onChange={(e) => onChange(f.name, e.target.value)} />
               ) : f.type === "select" ? (
                 <NativeSelect {...common} onChange={(e) => onChange(f.name, e.target.value)}>
-                  {f.allowEmpty && <option value="">—</option>}
+                  {f.allowEmpty && <option value="">{f.emptyLabel ?? "—"}</option>}
                   {[...groupOptions(f.options ?? [])].map(([group, opts]) =>
                     group ? (
                       <optgroup key={group} label={group}>

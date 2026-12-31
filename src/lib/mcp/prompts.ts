@@ -2,7 +2,7 @@ import { completable, ProtocolError, ProtocolErrorCode, type GetPromptResult, ty
 import { z } from "zod";
 import type { Application } from "../db/schema";
 import { MIGRATION_STRATEGIES, STRATEGY_DESCRIPTIONS } from "../domain";
-import { errorText, loadContextModel, type McpContext } from "./context";
+import { errorText, loadContextDeployments, loadContextModel, type McpContext } from "./context";
 import { findRecord } from "./lookup";
 import { completeName, recordUri } from "./resources";
 import { applicationDetail } from "./views";
@@ -69,7 +69,7 @@ Answer with a table (what, date, affected applications, covered by, action), the
             role: "user",
             content: {
               type: "resource",
-              resource: { uri: recordUri("application", app.id), mimeType: "application/json", text: JSON.stringify(applicationDetail(m, app), null, 2) },
+              resource: { uri: recordUri("application", app.id), mimeType: "application/json", text: JSON.stringify(applicationDetail(m, app, await loadContextDeployments(ctx, m)), null, 2) },
             },
           },
           user(
@@ -78,7 +78,7 @@ Answer with a table (what, date, affected applications, covered by, action), the
 Recommend one of these strategies and justify it with facts from the record:
 ${MIGRATION_STRATEGIES.map((s) => `- ${s}: ${STRATEGY_DESCRIPTIONS[s]}`).join("\n")}
 
-Cover the risk findings, the technologies and assets that drive them, the interfaces that would be affected, and whether an existing initiative already addresses this. Close with the next three steps. State which information is missing for a confident decision. Do not change any data unless I ask for it.`,
+Cover the risk findings, the technologies and assets that drive them, the interfaces that would be affected and how confidential the data on them is, and whether an existing initiative already addresses this. Close with the next three steps. State which information is missing for a confident decision. Do not change any data unless I ask for it.`,
           ),
         ],
       };

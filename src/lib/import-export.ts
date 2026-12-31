@@ -6,6 +6,7 @@ import type { Principal } from "./auth/principal";
 import { recordName, withChanges, type Change, type RepositoryChange } from "./changes";
 import { parseCsv } from "./csv";
 import type { Database } from "./db/client";
+import { loadFoundIn } from "./data/flows";
 import { clearDatabase, lockCollections, readConsistently } from "./db/collections";
 import { hasUniqueKey, naturalKey, planImport, SERVER_FIELDS, type CollectionPlan, type ImportFile, type ImportPlan, type Row } from "./import-plan";
 
@@ -181,20 +182,23 @@ export async function importData(db: Database, file: ImportFile, options: Import
   if (replace && !total && !file.errors.length) throw new ApiError(422, "The import contains no records. Nothing was deleted");
 
   const needed = replace ? IMPORT_ORDER : IMPORT_ORDER.filter((key) => inFile.some((k) => k === key || REFERENCES[k]?.some((r) => r.target === key)));
-  const prepare = (stored: Partial<Record<ResourceKey, Row[]>>) => {
-    const plan = planImport(file, replace ? {} : stored, { restoreTimes: replace });
+  const prepare = async (tx: Database) => {
+    const stored = await loadAll(tx, needed);
+    const plan = planImport(file, replace ? {} : stored, { restoreTimes: replace, found: inFile.includes("applicationAsset") ? await loadFoundIn(tx) : () => null });
     const deletes = replace ? Object.values(stored).reduce((sum, rows) => sum + rows.length, 0) : 0;
     const report: ImportReport = { mode: options.mode, dryRun, applied: false, deletes, summary: plan.summary, errors: plan.errors, warnings: plan.warnings };
     if (!total && !file.errors.length) report.warnings.push({ resource: Object.keys(file.collections).map((key) => RESOURCES[key as ResourceKey].slug).join(", "), message: "The import contains no records" });
-    return { plan, report };
+    // Snapshots from before data objects existed, and files with interfaces only, would lose them without a word.
+    const flows = replace && inFile.includes("interface") && !inFile.includes("interfaceDataObject") ? stored.interfaceDataObject!.length : 0;
+    if (flows) report.warnings.push({ resource: RESOURCES.interfaceDataObject.slug, message: `The file does not say which data objects its interfaces carry. Importing it removes ${flows === 1 ? "the only link" : `all ${flows} links`} between interfaces and data objects` });
+    return { stored, plan, report };
   };
-  if (dryRun) return prepare(await loadConsistently(db, needed)).report;
+  if (dryRun) return (await readConsistently(db, prepare)).report;
 
   return withChanges(db, { ...by, source: by.source === "ui" ? "import" : by.source }, async (tx, changes) => {
     // What was validated is what gets written: nobody else changes the data in between.
     await lockCollections(tx, "EXCLUSIVE");
-    const stored = await loadAll(tx, needed);
-    const { plan, report } = prepare(stored);
+    const { stored, plan, report } = await prepare(tx);
     if (report.errors.length) return report;
     if (replace) {
       if (report.deletes && options.confirmDelete !== report.deletes) {

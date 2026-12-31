@@ -200,6 +200,9 @@ export interface PortfolioModel {
 export const isOperational = (app: Pick<Application, "lifecycleStatus">) =>
   app.lifecycleStatus === "Active" || app.lifecycleStatus === "Phase-Out";
 
+/** Whether a link to an asset counts today. A planned move does not, except for an application that is only planned itself. */
+export const isPlaceOfToday = (link: Pick<ApplicationAsset, "architectureState">, app: Pick<Application, "architectureState">) => link.architectureState !== "To-Be" || app.architectureState === "To-Be";
+
 const maxLevel = (findings: RiskFinding[]): RiskLevel =>
   findings.reduce<RiskLevel>((acc, f) => (SEVERITY_ORDER[f.severity] > SEVERITY_ORDER[acc] ? f.severity : acc), "none");
 
@@ -235,8 +238,10 @@ export function assessPortfolio(model: PortfolioModel, today: string): Map<strin
           findings.push({ ...f, kind: "technology", refId: tech.id, refName: techLabel(tech) });
         }
       }
-      for (const link of model.applicationAssets.filter((l) => l.applicationId === app.id)) {
-        const asset = assetById.get(link.assetId);
+      // An application can be on an asset in several environments.
+      const links = model.applicationAssets.filter((l) => l.applicationId === app.id && isPlaceOfToday(l, app));
+      for (const assetId of new Set(links.map((l) => l.assetId))) {
+        const asset = assetById.get(assetId);
         if (!asset) continue;
         for (const f of assetFindings.get(asset.id) ?? []) {
           findings.push({ ...f, kind: "asset", refId: asset.id, refName: asset.name });

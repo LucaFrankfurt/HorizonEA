@@ -12,6 +12,14 @@ export class ApiError extends Error {
   }
 }
 
+export const LINKED_THERE = "This application is already linked to this IT asset in this environment. Change that entry, or choose another environment";
+/** What a unique index means where its columns say nothing to people. */
+const TAKEN: Record<string, string> = {
+  application_assets_uq: LINKED_THERE,
+  application_assets_environment_uq: LINKED_THERE,
+  interface_data_objects_uq: "This interface already carries this data object. Change that entry instead, e.g. its direction",
+};
+
 /** Maps PostgreSQL constraint errors (also wrapped by drizzle) to API errors. */
 export function toApiError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
@@ -20,7 +28,7 @@ export function toApiError(error: unknown): ApiError {
   const detail = e?.detail ?? e?.cause?.detail;
   switch (code) {
     case "23505":
-      return new ApiError(409, `A record with the same unique key already exists${detail ? ` (${detail})` : ""}`);
+      return new ApiError(409, TAKEN[e?.constraint ?? e?.cause?.constraint ?? ""] ?? `A record with the same unique key already exists${detail ? ` (${detail})` : ""}`);
     case "23503":
       return new ApiError(422, `Referenced record does not exist or is still in use${detail ? ` (${detail})` : ""}`);
     case "23514":

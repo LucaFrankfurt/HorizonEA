@@ -26,6 +26,8 @@ const CREATE: Record<ResourceKey, string> = {
   capability: "Adds a business capability to the capability map.",
   applicationCapability: "Records that an application supports a business capability.",
   applicationCost: "Adds a yearly run cost line to an application.",
+  dataObject: "Adds a data object: business information such as Customer or Invoice, with its confidentiality.",
+  interfaceDataObject: "Records that an interface carries a data object, and which way it goes.",
 };
 
 /** How a record of the collection is addressed in update calls. */
@@ -42,6 +44,8 @@ const RECORD: Record<ResourceKey, string> = {
   capability: "Name or id of the capability to update",
   applicationCapability: "Id of the link, returned by get_application",
   applicationCost: "Id of the cost line, returned by get_application",
+  dataObject: "Name or id of the data object to update",
+  interfaceDataObject: "Id of the link, returned by get_interface",
 };
 
 // Built once: the schemas are the same for every request.
@@ -92,7 +96,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Delete record",
       description:
-        "Deletes one record permanently. Links, interfaces, initiative items and phases that belong to it are deleted with it. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
+        "Deletes one record permanently. Links, interfaces, initiative items and phases that belong to it are deleted with it, and so is what belongs to those, such as the links between an interface and its data objects. Without confirm=true nothing is deleted and the call only reports what would be; show that to the user before confirming. To retire a system, prefer updating its lifecycleStatus.",
       inputSchema: z.strictObject({
         collection: z.enum(SLUGS).describe("Collection the record belongs to"),
         record: z.string().min(1).describe("Name or id; links and initiative items need the id"),
@@ -104,7 +108,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
       const key = resourceBySlug(collection)!.key;
       const m = await model();
       const row = findRecord(m, key, record, { forWrite: true });
-      const { deleted, unlinked } = dependentsOf(m, key, String(row.id));
+      const { deleted, unlinked } = await dependentsOf(m, key, String(row.id));
       const describe = (groups: Partial<Record<ResourceKey, Row[]>>) =>
         Object.fromEntries(
           Object.entries(groups).map(([child, rows]) => [
@@ -128,7 +132,7 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
     {
       title: "Import records",
       description:
-        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
+        "Creates and updates many records in one all-or-nothing step. Rows match existing records by id, then by name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect, for an IT asset also the environment, where none means that of the asset; run costs: application, category and validFrom), so repeating an import changes nothing. Use the field names of the create tools; references accept names. Runs as a dry run unless dryRun=false, so validate first. Never deletes anything.",
       inputSchema: z.strictObject({
         data: z
           .strictObject(Object.fromEntries(SLUGS.map((slug) => [slug, z.array(z.record(z.string(), z.unknown())).optional()])))
@@ -154,7 +158,8 @@ export function registerWriteTools(server: McpServer, ctx: McpContext) {
 function describeRecord(m: LoadedModel, key: ResourceKey, row: Row) {
   if (row.name) return labelOf(key, row);
   const v = recordView(m, key, row);
-  const from = v.application ?? v.sourceApplication ?? v.sourceTechnology;
-  const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.targetApplication ?? v.targetTechnology;
-  return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}`;
+  const from = v.application ?? v.interface ?? v.sourceApplication ?? v.sourceTechnology;
+  const to = v.technology ?? v.asset ?? v.capability ?? v.category ?? v.dataObject ?? v.targetApplication ?? v.targetTechnology;
+  // An application can run on the same asset in several environments.
+  return `${v.initiative ? `${v.initiative}: ` : ""}${from ?? "none"} → ${to ?? "none"}${v.environment ? ` (${v.environment})` : ""}`;
 }

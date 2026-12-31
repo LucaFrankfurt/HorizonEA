@@ -1,8 +1,10 @@
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
+  CLASSIFICATION_DESCRIPTIONS,
   COST_CATEGORIES,
   CRITICALITIES,
+  DATA_CLASSIFICATIONS,
   ENVIRONMENTS,
   HOSTING_MODELS,
   INITIATIVE_STATUSES,
@@ -96,10 +98,40 @@ export function interfaceFields(apps: Option[], fixed?: { source?: boolean; targ
       : []),
     { name: "integrationPattern", label: "Integration pattern", type: "select", options: opts(INTEGRATION_PATTERNS) },
     { name: "protocol", label: "Protocol / technology", placeholder: "e.g. REST/HTTPS, Kafka, SFTP" },
+    {
+      name: "viaApplicationId",
+      label: "Passed on by",
+      type: "select",
+      options: apps,
+      full: true,
+      allowEmpty: true,
+      emptyLabel: "Nothing, they talk directly",
+      help: "Only if a message broker or an API gateway stands in between. Source and target stay the two real ends",
+    },
     { name: "direction", label: "Direction", type: "select", options: opts(INTERFACE_DIRECTIONS) },
     { name: "architectureState", label: "Architecture state", type: "select", options: opts(ARCHITECTURE_STATES) },
     { name: "dataFlow", label: "Data flow / business objects", full: true, placeholder: "e.g. Sales orders, invoices" },
     { name: "description", label: "Description", type: "textarea" },
+  ];
+}
+
+export const classificationField: FieldDef = {
+  name: "classification",
+  label: "Classification",
+  type: "select",
+  options: DATA_CLASSIFICATIONS.map((c) => ({ value: c, label: `${c} – ${CLASSIFICATION_DESCRIPTIONS[c]}` })),
+  full: true,
+};
+export const personalDataField: FieldDef = { name: "personalData", label: "Contains personal data", type: "checkbox", help: "Data about people, such as names, addresses or positions" };
+
+export function dataObjectFields(apps: Option[]): FieldDef[] {
+  return [
+    { name: "name", label: "Name", required: true, full: true, placeholder: "e.g. Customer", help: "Business information, not a table or a file" },
+    classificationField,
+    personalDataField,
+    { name: "leadingApplicationId", label: "Leading application", type: "select", options: apps, allowEmpty: true, help: "Holds the copy that counts when others differ" },
+    { name: "owner", label: "Owner", help: "Person or team that decides who may use it" },
+    { name: "description", label: "Description", type: "textarea", placeholder: "e.g. name, address and contact persons of a customer" },
   ];
 }
 
@@ -154,10 +186,30 @@ export function appTechFields(techs: Option[]): FieldDef[] {
   ];
 }
 
-export function appAssetFields(assets: Option[]): FieldDef[] {
+/** Where an application runs, from either side: pass the options of the side that can be chosen, or neither to edit an entry. */
+export function appAssetFields(entries: Option[], choose?: { assets?: Option[]; applications?: Option[] }): FieldDef[] {
   return [
-    { name: "assetId", label: "IT asset", type: "select", options: assets, required: true, full: true },
-    { name: "role", label: "Role", placeholder: "e.g. Application server", full: true },
+    ...(choose?.assets ? [{ name: "assetId", label: "IT asset", type: "select", options: choose.assets, required: true, full: true } as FieldDef] : []),
+    ...(choose?.applications ? [{ name: "applicationId", label: "Application", type: "select", options: choose.applications, required: true, full: true } as FieldDef] : []),
+    { name: "role", label: "Role", placeholder: "e.g. Application server", full: true, help: "What it does for the application. Write “Database” or “Storage” if it only keeps data" },
+    {
+      name: "environment",
+      label: "Environment",
+      type: "select",
+      options: opts(ENVIRONMENTS),
+      allowEmpty: true,
+      emptyLabel: "As the asset",
+      help: "Choose one if it differs, e.g. a staging copy on a production server",
+    },
+    {
+      name: "architectureState",
+      label: "Architecture state",
+      type: "select",
+      options: opts(ARCHITECTURE_STATES),
+      help: "For a planned move: As-Is for the old place, To-Be for the new one. Otherwise Both",
+    },
+    { name: "address", label: "Address", placeholder: "e.g. https://shop.example.com", help: "Under which others reach it there. Leave empty if Coolify is connected: its domains are found by themselves" },
+    { name: "entryApplicationId", label: "In front of it", type: "select", options: entries, allowEmpty: true, emptyLabel: "Nothing", help: "A CDN or gateway that all calls from outside pass first" },
   ];
 }
 

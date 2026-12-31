@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { nounOf } from "../api/nouns";
 import { ApiError, createIn, deleteIn, toApiError, updateIn } from "../api/records";
@@ -6,15 +6,16 @@ import type { Principal } from "../auth/principal";
 import { withChanges } from "../changes";
 import type { Database } from "../db/client";
 import { readConsistently } from "../db/collections";
-import { applications, assets, connectionItems, connectionLinks, connections, type Connection, type ConnectionItem } from "../db/schema";
-import type { Environment } from "../domain";
+import { applicationAssets, applications, assets, connectionFlows, connectionItems, connectionLinks, connections, type Connection, type ConnectionItem } from "../db/schema";
+import { environmentOf } from "../runtime";
 import { unseal } from "../secret-box";
 import { zodIssues } from "../validation";
+import { dropOldHosts, inParts, isExpected, storeFlows } from "./flow-store";
 import { planSync, publicPlan, type PlannedChange } from "./plan";
 import { readSource } from "./read";
 import { byId, getConnection, loadItems, notFound, type ConnectionDetails, type ConnectionView, type ItemView, type LoadedItem } from "./store";
 import { suggester } from "./suggest";
-import { collectionOf, DECISIONS, SOURCE_KINDS } from "./types";
+import { collectionOf, DECISIONS, recordCollectionOf, SOURCE_KINDS } from "./types";
 
 /**
  * The way from the source to the repository: read → decide → apply. Reading and
@@ -45,14 +46,15 @@ async function startRead(db: Database, where: SQL | undefined): Promise<Connecti
 }
 
 /** Asks the source. Its messages are stored and shown, so the token is taken out in case one contains it. */
-async function ask({ id, kind, url, token, repositories }: Connection, read: Reader) {
+async function ask({ id, kind, url, token, repositories, readAddresses }: Connection, read: Reader) {
   const secret = unseal(token, id);
   const clean = (text: string) => text.replaceAll(secret, "…").slice(0, 300);
   try {
-    const { items, problems } = await read(kind, { url, token: secret, repositories });
+    const { items, problems, ...calls } = await read(kind, { url, token: secret, repositories, ...(readAddresses && { readAddresses }) });
     const found = new Map(items.map((item) => [item.externalId, item]));
     return {
       found,
+      ...calls,
       problems: problems.map(({ externalId, message }) => {
         const name = found.get(externalId)?.name ?? (externalId.includes("/") ? externalId : ""); // a Coolify id says nothing to people
         return { externalId, message: clean(message.toLowerCase().includes(name.toLowerCase()) ? message : `${name}: ${message}`) };
@@ -67,7 +69,7 @@ async function finishRead(db: Database, connection: Connection, read: Reader) {
   const { id: connectionId } = connection;
   const thisRead = and(eq(connections.id, connectionId), eq(connections.lastStartedAt, connection.lastStartedAt!));
   try {
-    const { found, problems } = await ask(connection, read);
+    const { found, problems, ...calls } = await ask(connection, read);
     await db.transaction(async (tx) => {
       const [current] = await tx.select({ id: connections.id }).from(connections).where(thisRead).for("update");
       if (!current) throw new ApiError(409, "The connection was changed while it was being read. Read it again");
@@ -80,16 +82,18 @@ async function finishRead(db: Database, connection: Connection, read: Reader) {
       );
       if (!found.size && gone.length) throw new ApiError(502, "The source lists nothing at all any more, so everything was left as it is");
 
-      if (found.size) {
+      for (const items of inParts([...found.values()])) {
         await tx
           .insert(connectionItems)
-          .values([...found.values()].map(({ kind, externalId, name, ...snapshot }) => ({ connectionId, kind, externalId, name, snapshot })))
+          .values(items.map(({ kind, externalId, name, ...snapshot }) => ({ connectionId, kind, externalId, name, snapshot })))
           .onConflictDoUpdate({
             target: [connectionItems.connectionId, connectionItems.externalId],
             set: { kind: sql`excluded.kind`, name: sql`excluded.name`, snapshot: sql`excluded.snapshot`, missingSince: null },
           });
       }
-      if (gone.length) await tx.update(connectionItems).set({ missingSince: sql`now()` }).where(inArray(connectionItems.id, gone.map((item) => item.id)));
+      await storeFlows(tx, connectionId, calls);
+      for (const items of inParts(gone)) await tx.update(connectionItems).set({ missingSince: sql`now()` }).where(and(inArray(connectionItems.id, items.map((item) => item.id)), not(isExpected)));
+      await dropOldHosts(tx, connectionId, [...found.values()].flatMap(({ kind, externalId }) => (kind === "host" ? [externalId] : [])));
       await tx.update(connections).set({ lastReadAt: sql`now()`, problems: problems.map((p) => p.message) }).where(thisRead);
     });
   } catch (error) {
@@ -133,9 +137,14 @@ const itemView = (item: LoadedItem, suggestion: ItemView["suggestion"]): ItemVie
   operatingSystem: item.snapshot.operatingSystem ?? null,
   unresolved: item.snapshot.unresolved,
   decision: item.decision,
-  record: item.decision === "linked" ? { collection: collectionOf(item.kind), id: item.recordId!, name: item.recordName! } : null,
+  record: item.decision === "linked" ? { collection: recordCollectionOf(item), id: item.recordId!, name: item.recordName! } : null,
   suggestion,
   missingSince: item.missingSince,
+});
+
+const namedRecords = async (tx: Database) => ({
+  application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
+  asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),
 });
 
 /** What the last read found, what was decided about it, and what applying it would do. Servers come first. */
@@ -143,10 +152,8 @@ export const connectionDetails = (db: Database, id: string): Promise<ConnectionD
   readConsistently(db, async (tx) => {
     const connection = await getConnection(tx, id);
     const items = await loadItems(tx);
-    const suggest = suggester(items, {
-      application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
-      asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),
-    });
+    const places = await tx.select({ applicationId: applicationAssets.applicationId, address: applicationAssets.address }).from(applicationAssets);
+    const suggest = suggester(items, await namedRecords(tx), places);
     return {
       connection,
       items: items
@@ -178,24 +185,18 @@ const decisionsSchema = z
 
 export type ItemDecision = z.input<typeof decisionsSchema>[number];
 
-/** "Shop / staging" or "db-dev-1"; everything that does not say so is taken for production. */
-function environmentOf({ name, snapshot }: ConnectionItem): Environment {
-  const words = `${name} ${snapshot.facts.Project ?? ""}`.toLowerCase().split(/[^a-z]+/);
-  if (words.some((word) => ["dev", "development"].includes(word))) return "Dev";
-  return words.some((word) => ["staging", "stage", "test", "testing"].includes(word)) ? "Staging" : "Prod";
-}
+/** Facts that change too often for a description, that become a link, or that say more about the callers. */
+const PASSING = new Set(["Status", "Image", "Proxy", "Server", "Calls", "Calls to others", "Called by", "Used by", "Found in", "Note"]);
 
-/** Facts that change too often for a description, or that become a link. */
-const PASSING = new Set(["Status", "Image", "Proxy", "Server"]);
-
-/** The new record as the source describes it. */
+/** The new record as the source describes it. What others only call is a service of somebody else. */
 function recordFor(item: ConnectionItem, name: string, businessDomain: string | null | undefined, connection: Connection) {
-  const { Description: own, ...facts } = item.snapshot.facts;
+  const { Description: own, ...found } = item.snapshot.facts;
+  const facts = item.kind === "host" ? { Address: item.name, ...found } : found;
   const details = Object.entries(facts).filter(([fact]) => !PASSING.has(fact)).map(([fact, value]) => `${fact}: ${value}`);
   const description = [own, `Added by the connection "${connection.name}".`, details.join("; ")].filter(Boolean).join("\n").slice(0, 4000);
   return item.kind === "server"
     ? { name, assetType: "Server", environment: environmentOf(item), description }
-    : { name, businessDomain, description, hostingModel: "Cloud", lifecycleStatus: "Active", architectureState: "Both" };
+    : { name, businessDomain, description, hostingModel: item.kind === "host" ? "SaaS" : "Cloud", lifecycleStatus: "Active", architectureState: "Both" };
 }
 
 /** Stores a list of `ItemDecision`s, all of them or nothing. The links follow with the next `applyConnection`. */
@@ -205,7 +206,9 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
   await withChanges(db, by, async (tx, changes) => {
     const [connection] = await tx.select().from(connections).where(byId(id)).for("update");
     if (!connection) throw notFound();
-    const items = new Map((await loadItems(tx)).filter((item) => item.connectionId === connection.id).map((item) => [item.id, item]));
+    const all = new Map((await loadItems(tx)).filter((item) => item.connectionId === connection.id).map((item) => [item.id, item]));
+    /** Those the list has not named yet. */
+    const items = new Map(all);
     // All of them at once, or somebody with a long list would have to save it once for each.
     const overtaken = parsed.data.flatMap(({ itemId, previous }, index) => {
       const item = items.get(itemId);
@@ -216,21 +219,21 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
       const issues = Object.fromEntries(overtaken.map(({ index, now }) => [`${index}.previous`, `Someone else was faster, it is now ${now}`]));
       throw new ApiError(409, `Nothing was saved because of "${overtaken[0].name}"`, issues);
     }
-    const records = {
-      application: await tx.select({ id: applications.id, name: applications.name }).from(applications),
-      asset: await tx.select({ id: assets.id, name: assets.name }).from(assets),
-    };
+    const records = await namedRecords(tx);
     /** Several items may stand for the same new record. */
     const created = new Map<string, string>();
+    /** Items that stand for something else than before. */
+    const moved: string[] = [];
     for (const [index, { itemId, decision, recordId, create }] of parsed.data.entries()) {
       const item = items.get(itemId);
       const refuse = (field: string, message: string) => new ApiError(422, `Nothing was saved because of ${item ? `"${item.name}"` : "an unknown item"}`, { [`${index}.${field}`]: message });
       if (!item) throw refuse("itemId", "This connection has no such item, or the list names it twice");
       items.delete(itemId);
-      const collection = collectionOf(item.kind);
+      const isKnownAsset = item.kind === "host" && records.asset.some((record) => record.id === recordId);
+      const collection = isKnownAsset ? "asset" : collectionOf(item.kind);
       if (decision !== "linked" && (recordId || create)) throw refuse("decision", "Only a linked item has a record");
       if (decision === "linked" && !recordId === !create) throw refuse("recordId", "Name either an existing record or a new one");
-      if (recordId && !records[collection].some((record) => record.id === recordId)) throw refuse("recordId", `There is no ${nounOf(collection)} with this id`);
+      if (recordId && !records[collection].some((record) => record.id === recordId)) throw refuse("recordId", `There is no ${nounOf(collection)}${item.kind === "host" ? " and no IT asset" : ""} with this id`);
       if (create && collection === "application" && !create.businessDomain) throw refuse("create.businessDomain", "A new application needs a business domain");
       const name = create?.name.toLowerCase();
       if (records[collection].some((record) => record.name.toLowerCase() === name)) throw refuse("create.name", `There is already an ${nounOf(collection)} with this name. Link the item to it`);
@@ -238,11 +241,17 @@ export async function decide(db: Database, id: string, input: unknown, by: Princ
       const key = name && `${collection} ${name}`;
       let target = recordId ?? (key && created.get(key));
       if (create && key && !target) {
-        target = String((await createIn(tx, changes, collection, recordFor(item, create.name, create.businessDomain, connection))).id);
+        // What runs here says more about the record than an address that belongs to it as well.
+        const sharing = parsed.data.filter((other) => other.create?.name.toLowerCase() === name).flatMap((other) => all.get(other.itemId) ?? []);
+        const best = sharing.find((other) => other.kind !== "host" && collectionOf(other.kind) === collection) ?? item;
+        target = String((await createIn(tx, changes, collection, recordFor(best, create.name, create.businessDomain, connection))).id);
         created.set(key, target);
       }
-      await tx.update(connectionItems).set({ decision, recordId: target ?? null }).where(eq(connectionItems.id, itemId));
+      await tx.update(connectionItems).set({ decision, recordId: target ?? null, recordCollection: item.kind === "host" && target ? collection : null }).where(eq(connectionItems.id, itemId));
+      if (item.recordId && item.recordId !== target) moved.push(itemId);
     }
+    // Which calls are ignored was said about the records they were between.
+    if (moved.length) await tx.update(connectionFlows).set({ ignored: false }).where(or(inArray(connectionFlows.fromItemId, moved), inArray(connectionFlows.toItemId, moved)));
   });
   return connectionDetails(db, id);
 }

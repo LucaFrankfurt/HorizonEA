@@ -86,7 +86,7 @@ export default async function ConnectionsPage() {
     <>
       <PageHeader
         title="Settings"
-        description="Connections read what is really running or in use, and keep applications, technologies and end-of-life dates in step with it."
+        description="Connections read what is really running, in use or called, and keep applications, technologies and end-of-life dates in step with it."
         actions={connections.length > 0 && add}
       >
         <SettingsNav principal={viewer} active={PATH} />
@@ -104,7 +104,7 @@ export default async function ConnectionsPage() {
           {connections.length === 0 ? (
             <EmptyState
               title="No connections yet"
-              description="Coolify tells which applications, databases and servers are running, and in which version. GitHub tells which languages, frameworks and images your code uses. You decide what belongs to which application; end-of-life dates come along."
+              description="Coolify tells which applications, databases and servers are running, and in which version. GitHub tells which languages, frameworks and images your code uses. Grafana tells which applications really call each other, from their traces. You decide what belongs to which application; the rest follows from it."
               action={add ? <div className="flex flex-wrap justify-center gap-2">{add}</div> : canManage ? undefined : <p className="text-sm text-muted-foreground">Ask an admin to add one.</p>}
             />
           ) : (

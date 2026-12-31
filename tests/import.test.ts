@@ -245,8 +245,11 @@ describe("matching rows", () => {
   it("uses natural keys that agree with the unique indexes", () => {
     for (const { key, table, naturalKey } of Object.values(RESOURCES)) {
       const unique = getTableConfig(table).indexes.filter((index) => index.config.unique);
-      assert.equal(unique.length, hasUniqueKey(key) ? 1 : 0, key);
-      for (const index of unique) assert.deepEqual(index.config.columns.map((c) => (c as { name: string }).name), naturalKey.map((field) => table[field].name), key);
+      assert.equal(unique.length > 0, hasUniqueKey(key), key);
+      const columns = unique.map((index) => ({ names: index.config.columns.map((c) => (c as { name: string }).name), whole: !index.config.where }));
+      const names = naturalKey.map((field) => table[field].name);
+      // A key that may be empty in one column takes two partial indexes: with that column, and without it.
+      assert.deepEqual(columns.map((index) => index.names).sort((a, b) => b.length - a.length), !unique.length ? [] : columns.every((index) => index.whole) ? [names] : [names, names.slice(0, -1)], key);
     }
   });
 
@@ -312,6 +315,108 @@ describe("matching rows", () => {
     await db.insert(schema.applications).values([app("crm"), app("Crm")]);
     assert.deepEqual(problems(await importRecords({ applications: [app("CRM")] })), [[1, { name: "2 existing records have the same name; add the id of the one to change" }]]);
     assert.equal((await importRecords({ applications: [app("Crm", { owner: "Ann" })] })).summary.application!.updated, 1, "the same letter case decides");
+  });
+
+  describe("application-asset links and their environment", () => {
+    const links = async () => (await rowsOf("applicationAsset")).map((l) => [l.environment, l.role].join(" ")).sort();
+    const importLinks = (...rows: Json[]) => importRecords({ "application-assets": rows.map((row) => ({ application: "Shop", asset: "srv", ...row })) });
+    const store = async (...environments: (string | null)[]) => {
+      await importRecords({ applications: [app("Shop")], assets: [{ name: "srv", assetType: "Server" }] });
+      assert.equal((await importLinks(...environments.map((environment) => ({ environment, role: "old" })))).applied, true);
+    };
+
+    it("finds the only link when the file does not have the column", async () => {
+      await store("Prod");
+      const report = await importCsv("applicationAsset", "application,asset,role\nshop,SRV,new\n");
+      assert.deepEqual([report.summary.applicationAsset, await links()], [{ created: 0, updated: 1, unchanged: 0 }, ["Prod new"]], "the environment stays");
+      const exported = { ...(await exportSnapshot(db)).data["application-assets"][0], id: id(77) } as Json;
+      for (const field of ["environment", "address", "entryApplicationId", "architectureState"]) delete exported[field];
+      assert.deepEqual((await importRecords({ "application-assets": [exported] })).summary.applicationAsset, { created: 0, updated: 0, unchanged: 1 }, "an export of another instance from before there were environments");
+    });
+
+    it("takes the link without an environment when there are several", async () => {
+      await store("Staging", null);
+      await importLinks({ role: "new" });
+      assert.deepEqual(await links(), [" new", "Staging old"]);
+    });
+
+    it("asks when it could be several", async () => {
+      await store("Prod", "Staging");
+      assert.deepEqual(problems(await importLinks({ role: "new" })), [[1, { _: "2 existing records have the same application and asset; add the environment or the id of the one to change" }]]);
+      assert.equal((await importLinks({ role: "new", environment: "staging" })).applied, true);
+      assert.deepEqual(await links(), ["Prod old", "Staging new"]);
+    });
+
+    it("adds a link for an environment that the file names", async () => {
+      await store("Prod");
+      await importLinks({ environment: "Dev", role: "new" });
+      assert.deepEqual(await links(), ["Dev new", "Prod old"]);
+    });
+
+    it("takes no environment and that of the asset for the same", async () => {
+      await store("Prod", "Dev");
+      const csv = "application,asset,environment,role\nShop,srv,,as the asset\n";
+      assert.deepEqual([(await importCsv("applicationAsset", csv)).summary.applicationAsset, await links()], [{ created: 0, updated: 1, unchanged: 0 }, [" as the asset", "Dev old"]]);
+      assert.equal((await importCsv("applicationAsset", csv)).summary.applicationAsset!.unchanged, 1);
+      await importLinks({ environment: "prod", role: "named" });
+      assert.deepEqual(await links(), ["Dev old", "Prod named"]);
+      // What counts is the environment the asset has after the import.
+      await importRecords({ assets: [{ name: "srv", assetType: "Server", environment: "Staging" }], "application-assets": [{ application: "Shop", asset: "srv", environment: "", role: "staging" }] });
+      assert.deepEqual(await links(), [" staging", "Dev old", "Prod named"]);
+    });
+
+    it("moves no link next to another one for the same place", async () => {
+      await store("Dev", null);
+      const [dev] = (await rowsOf("applicationAsset")).filter((l) => l.environment);
+      assert.deepEqual(problems(await importRecords({ "application-assets": [{ id: dev.id, environment: "Prod" }] })), [[1, { _: "Another record with the same application, asset and environment already exists" }]]);
+      assert.equal((await importRecords({ "application-assets": [{ id: dev.id, environment: "Staging" }] })).applied, true);
+    });
+
+    it("moves no link next to one that the same file leaves where it is, in any order", async () => {
+      const taken = { _: "Same application, asset and environment as row 1" };
+      for (const reverse of [false, true]) {
+        await clearDatabase(db);
+        await store(null, "Staging");
+        const rows = (await rowsOf("applicationAsset")).sort((a, b) => Number(!!a.environment) - Number(!!b.environment)).map(({ id, environment, role }) => ({ id, environment, role }));
+        const send = (...changed: Json[]) => importRecords({ "application-assets": reverse ? changed.reverse() : changed });
+        assert.equal((await send(...rows)).summary.applicationAsset!.unchanged, 2);
+        assert.deepEqual(problems(await send(rows[0], { ...rows[1], environment: "Prod" })), [[2, taken]], "both have their id");
+        assert.deepEqual(problems(await send(rows[0], { id: id(78), application: "Shop", asset: "srv", environment: "Prod" })), [[2, taken]], "nor is one added there");
+        assert.deepEqual(problems(await send({ ...rows[0], environment: "Dev" }, { ...rows[1], environment: "Dev" })), [[2, taken]]);
+        assert.deepEqual(await links(), [" old", "Staging old"]);
+        assert.equal((await send({ ...rows[0], environment: "Staging" }, { ...rows[1], environment: "Prod" })).applied, true, "they can change places");
+      }
+    });
+
+    it("leaves the link of a connection alone, which stands for whatever was found", async () => {
+      await importRecords({ applications: [app("Shop")], assets: [{ name: "srv", assetType: "Server" }] });
+      await importLinks({ environment: null, role: "Runs here (staging)" });
+      assert.equal((await importLinks({ environment: "Prod", role: "entered" })).summary.applicationAsset!.created, 1);
+      assert.deepEqual(await links(), [" Runs here (staging)", "Prod entered"]);
+      assert.equal((await importLinks({ environment: null, role: "Runs here (staging)" }, { environment: "Prod" })).summary.applicationAsset!.unchanged, 2);
+      // Without its role the row means the environment of the asset, like the other one.
+      assert.deepEqual(problems(await importLinks({ environment: null }, { environment: "Prod" })), [[2, { _: "Same application, asset and environment as row 1" }]]);
+    });
+
+    it("restores two entries that a change of the asset has made one place", async () => {
+      await store(null, "Staging");
+      await importRecords({ assets: [{ name: "srv", assetType: "Server", environment: "Staging" }] });
+      const snapshot = await exportSnapshot(db);
+      assert.deepEqual([(await importRecords(snapshot)).summary.applicationAsset, (await importRecords(snapshot, "replace")).applied], [{ created: 0, updated: 0, unchanged: 2 }, true]);
+    });
+
+    it("does not let two rows stand for one link, in any order", async () => {
+      for (const reverse of [false, true]) {
+        await clearDatabase(db);
+        await store("Prod");
+        const rows = [{ environment: "Prod", role: "named" }, { role: "unnamed" }];
+        assert.deepEqual(problems(await importLinks(...(reverse ? rows.reverse() : rows))), [[2, { _: "Same application, asset and environment as row 1" }]], "both mean production");
+        assert.deepEqual(await links(), ["Prod old"]);
+      }
+      await clearDatabase(db);
+      await store("Prod");
+      assert.deepEqual(problems(await importLinks({}, {})), [[2, { _: "Same application, asset and environment as row 1" }]]);
+    });
   });
 
   it("repeats an import without changing or duplicating anything", async () => {
@@ -486,6 +591,25 @@ describe("snapshots", () => {
     await db.insert(schema.applications).values(app("Something else"));
     await importRecords(snapshot, "replace");
     assert.deepEqual(JSON.parse(JSON.stringify(await exportSnapshot(db))).data, snapshot.data, "also over other data");
+  });
+
+  it("says when a snapshot knows nothing about the data of its interfaces", async () => {
+    await clearDatabase(db);
+    const data = {
+      applications: [app("Shop"), app("Billing")],
+      interfaces: [{ name: "Invoices", sourceApplication: "Shop", targetApplication: "Billing" }],
+      "data-objects": [{ name: "Invoice" }],
+      "interface-data-objects": [{ interface: "Invoices", dataObject: "Invoice" }],
+    };
+    assert.deepEqual((await importRecords(data, "replace")).warnings, []);
+    assert.deepEqual((await importRecords(data, "replace")).warnings, [], "the links come along");
+    const { applications, interfaces } = data;
+    assert.deepEqual((await importRecords({ applications, interfaces })).warnings, [], "a merge keeps them");
+    assert.equal((await rowsOf("interfaceDataObject")).length, 1);
+    assert.deepEqual((await importRecords({ applications, interfaces }, "replace")).warnings, [
+      { resource: "interface-data-objects", message: "The file does not say which data objects its interfaces carry. Importing it removes the only link between interfaces and data objects" },
+    ]);
+    assert.deepEqual((await importRecords({ applications, interfaces }, "replace")).warnings, [], "nothing to lose any more");
   });
 
   it("refuses versions it does not know, and impossible times", async () => {

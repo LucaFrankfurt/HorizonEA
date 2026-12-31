@@ -16,12 +16,14 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { ConnectionKind, Decision, ItemKind, ItemSnapshot } from "../connections/types";
+import type { ConnectionKind, Decision, Evidence, ItemKind, ItemSnapshot } from "../connections/types";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
   COST_CATEGORIES,
   CRITICALITIES,
+  DATA_CLASSIFICATIONS,
+  DATA_DIRECTIONS,
   ENVIRONMENTS,
   HOSTING_MODELS,
   INITIATIVE_STATUSES,
@@ -59,6 +61,8 @@ export const itemKindEnum = pgEnum("item_kind", ITEM_KINDS);
 export const supportLevelEnum = pgEnum("support_level", SUPPORT_LEVELS);
 export const costCategoryEnum = pgEnum("cost_category", COST_CATEGORIES);
 export const roleEnum = pgEnum("role", ROLES);
+export const dataClassificationEnum = pgEnum("data_classification", DATA_CLASSIFICATIONS);
+export const dataDirectionEnum = pgEnum("data_direction", DATA_DIRECTIONS);
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -170,6 +174,8 @@ export const interfaces = pgTable(
     dataFlow: text("data_flow"),
     protocol: text("protocol"),
     integrationPattern: integrationPatternEnum("integration_pattern").notNull().default("Synchronous API"),
+    /** What passes the data on, e.g. a message broker or an API gateway. Source and target stay the two real ends. */
+    viaApplicationId: uuid("via_application_id").references(() => applications.id, { onDelete: "set null" }),
     direction: interfaceDirectionEnum("direction").notNull().default("Unidirectional"),
     architectureState: architectureStateEnum("architecture_state").notNull().default("Both"),
     description: text("description"),
@@ -201,6 +207,7 @@ export const applicationTechnologies = pgTable(
   ],
 );
 
+/** Where an application runs. What a connection finds out by itself does not have to be entered here. */
 export const applicationAssets = pgTable(
   "application_assets",
   {
@@ -212,12 +219,57 @@ export const applicationAssets = pgTable(
       .notNull()
       .references(() => assets.id, { onDelete: "cascade" }),
     role: text("role"),
+    /** Environment of the application there; null = that of the asset. */
+    environment: environmentEnum("environment"),
+    /** Address under which others reach it there, e.g. "https://shop.example.com" or "db.internal:5432". */
+    address: text("address"),
+    /** What stands in front of it, e.g. a CDN or an API gateway. */
+    entryApplicationId: uuid("entry_application_id").references(() => applications.id, { onDelete: "set null" }),
+    architectureState: architectureStateEnum("architecture_state").notNull().default("Both"),
     ...recordColumns,
   },
   (t) => [
-    uniqueIndex("application_assets_uq").on(t.applicationId, t.assetId),
+    // Two indexes, because PostgreSQL 14 takes every null for a different value. That null means the
+    // environment of the asset is checked by `settlePlace` and by the import.
+    uniqueIndex("application_assets_uq").on(t.applicationId, t.assetId).where(sql`${t.environment} is null`),
+    uniqueIndex("application_assets_environment_uq").on(t.applicationId, t.assetId, t.environment).where(sql`${t.environment} is not null`),
     index("application_assets_asset_idx").on(t.assetId),
   ],
+);
+
+/** Business information such as "Customer" or "Invoice", not a table or a file. */
+export const dataObjects = pgTable(
+  "data_objects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    description: text("description"),
+    classification: dataClassificationEnum("classification").notNull().default("Internal"),
+    personalData: boolean("personal_data").notNull().default(false),
+    /** Application that holds the leading copy. */
+    leadingApplicationId: uuid("leading_application_id").references(() => applications.id, { onDelete: "set null" }),
+    owner: text("owner"),
+    ...recordColumns,
+  },
+  (t) => [uniqueIndex("data_objects_name_uq").on(t.name)],
+);
+
+/** The logical data flow: which data object an interface carries, and which way. */
+export const interfaceDataObjects = pgTable(
+  "interface_data_objects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    interfaceId: uuid("interface_id")
+      .notNull()
+      .references(() => interfaces.id, { onDelete: "cascade" }),
+    dataObjectId: uuid("data_object_id")
+      .notNull()
+      .references(() => dataObjects.id, { onDelete: "cascade" }),
+    direction: dataDirectionEnum("direction").notNull().default("Source to target"),
+    notes: text("notes"),
+    ...recordColumns,
+  },
+  (t) => [uniqueIndex("interface_data_objects_uq").on(t.interfaceId, t.dataObjectId), index("interface_data_objects_object_idx").on(t.dataObjectId)],
 );
 
 // ---------------------------------------------------------------------------
@@ -480,6 +532,8 @@ export const connections = pgTable("connections", {
   url: text("url").notNull(),
   /** Encrypted with ENCRYPTION_KEY, see `secret-box.ts`. */
   token: text("token").notNull(),
+  /** Coolify only: also read host names from environment variables. Needs a token that may read secrets, so it is off by default. */
+  readAddresses: boolean("read_addresses").notNull().default(false),
   /** GitHub only: "owner/repo". */
   repositories: jsonb("repositories").$type<string[]>().notNull().default([]),
   /** Read once a day and apply what follows without asking. Only items somebody has linked are touched. */
@@ -515,11 +569,47 @@ export const connectionItems = pgTable(
     decision: text("decision").$type<Decision>().notNull().default("new"),
     /** The asset or application this item stands for, when linked. */
     recordId: uuid("record_id"),
+    /** Whether `recordId` is an asset or an application; null = as `collectionOf` says. Only a host can be either. */
+    recordCollection: text("record_collection").$type<"asset" | "application">(),
     /** Since when the source no longer lists it. */
     missingSince: timestamp("missing_since", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("connection_items_external_uq").on(t.connectionId, t.externalId), index("connection_items_record_idx").on(t.recordId)],
+);
+
+/**
+ * Calls a connection has seen or found configured: from an item that calls (an
+ * application, a service in the traces) to the item that stands for the host.
+ * Compared with the interfaces people have documented, see `../observed.ts`.
+ */
+export const connectionFlows = pgTable(
+  "connection_flows",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    connectionId: uuid("connection_id")
+      .notNull()
+      .references(() => connections.id, { onDelete: "cascade" }),
+    fromItemId: uuid("from_item_id")
+      .notNull()
+      .references(() => connectionItems.id, { onDelete: "cascade" }),
+    toItemId: uuid("to_item_id")
+      .notNull()
+      .references(() => connectionItems.id, { onDelete: "cascade" }),
+    evidence: text("evidence").$type<Evidence>().notNull(),
+    /** e.g. "https" or "postgresql"; null when the source does not say. */
+    protocol: text("protocol"),
+    /** Where it was found, e.g. the names of the environment variables. Never a value. */
+    detail: text("detail"),
+    /** Calls within the last 24 hours of the read; null for a configured address. */
+    calls: integer("calls"),
+    /** Somebody has decided that this needs no interface. */
+    ignored: boolean("ignored").notNull().default(false),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Last read that found it. */
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("connection_flows_uq").on(t.fromItemId, t.toItemId, t.evidence), index("connection_flows_connection_idx").on(t.connectionId)],
 );
 
 /** Links between records that a connection added, so that it removes only its own again. */
@@ -583,3 +673,6 @@ export type SavedView = typeof savedViews.$inferSelect;
 export type Connection = typeof connections.$inferSelect;
 export type ConnectionItem = typeof connectionItems.$inferSelect;
 export type ConnectionLink = typeof connectionLinks.$inferSelect;
+export type ConnectionFlow = typeof connectionFlows.$inferSelect;
+export type DataObject = typeof dataObjects.$inferSelect;
+export type InterfaceDataObject = typeof interfaceDataObjects.$inferSelect;

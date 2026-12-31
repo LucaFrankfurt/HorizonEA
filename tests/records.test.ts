@@ -10,7 +10,7 @@ delete process.env.DATABASE_URL;
 const { getDb } = await import("../src/lib/db/client");
 const { createRecord, deleteRecord, updateRecord } = await import("../src/lib/api/records");
 const { collectionHandlers, itemHandlers } = await import("../src/lib/api/crud");
-const { REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
+const { IMPORT_ORDER, REFERENCES, RESOURCES } = await import("../src/lib/api/resources");
 const schema = await import("../src/lib/db/schema");
 const { getTableConfig } = await import("drizzle-orm/pg-core");
 import type { Principal } from "../src/lib/auth/principal";
@@ -39,6 +39,13 @@ describe("record changes", () => {
       });
       const declared = (REFERENCES[resource.key] ?? []).map((r) => `${resource.table[r.field].name} → ${getTableConfig(RESOURCES[r.target].table).name}: ${r.onDelete}`);
       assert.deepEqual(declared.sort(), actual.sort(), key);
+    }
+  });
+
+  it("writes records after the ones they refer to, in an import and when they are restored", () => {
+    assert.deepEqual([...IMPORT_ORDER].sort(), Object.keys(RESOURCES).sort());
+    for (const key of IMPORT_ORDER) {
+      for (const { target } of REFERENCES[key] ?? []) assert.ok(target === key || IMPORT_ORDER.indexOf(target) < IMPORT_ORDER.indexOf(key), `${target} before ${key}`);
     }
   });
 
@@ -101,6 +108,49 @@ describe("record changes", () => {
     const entries = (await db.select().from(schema.auditLog)).length;
     await assert.rejects(createRecord(db, "application", { name: "WMS", businessDomain: "Logistics" }, ana));
     assert.equal((await db.select().from(schema.auditLog)).length, entries);
+  });
+
+  it("keeps one entry for an application on an asset in an environment, however it is written down", async () => {
+    const [app, other] = [await createRecord(db, "application", { name: "Shop", businessDomain: "Sales" }, ana), await createRecord(db, "application", { name: "Other", businessDomain: "Sales" }, ana)];
+    const [host, lab] = [await createRecord(db, "asset", { name: "host", assetType: "Server" }, ana), await createRecord(db, "asset", { name: "lab", assetType: "Server", environment: "Dev" }, ana)];
+    const link = async (more: object = {}) => String((await createRecord(db, "applicationAsset", { applicationId: app.id, assetId: host.id, ...more }, ana)).id);
+    const change = (id: string, more: object) => updateRecord(db, "applicationAsset", id, { ...more }, ana);
+    const stored = async () => (await db.select().from(schema.applicationAssets)).length;
+    const taken = { status: 409, message: /already linked to this IT asset in this environment/ };
+
+    const general = await link();
+    await assert.rejects(link({ environment: "Prod" }), taken, "the asset is in production");
+    const staging = await link({ environment: "Staging" });
+    await assert.rejects(change(staging, { environment: "Prod" }), taken);
+    assert.equal(await stored(), 2, "nothing is left of what was refused");
+    await change(general, { environment: "Prod" }); // the same place in other words
+    await assert.rejects(link(), taken);
+    await change(general, { environment: null });
+    // On another asset, or for another application, it is another place.
+    const dev = await link({ assetId: lab.id, environment: "Prod" });
+    await link({ applicationId: other.id });
+    await assert.rejects(change(dev, { assetId: host.id }), taken);
+
+    // The link of a connection stands for whatever was found, here a staging copy.
+    await deleteRecord(db, "applicationAsset", general, ana);
+    await deleteRecord(db, "applicationAsset", staging, ana);
+    const found = await link({ role: "Runs here (staging)" });
+    const prod = await link({ environment: "Prod" });
+    await assert.rejects(change(found, { role: "Web server" }), taken, "now it is about the environment of the asset");
+    await change(found, { role: "Web server", environment: "Staging" });
+
+    // A changed asset can bring two entries together. Both can be completed, moved apart or deleted.
+    await change(found, { environment: null, role: "Runs here" });
+    await updateRecord(db, "asset", String(host.id), { environment: "Dev" }, ana);
+    await change(found, { role: "Web server" });
+    await updateRecord(db, "asset", String(host.id), { environment: "Prod" }, ana);
+    for (const id of [found, prod]) await change(id, { address: "shop.example.com" });
+    await change(found, { environment: "Staging" });
+    await assert.rejects(change(found, { environment: null }), taken);
+
+    const twice = await Promise.allSettled([link({ assetId: lab.id }), link({ assetId: lab.id, environment: "Dev" })]);
+    assert.deepEqual(twice.map((r) => r.status).sort(), ["fulfilled", "rejected"], "two people at the same time");
+    for (const [key, { id }] of [["application", app], ["application", other], ["asset", host], ["asset", lab]] as const) await deleteRecord(db, key, String(id), ana);
   });
 
   it("accepts JSON only", async () => {

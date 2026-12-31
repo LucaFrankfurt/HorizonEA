@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
-  AddAssetLink,
   AddInterface,
   AddTechnologyLink,
   ApplicationHeaderActions,
@@ -22,17 +21,22 @@ import {
   StrategyBadge,
 } from "@/components/badges";
 import { EolPlanNote } from "@/components/eol-plan";
+import { RuntimeCard, type AssetFacts } from "@/components/deployments/runtime-card";
+import { RuntimeHint } from "@/components/deployments/runtime-hint";
 import { CapabilityCard } from "@/components/capabilities/capability-card";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { carriedObjects } from "@/lib/data-flows";
 import { formatDate, relativeFromToday } from "@/lib/dates";
+import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
-import { impactByLandscape } from "@/lib/impact";
+import { impactByLandscape, withFoundEnvironments } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
+import { runtimeOf } from "@/lib/runtime-view";
 
 type Props = { params: Promise<{ id: string }> };
 
@@ -61,21 +65,30 @@ export default async function ApplicationDetailPage({ params }: Props) {
   const risk = model.risks.get(app.id)!;
   const appsById = new Map(model.applications.map((a) => [a.id, a]));
   const techById = new Map(model.technologies.map((t) => [t.id, t]));
-  const assetById = new Map(model.assets.map((a) => [a.id, a]));
 
   const techLinks = model.applicationTechnologies
     .filter((l) => l.applicationId === app.id)
     .map((l) => ({ link: l, tech: techById.get(l.technologyId)! }))
     .sort((a, b) => a.tech.category.localeCompare(b.tech.category));
-  const assetLinks = model.applicationAssets
-    .filter((l) => l.applicationId === app.id)
-    .map((l) => ({ link: l, asset: assetById.get(l.assetId)! }));
+  const deployments = await loadDeployments(model);
+  const runtime = runtimeOf(model, deployments, app.id);
+  const usedAssets = new Set(runtime.flatMap((r) => r.places.map((place) => place.asset?.id)));
+  const assetFacts: AssetFacts = Object.fromEntries(
+    model.assets
+      .filter((asset) => usedAssets.has(asset.id))
+      .map(({ id, operatingSystemId, eolDate }) => {
+        const [platform, status] = [techById.get(operatingSystemId ?? ""), eolStatus(eolDate, today)];
+        const ends = status === "expired" ? "past EOL" : `EOL ${formatDate(eolDate)}`;
+        return [id, { platform: platform ? techLabel(platform) : null, eol: ["expired", "within6", "within12"].includes(status) ? { status, label: `Hardware ${ends}` } : null }];
+      }),
+  );
+  const carried = carriedObjects(model);
   const interfaces: InterfaceRow[] = model.interfaces
     .filter((i) => i.sourceApplicationId === app.id || i.targetApplicationId === app.id)
     .map((i) => {
       const outbound = i.sourceApplicationId === app.id;
       const partnerId = outbound ? i.targetApplicationId : i.sourceApplicationId;
-      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown" };
+      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown", viaName: appsById.get(i.viaApplicationId ?? "")?.name ?? null, objects: carried.get(i.id) ?? [] };
     });
   const initiativeById = new Map(model.initiatives.map((i) => [i.id, i]));
   const transformations = model.initiativeItems
@@ -84,8 +97,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
 
   const domains = [...new Set(model.applications.map((a) => a.businessDomain))].sort();
   const linkedTech = new Set(techLinks.map((t) => t.tech.id));
-  const linkedAssets = new Set(assetLinks.map((a) => a.asset.id));
   const appOpts = applicationOptions(model.applications);
+  const assetOpts = assetOptions(model.assets);
   const eol = app.plannedEolDate ? eolStatus(app.plannedEolDate, today) : null;
 
   return (
@@ -175,7 +188,20 @@ export default async function ApplicationDetailPage({ params }: Props) {
             </CardContent>
           </Card>
 
-          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(model, { type: "application", id: app.id })} />
+          {runtime.length > 0 ? (
+            <RuntimeCard
+              applicationId={app.id}
+              runtime={runtime}
+              links={model.applicationAssets.filter((l) => l.applicationId === app.id)}
+              facts={assetFacts}
+              assets={assetOpts}
+              applications={appOpts}
+            />
+          ) : (
+            <RuntimeHint applicationId={app.id} saas={app.hostingModel === "SaaS"} assets={assetOpts} applications={appOpts} />
+          )}
+
+          <ImpactCard noun="application" state={app.architectureState} impact={impactByLandscape(withFoundEnvironments(model, deployments), { type: "application", id: app.id })} />
         </div>
 
         <div className="flex flex-col gap-4">
@@ -210,45 +236,6 @@ export default async function ApplicationDetailPage({ params }: Props) {
                       <DeleteButton url={`/api/application-technologies/${link.id}`} name={`${techLabel(tech)} from ${app.name}`} compact />
                     </li>
                   ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex-row items-center justify-between">
-              <CardTitle>Deployments / hosting</CardTitle>
-              <AddAssetLink applicationId={app.id} assets={assetOptions(model.assets.filter((a) => !linkedAssets.has(a.id)))} />
-            </CardHeader>
-            <CardContent>
-              {assetLinks.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No IT assets recorded.</p>
-              ) : (
-                <ul className="flex flex-col divide-y">
-                  {assetLinks.map(({ link, asset }) => {
-                    const os = asset.operatingSystemId ? techById.get(asset.operatingSystemId) : undefined;
-                    const status = eolStatus(asset.eolDate, today);
-                    return (
-                      <li key={link.id} className="flex items-center gap-2 py-2">
-                        <div className="min-w-0 flex-1">
-                          <Link href={`/assets/${asset.id}`} className="text-sm font-medium hover:text-primary hover:underline">
-                            {asset.name}
-                          </Link>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {asset.assetType} · {asset.environment}
-                            {link.role ? ` · ${link.role}` : ""}
-                            {os ? ` · ${techLabel(os)}` : ""}
-                          </p>
-                          {(status === "expired" || status === "within6" || status === "within12") && (
-                            <div className="mt-1">
-                              <EolBadge status={status} label={`Hardware ${status === "expired" ? "past EOL" : `EOL ${formatDate(asset.eolDate)}`}`} />
-                            </div>
-                          )}
-                        </div>
-                        <DeleteButton url={`/api/application-assets/${link.id}`} name={`deployment on ${asset.name}`} compact />
-                      </li>
-                    );
-                  })}
                 </ul>
               )}
             </CardContent>

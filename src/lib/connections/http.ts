@@ -13,6 +13,16 @@ const MAX_MB = 25;
 
 const guard = addressGuard("CONNECTION_ALLOW_PRIVATE", "connections");
 
+/** The source has answered, but with another status than 200, or not with the data that was asked for. */
+export class SourceError extends ApiError {
+  constructor(
+    message: string,
+    public sourceStatus: number,
+  ) {
+    super(502, message);
+  }
+}
+
 /** When a used-up request limit ends, as GitHub and most others announce it. */
 function limitEnd(headers: http.IncomingHttpHeaders): Date | undefined {
   if (Number(headers["retry-after"]) > 0) return new Date(Date.now() + Number(headers["retry-after"]) * 1000);
@@ -50,7 +60,7 @@ export async function getText(address: string, headers: Record<string, string> =
           const status = response.statusCode ?? 0;
           if (status !== 200) {
             request.destroy();
-            return reject(new ApiError(502, statusProblem(status, response.headers, url)));
+            return reject(new SourceError(statusProblem(status, response.headers, url), status));
           }
           const chunks: Buffer[] = [];
           let size = 0;
@@ -77,7 +87,7 @@ export async function getJson(address: string, headers: Record<string, string> =
   try {
     return JSON.parse(text);
   } catch {
-    throw new ApiError(502, "The answer is not JSON. Check whether the address is right");
+    throw new SourceError("The answer is not JSON. Check whether the address is right", 200);
   }
 }
 

@@ -11,6 +11,7 @@ const schema = await import("../src/lib/db/schema");
 const { seedDatabase } = await import("../src/lib/db/seed");
 const { createRecord, updateRecord } = await import("../src/lib/api/records");
 const { SYSTEM } = await import("../src/lib/auth/principal");
+const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { planCompletion } = await import("../src/lib/completion");
 const { loadModelFrom } = await import("../src/lib/data/portfolio");
 const { visibleInMode } = await import("../src/lib/delta");
@@ -66,6 +67,30 @@ describe("completing an initiative", () => {
     assert.equal(new Set(entries.map((e) => e.changeId)).size, 1, "one entry in the history");
   });
 
+  it("records what dropped interfaces take along, so that each can be restored in full", async () => {
+    const { model, initiative, steps: before } = await load("Legacy CRM Replacement");
+    const dropped = before.flatMap((s) => (s.group === "Interfaces" && !s.changes[0].set ? [s.changes[0].recordId!] : []));
+    assert.ok(dropped.length > 1);
+    const contract = await make("dataObject", { name: "Contract", leadingApplicationId: (await app("Siebel CRM")).id });
+    const links = await Promise.all(dropped.map((interfaceId) => make("interfaceDataObject", { interfaceId, dataObjectId: contract })));
+    assert.equal((await complete(initiative.id, before.map((s) => s.id))).status, 409, "the preview did not say that this data object is affected");
+    const { steps } = await load("Legacy CRM Replacement");
+    /** Next to what the demo landscape says already. */
+    const carried = dropped.map((id) => 1 + model.interfaceDataObjects.filter((link) => link.interfaceId === id).length);
+    assert.ok(carried.some((count) => count > 1));
+    assert.equal((await complete(initiative.id, steps.map((s) => s.id))).status, 200);
+
+    const history = async (filter: [string, string][]) => (await listHistory(db, parseHistoryQuery(filter))).entries;
+    const [changed] = await history([["record", initiative.id], ["collection", "initiatives"], ["limit", "1"]]);
+    assert.equal(changed.linked, 0, "the links went with the interfaces, not with the initiative");
+    for (const [i, id] of dropped.entries()) {
+      const [entry] = await history([["record", id], ["collection", "interfaces"], ["action", "delete"]]);
+      const [link] = await history([["record", links[i]], ["collection", "interface-data-objects"], ["action", "delete"]]);
+      assert.deepEqual([entry.changeId, entry.linked, link.changeId, link.partOf?.name], [changed.changeId, carried[i], changed.changeId, entry.name]);
+      assert.deepEqual((await restoreRecord(db, entry.id, SYSTEM)).restored, { interfaces: 1, "interface-data-objects": carried[i] });
+    }
+  });
+
   it("applies only what was accepted", async () => {
     const { initiative, steps } = await load("Legacy CRM Replacement");
     const retire = steps.find((s) => s.id.startsWith("retire:"))!;
@@ -95,6 +120,7 @@ describe("completing an initiative", () => {
     for (const [applicationId, technologyId] of [[shop, v1], [shop, v2], [other, v1]]) await make("applicationTechnology", { applicationId, technologyId });
     const host = await make("asset", { name: "shared-host", assetType: "Server", operatingSystemId: v1 });
     for (const applicationId of [shop, other]) await make("applicationAsset", { applicationId, assetId: host });
+    await make("applicationAsset", { applicationId: other, assetId: host, environment: "Staging" });
     const id = await make("initiative", { name: "Shop upgrade", strategy: "Replatform" });
     await make("initiativeItem", { initiativeId: id, kind: "Application", sourceApplicationId: shop, targetApplicationId: shop });
     await make("initiativeItem", { initiativeId: id, kind: "Technology", sourceTechnologyId: v1, targetTechnologyId: v2 });
@@ -171,7 +197,7 @@ describe("completing an initiative", () => {
     assert.equal(steps.find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, undefined);
     assert.equal(planCompletion(await loadModelFrom(db), initiative.id).find((s) => s.id.startsWith(`retire:${siebel}`))!.caution, "Siebel CRM is also being changed by CRM archive");
     const cautious = planCompletion(await loadModelFrom(db), initiative.id).filter((s) => s.caution);
-    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "Interfaces", "Run costs"], "what depends on it is not ticked either");
+    assert.deepEqual([...new Set(cautious.map((s) => s.group))], ["Applications", "IT assets", "Interfaces", "Data objects", "Run costs"], "what depends on it is not ticked either");
   });
 
   it("changes nothing when the landscape has moved on or a step fails", async () => {

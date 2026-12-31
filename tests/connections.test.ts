@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
+import { NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
@@ -12,7 +13,7 @@ const KEY = "a long random text for the tests";
 const { getDb } = await import("../src/lib/db/client");
 const { clearDatabase } = await import("../src/lib/db/collections");
 const schema = await import("../src/lib/db/schema");
-const { createRecord, deleteRecord, listRecords, updateRecord } = await import("../src/lib/api/records");
+const { createRecord, deleteRecord, listRecords, toApiError, updateRecord } = await import("../src/lib/api/records");
 const { listHistory, parseHistoryQuery, restoreRecord } = await import("../src/lib/audit");
 const { exportSnapshot, importData, readCollections } = await import("../src/lib/import-export");
 const { withChanges } = await import("../src/lib/changes");
@@ -22,6 +23,10 @@ const { unseal } = await import("../src/lib/secret-box");
 const { createConnection, deleteConnection, getConnection, listConnections, updateConnection } = await import("../src/lib/connections/store");
 const { applyConnection, connectionDetails, decide, readConnection } = await import("../src/lib/connections/sync");
 const { syncDueConnections } = await import("../src/lib/connections/schedule");
+const { loadDeployments } = await import("../src/lib/data/flows");
+const { loadModelFrom } = await import("../src/lib/data/portfolio");
+const { assetDetail, assetSummary } = await import("../src/lib/mcp/views");
+const { GET: getImpact } = await import("../src/app/api/impact/route");
 const collection = await import("../src/app/api/connections/route");
 const single = await import("../src/app/api/connections/[id]/route");
 const itemsRoute = await import("../src/app/api/connections/[id]/items/route");
@@ -134,7 +139,7 @@ describe("connections", () => {
       });
       await assert.rejects(add({ token: undefined }), refused(422, /Required/, "token"));
       await assert.rejects(add({ token: "two words" }), refused(422, /no spaces/, "token"));
-      await assert.rejects(add({ kind: "gitlab" }), refused(422, /coolify or github/, "kind"));
+      await assert.rejects(add({ kind: "gitlab" }), refused(422, /coolify, github, grafana/, "kind"));
       for (const url of ["coolify.example.com", "ftp://example.com", "https://me:secret@example.com"]) await assert.rejects(add({ url }), refused(422, /address/, "url"));
       const id = await add();
       await assert.rejects(updateConnection(db, id, { kind: "github" }), refused(422, /Cannot be changed/));
@@ -624,6 +629,201 @@ describe("connections", () => {
       await read(id);
       assert.deepEqual(await apply(id), ["Shop no longer uses PostgreSQL 17"]);
       assert.deepEqual((await records("applicationTechnology")).map((l) => l.usage), ["Storefront, see the manual"]);
+    });
+
+    describe("links between applications and servers that somebody has entered", () => {
+      /** Shop and host are linked to what the source has; `links` are there already. */
+      const setUp = async (...links: Json[]) => {
+        const id = await add();
+        const [shop, host] = [await app("Shop"), await asset("host")];
+        for (const link of links) await createRecord(db, "applicationAsset", { applicationId: shop, assetId: host, ...link }, ana);
+        show(server("s", "host"), item("a", "shop", { runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        await linkTo(id, { a: shop, s: host });
+        return { id, shop, host };
+      };
+      const gone = async (id: string) => {
+        show(server("s", "host"), item("z", "z"));
+        await read(id);
+      };
+      const stored = async () => (await records("applicationAsset")).map(({ environment, address, role, revision }) => ({ environment, address, role, revision }));
+
+      it("count as existing, whatever environment or address they have", async () => {
+        const entered = [{ environment: "Staging", address: "https://shop.example.com" }, { environment: "Prod", role: "Web" }];
+        const { id } = await setUp(...entered);
+        const before = await stored();
+        assert.deepEqual([await apply(id), await stored()], [[], before], "none is added next to them");
+        await gone(id);
+        assert.deepEqual([await apply(id), await stored()], [[], before], "and none is removed or changed");
+      });
+
+      it("do not make the connection drop its own", async () => {
+        const { id, shop, host } = await setUp();
+        assert.deepEqual(await apply(id), ["Shop runs on host"]);
+        await createRecord(db, "applicationAsset", { applicationId: shop, assetId: host, environment: "Staging", address: "staging.example.com" }, ana);
+        assert.deepEqual([await apply(id), (await stored()).length], [[], 2]);
+        await gone(id);
+        assert.deepEqual([await apply(id), (await stored()).map((l) => l.environment)], [["Shop no longer runs on host"], ["Staging"]]);
+      });
+
+      it("become somebody's own when details are entered", async () => {
+        const { id } = await setUp();
+        await apply(id);
+        const [link] = await records("applicationAsset");
+        await updateRecord(db, "applicationAsset", link.id, { entryApplicationId: await app("Edge CDN") }, ana);
+        await gone(id);
+        assert.deepEqual([await apply(id), (await stored()).length], [[], 1]);
+      });
+
+      it("are pointed out when the planned place is in use already", async () => {
+        const { id } = await setUp({ architectureState: "To-Be" });
+        const { plan } = await connectionDetails(db, id);
+        assert.deepEqual([plan.changes, plan.notes.map((note) => note.text)], [[], ["Shop is recorded on host as planned (To-Be), but the source reports that it already runs there"]]);
+        await updateRecord(db, "applicationAsset", (await records("applicationAsset"))[0].id, { architectureState: "Both" }, ana);
+        assert.deepEqual((await connectionDetails(db, id)).plan.notes, []);
+      });
+
+      it("are not pointed out when only a staging copy runs at the planned place", async () => {
+        const { id, shop, host } = await setUp({ architectureState: "To-Be" });
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        assert.deepEqual((await connectionDetails(db, id)).plan, { changes: [], notes: [] });
+        const model = await loadModelFrom(db);
+        assert.deepEqual((await loadDeployments(model, db)).filter((d) => d.applicationId === shop && d.assetId === host).map((d) => [d.environment, d.state, d.found]), [["Staging", "Both", true], ["Prod", "To-Be", false]]);
+        await updateRecord(db, "applicationAsset", (await records("applicationAsset"))[0].id, { environment: "Staging" }, ana);
+        assert.equal((await connectionDetails(db, id)).plan.notes.length, 1, "the staging copy was planned, and it runs");
+      });
+
+      it("count as they run: before they are applied, and in the environment they were found in", async () => {
+        const { id, host } = await setUp();
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        const seen = async () => {
+          const model = await loadModelFrom(db);
+          const [record, deployments] = [model.assets.find((a) => a.id === host)!, await loadDeployments(model, db)];
+          const { applicationCount, applications } = assetDetail(model, record, deployments);
+          return [assetSummary(model, record, deployments).applicationCount, applicationCount, applications.map((a) => `${a.name} ${a.environment}`)];
+        };
+        assert.deepEqual(await seen(), [1, 1, ["Shop Staging"]], "nobody has applied it yet");
+        await apply(id);
+        assert.deepEqual([await seen(), (await stored()).map((l) => l.role)], [[1, 1, ["Shop Staging"]], ["Runs here (staging)"]]);
+        const impact = async () => ((await (await getImpact(new NextRequest(`http://localhost/api/impact?assetId=${host}`))).json()) as { affected: Json[] }).affected.map((a) => [a.name, a.certain]);
+        assert.deepEqual(await impact(), [["Shop", false]], "only the staging copy is lost, although the server is in production");
+        show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / production" }, runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        assert.deepEqual(await impact(), [["Shop", true]]);
+      });
+
+      describe("next to a staging copy that the connection has linked on a production server", () => {
+        const copy = async () => {
+          const { id, shop, host } = await setUp();
+          show(server("s", "host"), item("a", "shop", { facts: { Project: "Shop / staging" }, runsOn: ["s"] }), item("z", "z"));
+          await read(id);
+          await apply(id);
+          const [{ id: link }] = await records("applicationAsset");
+          return { id, link, place: { applicationId: shop, assetId: host } };
+        };
+        const enter = async (data: Json) => String((await createRecord(db, "applicationAsset", data, ana)).id);
+        /** Every place with its entries. */
+        const places = async () => {
+          const model = await loadModelFrom(db);
+          return (await loadDeployments(model, db)).map((d) => [d.environment, d.state, d.role, d.linkId, ...(d.furtherLinkIds ?? [])]).sort();
+        };
+        const lost = async (assetId: string, state: string) => ((await (await getImpact(new NextRequest(`http://localhost/api/impact?assetId=${assetId}&state=${state}`))).json()) as { affected: Json[] }).affected.map((a) => [a.name, a.certain]);
+        const taken = refused(409, /already linked to this IT asset in this environment/);
+
+        it("are a place of their own, whether they name the environment or leave it to the asset", async () => {
+          for (const environment of ["Prod", null]) {
+            await clearDatabase(db);
+            await db.delete(schema.connections);
+            const { link, place } = await copy();
+            const planned = await enter({ ...place, environment, architectureState: "To-Be", role: "Server" });
+            assert.deepEqual(await places(), [["Prod", "To-Be", "Server", planned], ["Staging", "Both", null, link]]);
+            assert.deepEqual([await lost(place.assetId, "As-Is"), await lost(place.assetId, "To-Be")], [[["Shop", false]], [["Shop", true]]], "only the staging copy runs there today");
+            await assert.rejects(enter({ ...place, environment }), taken);
+          }
+        });
+
+        it("are refused when nothing says any more that the entry is about the staging copy", async () => {
+          const { id, link, place } = await copy();
+          await deleteConnection(db, id);
+          assert.deepEqual(await places(), [["Prod", "Both", "Runs here (staging)", link]]);
+          await assert.rejects(enter(place), (error) => taken(toApiError(error)));
+        });
+
+        it("are refused for the staging copy, which has an entry already", async () => {
+          const { link, place } = await copy();
+          await assert.rejects(enter({ ...place, environment: "Staging" }), taken);
+          const lab = await enter({ ...place, environment: "Dev" });
+          await assert.rejects(updateRecord(db, "applicationAsset", lab, { environment: "Staging" }, ana), taken);
+          await updateRecord(db, "applicationAsset", lab, { environment: null }, ana);
+          assert.deepEqual(await places(), [["Prod", "Both", null, lab], ["Staging", "Both", null, link]]);
+        });
+
+        it("come back when they are restored", async () => {
+          const { id, link, place } = await copy();
+          await deleteRecord(db, "applicationAsset", link, ana);
+          const general = await enter(place);
+          await deleteRecord(db, "applicationAsset", general, ana);
+          await apply(id);
+          const { entries } = await listHistory(db, parseHistoryQuery([["record", general], ["action", "delete"]]));
+          await restoreRecord(db, entries[0].id, ana);
+          assert.deepEqual((await places()).map(([environment, , , linkId]) => [environment, linkId === general]), [["Prod", true], ["Staging", false]]);
+        });
+
+        it("leave it a staging copy when somebody changes the role", async () => {
+          const { link, place } = await copy();
+          await updateRecord(db, "applicationAsset", link, { address: "staging.example.com" }, ana);
+          assert.deepEqual((await stored()).map((l) => l.environment), [null], "nothing is stored as long as the connection knows it");
+          await updateRecord(db, "applicationAsset", link, { role: "Application server" }, ana);
+          assert.deepEqual([await places(), await lost(place.assetId, "As-Is")], [[["Staging", "Both", "Application server", link]], [["Shop", false]]]);
+        });
+
+        it("mean the asset when somebody says so", async () => {
+          const { link } = await copy();
+          await updateRecord(db, "applicationAsset", link, { role: "Application server", environment: null }, ana);
+          assert.deepEqual(await places(), [["Prod", "Both", "Application server", link], ["Staging", "Both", null, undefined]]);
+        });
+
+        it("leave it a staging copy when an import changes the role", async () => {
+          const { link, place } = await copy();
+          const importLinks = (...rows: Json[]) => importData(db, readCollections({ "application-assets": rows }), { mode: "merge" }, ana);
+          assert.equal((await importLinks({ ...place, id: link, environment: "", role: "Runs here (staging)" })).summary.applicationAsset!.unchanged, 1);
+          const prod = await enter({ ...place, environment: "Prod" });
+          assert.deepEqual((await importLinks({ ...place, id: link, environment: "", role: "Application server" })).errors, [], "it does not meet the entry for production");
+          assert.deepEqual(await places(), [["Prod", "Both", null, prod], ["Staging", "Both", "Application server", link]]);
+        });
+
+        it("become production when an import leaves the environment empty, however often", async () => {
+          const { link, place } = await copy();
+          for (const outcome of ["created", "unchanged"] as const) {
+            const { errors, summary } = await importData(db, readCollections({ "application-assets": [{ ...place, environment: "", role: "Application server", architectureState: "To-Be" }] }), { mode: "merge" }, ana);
+            assert.deepEqual([errors, summary.applicationAsset![outcome]], [[], 1]);
+            const [prod, staging] = await places();
+            assert.deepEqual([prod.slice(0, 3), staging], [["Prod", "To-Be", "Application server"], ["Staging", "Both", null, link]]);
+          }
+          // Without the column, the row means the one link there is.
+          await deleteRecord(db, "applicationAsset", (await places())[0][3] as string, ana);
+          await importData(db, readCollections({ "application-assets": [{ ...place, role: "Preview" }] }), { mode: "merge" }, ana);
+          assert.deepEqual(await places(), [["Staging", "Both", "Preview", link]]);
+        });
+
+        it("change its entry when an import names the staging copy", async () => {
+          const { link, place } = await copy();
+          await importData(db, readCollections({ "application-assets": [{ ...place, environment: "Staging", role: "Preview" }] }), { mode: "merge" }, ana);
+          assert.deepEqual(await places(), [["Staging", "Both", "Preview", link]]);
+        });
+      });
+
+      it("say when only a database runs there", async () => {
+        const id = await add();
+        const [shop, host] = [await app("Shop"), await asset("host")];
+        show(server("s", "host"), item("d", "shop-db", { kind: "database", facts: { Project: "Shop / production" }, runsOn: ["s"] }));
+        await read(id);
+        await linkTo(id, { d: shop, s: host });
+        await apply(id);
+        assert.deepEqual((await stored()).map((l) => l.role), ["Runs here as a database (production)"]);
+      });
     });
 
     it("keeps a link until the last item that justifies it is gone", async () => {

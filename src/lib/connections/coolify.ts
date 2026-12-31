@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ApiError } from "../api/errors";
+import { readAddresses } from "./coolify-addresses";
 import { getJson, inParallel } from "./http";
 import { imageComponent, osComponent } from "./images";
 import type { ReaderSettings, SourceItem, SourceSnapshot } from "./types";
@@ -22,7 +23,7 @@ const row = { uuid: z.string().min(1), name: z.string().trim().min(1).catch("Wit
 const rows = z.array(z.unknown());
 const list = z.union([rows, z.object({ data: rows }).transform(({ data }) => data)]);
 
-const serverRow = z.object({ ...row, is_reachable: z.boolean().optional().catch(undefined) });
+const serverRow = z.object({ ...row, is_reachable: z.boolean().optional().catch(undefined), settings: z.object({ wildcard_domain: text }).optional().catch(undefined) });
 const serverDetail = z.object({
   server_metadata: z.object({ os: text, arch: text, cpus: z.coerce.number().optional().catch(undefined), memory_bytes: z.coerce.number().optional().catch(undefined) }).optional().catch(undefined),
   detected_traefik_version: text,
@@ -108,7 +109,7 @@ function serverItem(base: string, server: z.infer<typeof serverRow>, detail: z.i
 const withoutDigest = (image: string) => image.replace(/@sha256.*$/, "");
 const known = <T>(values: (T | undefined)[]) => values.filter((value) => value !== undefined);
 
-export async function readCoolify({ url, token }: ReaderSettings): Promise<SourceSnapshot> {
+export async function readCoolify({ url, token, readAddresses: withAddresses }: ReaderSettings): Promise<SourceSnapshot> {
   const base = url.replace(/\/+$/, "").replace(/\/api(\/v1)?$/, "");
   const problems: SourceSnapshot["problems"] = [];
   const get = (path: string) => getJson(`${base}/api/v1${path}`, { Authorization: `Bearer ${token}` });
@@ -182,25 +183,26 @@ export async function readCoolify({ url, token }: ReaderSettings): Promise<Sourc
     };
   }
 
-  return {
-    items: [
-      ...serverItems.flat(),
-      ...applications.map((app) => {
-        const { build_pack: pack, git_repository: repository, git_branch: branch, docker_registry_image_name: image, docker_registry_image_tag: tag } = app;
-        // Other build packs name here where their own result is kept.
-        const images = pack === "dockerimage" && image ? [[image, tag].filter(Boolean).join(":")] : [];
-        const own = repository && pack !== "dockerimage" && repositoryName(repository) !== NO_REPOSITORY;
-        return item("application", app, images, {
-          Domains: domains(app.fqdn, ...composeDomains(app.docker_compose_domains)),
-          Repository: own ? `${repositoryName(repository)}${branch ? ` (${branch})` : ""}` : undefined,
-        });
-      }),
-      ...databases.map((database) => item("database", database, [database.image])),
-      ...services.map((service) => {
-        const parts = [...service.applications, ...service.databases];
-        return item("service", service, parts.map(({ image }) => image), { Domains: domains(...parts.map(({ fqdn }) => fqdn)), Type: service.service_type });
-      }),
-    ],
-    problems,
-  };
+  const resources = [
+    ...applications.map((app) => {
+      const { build_pack: pack, git_repository: repository, git_branch: branch, docker_registry_image_name: image, docker_registry_image_tag: tag } = app;
+      // Other build packs name here where their own result is kept.
+      const images = pack === "dockerimage" && image ? [[image, tag].filter(Boolean).join(":")] : [];
+      const own = repository && pack !== "dockerimage" && repositoryName(repository) !== NO_REPOSITORY;
+      return item("application", app, images, {
+        Domains: domains(app.fqdn, ...composeDomains(app.docker_compose_domains)),
+        Repository: own ? `${repositoryName(repository)}${branch ? ` (${branch})` : ""}` : undefined,
+      });
+    }),
+    ...databases.map((database) => item("database", database, [database.image])),
+    ...services.map((service) => {
+      const parts = [...service.applications, ...service.databases];
+      return item("service", service, parts.map(({ image }) => image), { Domains: domains(...parts.map(({ fqdn }) => fqdn)), Type: service.service_type });
+    }),
+  ];
+  const items = [...serverItems.flat(), ...resources];
+  if (!withAddresses) return { items, problems };
+  const wildcards = servers.flatMap(({ settings }) => domains(settings?.wildcard_domain) || []);
+  const { items: hosts, problems: more, ...calls } = await readAddresses(get, resources, wildcards);
+  return { items: [...items, ...hosts], problems: [...problems, ...more], ...calls };
 }

@@ -1,7 +1,7 @@
 import { costOverview } from "../costs";
 import { addMonths } from "../dates";
 import { bestPlan, planIndex, planText, worstPlan, type EolPlan } from "../eol-plan";
-import { eolStatus, highRiskDependencies, isOperational, techLabel, type RiskLevel } from "../risk";
+import { eolStatus, highRiskDependencies, isOperational, isPlaceOfToday, techLabel, type RiskLevel } from "../risk";
 import type { LoadedModel } from "./portfolio";
 
 export interface EolEntry {
@@ -26,7 +26,7 @@ export interface RadarEntry {
 
 /** Finds the operational applications that depend on an entry: directly, or for a technology also through their host. */
 export function usersOf(model: LoadedModel) {
-  const operational = new Set(model.applications.filter(isOperational).map((a) => a.id));
+  const operational = new Map(model.applications.filter(isOperational).map((a) => [a.id, a]));
   const technologies = new Map<string, Set<string>>();
   const assets = new Map<string, Set<string>>();
   const add = (map: Map<string, Set<string>>, key: string, appId: string) => {
@@ -37,6 +37,8 @@ export function usersOf(model: LoadedModel) {
   const assetById = new Map(model.assets.map((a) => [a.id, a]));
   for (const l of model.applicationTechnologies) add(technologies, l.technologyId, l.applicationId);
   for (const l of model.applicationAssets) {
+    const app = operational.get(l.applicationId);
+    if (!app || !isPlaceOfToday(l, app)) continue;
     add(assets, l.assetId, l.applicationId);
     const os = assetById.get(l.assetId)?.operatingSystemId;
     if (os) add(technologies, os, l.applicationId);

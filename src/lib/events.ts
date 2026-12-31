@@ -13,6 +13,8 @@ export interface RecordChange {
    */
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
+  /** Applications the change is about although the record does not name them: both ends of the interface whose data object was linked or unlinked. */
+  applicationIds?: string[];
 }
 
 /** `null` means the whole repository was replaced (demo data, clear, replace import), or that anything may have changed. */
@@ -65,7 +67,7 @@ export function emitDataChange(change: DataChange) {
 export async function announceDataChange(tx: Database, change: DataChange) {
   if (databaseKind() !== "postgres") return;
   const message = (content: DataChange) => JSON.stringify({ from: replica().id, change: content });
-  const full = message(change && change.map(({ key, id, before, after }) => ({ key, id, before: compact(key, before), after: compact(key, after) })));
+  const full = message(change && change.map(({ key, before, after, ...rest }) => ({ ...rest, key, before: compact(key, before), after: compact(key, after) })));
   const payload = Buffer.byteLength(full) <= MAX_PAYLOAD_BYTES ? full : message(null);
   await tx.execute(sql`select pg_notify(${CHANNEL}, ${payload})`);
 }

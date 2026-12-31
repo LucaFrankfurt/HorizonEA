@@ -110,6 +110,25 @@ describe("webhooks", () => {
     assert.ok((await deliveries(hook.id)).every((d) => d.deliveredAt && !d.nextAttemptAt && d.attempts === 1));
   });
 
+  it("tells of every level a deletion reaches, the cause first", async () => {
+    await add("/cmdb");
+    const [wms, erp] = [await app("WMS"), await app("ERP")];
+    const order = await createRecord(db, "dataObject", { name: "Order", leadingApplicationId: wms.id }, ana);
+    const orders = await createRecord(db, "interface", { name: "Orders", sourceApplicationId: erp.id, targetApplicationId: wms.id }, ana);
+    const link = await createRecord(db, "interfaceDataObject", { interfaceId: orders.id, dataObjectId: order.id }, ana);
+    await deleteRecord(db, "application", String(wms.id), ana);
+    await deliverDue(db);
+    const { text, total, changes } = received.at(-1)!.json;
+    assert.deepEqual([text, total], ['Ana deleted the application "WMS" and 3 linked records', 4]);
+    assert.deepEqual((changes as Record<string, unknown>[]).map((c) => [c.action, c.collection, c.id, c.cascaded]), [
+      ["delete", "applications", wms.id, false],
+      ["delete", "interfaces", orders.id, true],
+      ["delete", "interface-data-objects", link.id, true],
+      ["update", "data-objects", order.id, true],
+    ]);
+    assert.deepEqual((changes as Record<string, unknown>[])[3].fields, [{ field: "leadingApplicationId", from: wms.id, to: null }]);
+  });
+
   it("describes changes of the whole repository and of many records", async () => {
     await add("/chat");
     await withChanges(db, ana, async (_tx, changes) => changes.push({ action: "clear", key: null, counts: {} }));

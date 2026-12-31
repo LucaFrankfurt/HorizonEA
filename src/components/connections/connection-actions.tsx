@@ -16,10 +16,36 @@ import { KIND_LABELS } from "./labels";
 
 const PATH = "/settings/connections";
 
+const EXAMPLE_NAME: Record<ConnectionKind, string> = { coolify: "e.g. Production servers", github: "e.g. Product repositories", grafana: "e.g. Production traces" };
+
 const TOKEN_HELP: Record<ConnectionKind, string> = {
-  coolify: "In Coolify under Keys & Tokens → API tokens. The permission “read” is enough.",
+  coolify: "In Coolify under Keys & Tokens → API tokens. The permission “read” is enough, unless you also read addresses (see below).",
   github: "On GitHub under Settings → Developer settings → Fine-grained tokens. Give it access to these repositories with the permission “Contents: Read-only”.",
+  grafana: "In Grafana under Administration → Users and access → Service accounts: add an account with the role “Viewer”, then a token for it.",
 };
+
+/** Where the source is. For GitHub that is known, but not which of its repositories count. */
+function sourceFields(kind: ConnectionKind, stored: boolean, token: FieldDef): FieldDef[] {
+  if (kind === "github") {
+    return [
+      { name: "repositories", label: "Repositories", type: "textarea", required: true, placeholder: "acme/shop", help: "One per line, as owner/name." },
+      token,
+      { name: "url", label: "Address of the API", full: true, placeholder: "https://api.github.com", help: "Only for a GitHub Enterprise Server of your own. Leave blank for github.com." },
+    ];
+  }
+  const address: FieldDef = { name: "url", label: "Address", required: true, full: true, placeholder: `https://${kind}.example.com` };
+  if (kind === "grafana") return [{ ...address, help: "Grafana needs a data source of the type Tempo, to which your applications send their traces." }, token];
+  return [
+    address,
+    token,
+    {
+      name: "readAddresses",
+      label: "Also read addresses from environment variables",
+      type: "checkbox",
+      help: `Finds out which other systems your applications are really set up to call. It needs a token with the permission “read:sensitive”, which can also read passwords. HorizonEA keeps only scheme, host and port of an address. In Coolify you can limit a token to single projects.${stored ? " When you switch this off, the next read removes the addresses." : ""}`,
+    },
+  ];
+}
 
 function fields(kind: ConnectionKind, stored: boolean): FieldDef[] {
   const token: FieldDef = {
@@ -31,15 +57,11 @@ function fields(kind: ConnectionKind, stored: boolean): FieldDef[] {
     help: `${stored ? "Leave blank to keep the stored one. " : ""}${TOKEN_HELP[kind]}`,
   };
   return [
-    { name: "name", label: "Name", required: true, full: true, placeholder: kind === "coolify" ? "e.g. Production servers" : "e.g. Product repositories" },
-    ...(kind === "coolify"
-      ? [{ name: "url", label: "Address", required: true, full: true, placeholder: "https://coolify.example.com" }, token]
-      : [
-          { name: "repositories", label: "Repositories", type: "textarea", required: true, placeholder: "acme/shop", help: "One per line, as owner/name." } as FieldDef,
-          token,
-          { name: "url", label: "Address of the API", full: true, placeholder: "https://api.github.com", help: "Only for a GitHub Enterprise Server of your own. Leave blank for github.com." },
-        ]),
-    { name: "automatic", label: "Read every day and apply the changes", type: "checkbox", help: "Follows what you have decided. New items always wait for a decision." },
+    { name: "name", label: "Name", required: true, full: true, placeholder: EXAMPLE_NAME[kind] },
+    ...sourceFields(kind, stored, token),
+    kind === "grafana"
+      ? { name: "automatic", label: "Read every day", type: "checkbox", help: "Traces are read for the last 24 hours, so a daily read also catches rare calls. It never adds an interface by itself." }
+      : { name: "automatic", label: "Read every day and apply the changes", type: "checkbox", help: "Follows what you have decided. New items always wait for a decision." },
   ];
 }
 
@@ -84,7 +106,7 @@ export function ManageConnection({ connection }: { connection: ConnectionView })
         url={`/api/connections/${connection.id}`}
         name={connection.name}
         redirectTo={PATH}
-        consequence="Your decisions about its items are lost. The applications, IT assets and technologies stay, together with their links."
+        consequence="Your decisions about its items are lost. The applications, IT assets, technologies and interfaces stay, together with their links."
       />
     </>
   );

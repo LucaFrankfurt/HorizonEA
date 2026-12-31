@@ -2,10 +2,11 @@
 
 import { ArrowLeftRight, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { DeltaBadge, StateBadge } from "@/components/badges";
+import { DataObjectBadge, DeltaBadge, StateBadge } from "@/components/badges";
 import { DeleteButton } from "@/components/forms/delete-button";
 import type { Option } from "@/components/forms/entity-form";
 import { useViewMode } from "@/components/layout/view-mode";
+import type { CarriedObject } from "@/lib/data-flows";
 import { interfaceDelta, visibleInMode } from "@/lib/delta";
 import type { Interface } from "@/lib/db/schema";
 import { EditInterface } from "./application-actions";
@@ -13,7 +14,9 @@ import { EditInterface } from "./application-actions";
 export interface InterfaceRow extends Interface {
   partnerId: string;
   partnerName: string;
+  viaName: string | null;
   outbound: boolean;
+  objects: CarriedObject[];
 }
 
 export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; applications: Option[] }) {
@@ -48,15 +51,26 @@ export function InterfaceList({ rows, applications }: { rows: InterfaceRow[]; ap
                         </Link>
                       </span>
                       <span className="truncate text-xs text-muted-foreground">
-                        {r.name} · {r.integrationPattern}
+                        <Link href={`/interfaces/${r.id}`} className="text-foreground underline underline-offset-2 hover:text-primary">
+                          {r.name}
+                        </Link>{" "}
+                        · {r.integrationPattern}
                         {r.protocol ? ` · ${r.protocol}` : ""}
-                        {r.dataFlow ? ` · ${r.dataFlow}` : ""}
+                        {r.viaName ? ` · passed on by ${r.viaName}` : ""}
+                        {r.dataFlow && !r.objects.length ? ` · ${r.dataFlow}` : ""}
                       </span>
+                      {r.objects.length > 0 && (
+                        <span className="mt-1 flex flex-wrap gap-1">
+                          {r.objects.map((object) => (
+                            <DataObjectBadge key={object.linkId} object={object} />
+                          ))}
+                        </span>
+                      )}
                     </span>
                     {mode === "delta" ? <DeltaBadge status={interfaceDelta(r)} /> : <StateBadge value={r.architectureState} />}
                     <span className="flex">
                       <EditInterface iface={r} applications={applications} />
-                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} compact />
+                      <DeleteButton url={`/api/interfaces/${r.id}`} name={`interface "${r.name}"`} consequence="Its links to data objects are deleted as well. The data objects stay." compact />
                     </span>
                   </li>
                 ))}

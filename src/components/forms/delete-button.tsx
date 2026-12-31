@@ -18,9 +18,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { api } from "@/lib/client-api";
+import { isInHistory } from "@/lib/history-labels";
 
-/** Architecture records stay in the change history; accounts, tokens and webhooks do not. */
-const isRecord = (url: string) => /^\/api\/(applications|technologies|assets|interfaces|initiatives|capabilities|(application|initiative)-[a-z]+)\//.test(url);
 
 /** Confirmed DELETE against `url`; redirects to `redirectTo` or refreshes the current page. Hidden from people who may only read. */
 export function DeleteButton({
@@ -74,7 +73,7 @@ export function DeleteButton({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Delete {name}?</DialogTitle>
-          <DialogDescription>{isRecord(url) ? "You can restore it later under Settings → Change history." : "This cannot be undone."}</DialogDescription>
+          <DialogDescription>{isInHistory(url) ? "You can restore it later under Settings → Change history." : "This cannot be undone."}</DialogDescription>
         </DialogHeader>
         {consequence && (
           <DialogBody>

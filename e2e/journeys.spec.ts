@@ -70,11 +70,15 @@ test("the landscape map draws applications and filters them", async ({ page }) =
 test("a dry run names the wrong rows and writes nothing", async ({ page }) => {
   const before = (await (await page.request.get("/api/applications")).json()).length;
   await page.goto("/import-export");
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "applications.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from("name,businessDomain,criticality,goLiveDate\nE2E Import,Sales,Tier 1,2026-01-01\nBroken,,Tier 9,2026-02-31\n"),
-  });
+  // On a busy machine the file could be chosen before the page listens to it.
+  await expect(async () => {
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "applications.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("name,businessDomain,criticality,goLiveDate\nE2E Import,Sales,Tier 1,2026-01-01\nBroken,,Tier 9,2026-02-31\n"),
+    });
+    await expect(page.getByText("applications.csv")).toBeVisible({ timeout: 1000 });
+  }).toPass();
   await page.getByLabel("CSV collection").selectOption({ label: "Applications" });
   await page.getByRole("button", { name: /dry run/i }).click();
   await expect(page.getByText("This date does not exist")).toBeVisible();

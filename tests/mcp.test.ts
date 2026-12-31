@@ -75,10 +75,10 @@ describe("MCP server", () => {
         assert.equal(c.getNegotiatedProtocolVersion(), mode === "auto" ? "2026-07-28" : "2025-11-25");
         assert.match(c.getInstructions() ?? "", /get_portfolio_summary/);
         assert.equal(c.getServerCapabilities()?.resources?.listChanged, mode === "auto", "2025-era HTTP has no channel for it");
-        assert.equal((await c.listTools()).tools.length, 46);
+        assert.equal((await c.listTools()).tools.length, 54);
         assert.equal((await c.listPrompts()).prompts.length, 4);
         assert.equal((await c.listResourceTemplates()).resourceTemplates.length, 5);
-        assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 30);
+        assert.equal((await call(c, "get_portfolio_summary")).kpis.totalApplications, 31);
         await c.close();
       });
     }
@@ -118,9 +118,9 @@ describe("MCP server", () => {
   describe("read tools", () => {
     it("filters and pages lists", async () => {
       const first = await call(client, "list_applications", { limit: 10 });
-      assert.deepEqual([first.total, first.returned, first.nextOffset], [30, 10, 10]);
-      const last = await call(client, "list_applications", { limit: 10, offset: 20 });
-      assert.deepEqual([last.returned, last.nextOffset], [10, null]);
+      assert.deepEqual([first.total, first.returned, first.nextOffset], [31, 10, 10]);
+      const last = await call(client, "list_applications", { limit: 10, offset: 30 });
+      assert.deepEqual([last.returned, last.nextOffset], [1, null]);
       const risky = await call(client, "list_applications", { minRiskLevel: "critical", sortBy: "risk", limit: 200 });
       assert.ok(risky.total > 0 && risky.items.every((a: Json) => a.riskLevel === "critical"));
       assert.deepEqual(risky.items.map((a: { riskScore: number }) => a.riskScore), risky.items.map((a: { riskScore: number }) => a.riskScore).sort((a: number, b: number) => b - a));
@@ -133,6 +133,42 @@ describe("MCP server", () => {
       assert.deepEqual(await call(client, "get_application", { application: app.id }), app);
       const tech = await call(client, "get_technology", { technology: app.technologies[0].name });
       assert.ok(tech.applications.some((a: Json) => a.id === app.id && a.linkId === app.technologies[0].linkId));
+    });
+
+    it("says where an application runs and where the other end of its interfaces is", async () => {
+      const db = await getDb();
+      const make = async (key: "application" | "asset" | "interface" | "applicationAsset", data: Json) => String((await createRecord(db, key, data, SYSTEM)).id);
+      const [shop, billing, cdn, broker] = await Promise.all(["Place Shop", "Place Billing", "Place CDN", "Place Broker"].map((name) => make("application", { name, businessDomain: "Test" })));
+      const [web, data] = [await make("asset", { name: "place-web", assetType: "Server", location: "Falkenstein" }), await make("asset", { name: "place-data", assetType: "Server" })];
+      const linkId = await make("applicationAsset", { applicationId: shop, assetId: web, address: "https://shop.example.com", entryApplicationId: cdn, role: "Application server" });
+      await make("applicationAsset", { applicationId: shop, assetId: web, environment: "Staging" });
+      await make("applicationAsset", { applicationId: billing, assetId: data, architectureState: "As-Is", address: "billing.internal:8080" });
+      await make("interface", { name: "Place flow", sourceApplicationId: shop, targetApplicationId: billing, viaApplicationId: broker });
+      const app = await call(client, "get_application", { application: "Place Shop" });
+      assert.deepEqual(app.assets, [
+        { linkId, id: web, name: "place-web", assetType: "Server", location: "Falkenstein", eolDate: null, environment: "Prod", role: "Application server", addresses: ["https://shop.example.com"], proxy: null, entryApplication: "Place CDN", architectureState: "Both", source: "entered" },
+        { ...app.assets[1], environment: "Staging", role: null, addresses: [], entryApplication: null },
+      ]);
+      assert.equal(app.interfaces[0].viaApplication, "Place Broker");
+      assert.deepEqual(app.interfaces[0].partnerRunsOn, [{ environment: "Prod", asset: "place-data", addresses: ["billing.internal:8080"], architectureState: "As-Is" }]);
+      const host = await call(client, "get_asset", { asset: "place-web" });
+      assert.deepEqual([host.applicationCount, host.applications.map((a: Json) => [a.name, a.environment, a.addresses])], [1, [["Place Shop", "Prod", ["https://shop.example.com"]], ["Place Shop", "Staging", []]]], "one application in two environments");
+      assert.equal((await call(client, "list_assets", { query: "place-web" })).items[0].applicationCount, 1);
+      // A platform is one reason, in however many environments the application runs on it.
+      await call(client, "create_technology", { name: "Place OS", category: "Operating System" });
+      await call(client, "update_asset", { record: "place-web", operatingSystem: "Place OS" });
+      assert.deepEqual((await call(client, "get_technology", { technology: "Place OS" })).applications.map((a: Json) => [a.name, a.usage]), [["Place Shop", ["platform of place-web"]]]);
+      await call(client, "delete_record", { collection: "technologies", record: "Place OS", confirm: true });
+      // The same place once more is refused; a changed asset can still make two of them, and then both are named.
+      await assert.rejects(call(client, "create_application_asset", { application: "Place Shop", asset: "place-web", environment: "Prod" }), /already linked to this IT asset in this environment/);
+      await call(client, "update_asset", { record: "place-web", environment: "Staging" });
+      const [both, ...others] = (await call(client, "get_application", { application: "Place Shop" })).assets;
+      assert.deepEqual([both.environment, both.linkId, both.furtherLinkIds, others.length], ["Staging", app.assets[1].linkId, [linkId], 0]);
+      await call(client, "update_asset", { record: "place-web", environment: "Prod" });
+      const { items } = await call(client, "analyze_impact", { application: "Place CDN" });
+      assert.deepEqual(items.map((a: Json) => [a.name, a.certain, (a.path as Json[])[0].via]), [["Place Shop", true, "entry"]]);
+      for (const id of [shop, billing, cdn, broker]) await call(client, "delete_record", { collection: "applications", record: id, confirm: true });
+      for (const id of [web, data]) await call(client, "delete_record", { collection: "assets", record: id, confirm: true });
     });
 
     it("analyses the impact of an application, asset or technology by name", async () => {
@@ -161,7 +197,7 @@ describe("MCP server", () => {
       assert.equal(risk.total, risk.levels.critical + risk.levels.high);
       const delta = await call(client, "compare_states");
       const { applications } = delta;
-      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 29);
+      assert.equal(applications.new.length + applications.removed.length + applications.modified.length + applications.unchangedCount, 30);
       assert.ok(!applications.removed.some((app: { name: string }) => app.name === "Legacy Intranet"), "retired applications are gone already");
     });
   });
@@ -281,6 +317,38 @@ describe("MCP server", () => {
       assert.equal((await listRecords(await getDb(), "interface", [["q", "Prices"]])).length, 0, "the cascade ran as announced");
     });
 
+    it("names everything a delete takes along, over all levels", async () => {
+      const remove = (collection: string, record: string, confirm = true) => call(client, "delete_record", { collection, record, confirm });
+      for (const name of ["Shop", "Billing", "Broker"]) await call(client, "create_application", { name, businessDomain: "Test" });
+      const links = async () => (await listRecords(await getDb(), "interfaceDataObject")).length;
+      const before = await links();
+      await call(client, "create_data_object", { name: "Price list", leadingApplication: "Billing" });
+      await call(client, "create_interface", { name: "Invoicing", sourceApplication: "Shop", targetApplication: "Billing", viaApplication: "Broker" });
+      await call(client, "create_interface_data_object", { interface: "Invoicing", dataObject: "Price list", direction: "Target to source" });
+
+      const preview = await remove("applications", "Billing", false);
+      assert.deepEqual(preview.alsoDeleted, { interfaces: { count: 1, records: ["Invoicing"] }, "interface-data-objects": { count: 1, records: ["Invoicing → Price list"] } });
+      assert.deepEqual(preview.unlinked, { "data-objects": { count: 1, records: ["Price list"] } });
+      const broker = await remove("applications", "Broker", false);
+      assert.deepEqual([broker.alsoDeleted, broker.unlinked], [{}, { interfaces: { count: 1, records: ["Invoicing"] } }]);
+
+      const done = await remove("applications", "Billing");
+      assert.deepEqual([done.alsoDeleted, done.unlinked], [preview.alsoDeleted, preview.unlinked], "what happens is what was announced");
+      assert.equal(await links(), before);
+      for (const name of ["Shop", "Broker"]) await remove("applications", name);
+      await remove("data-objects", "Price list");
+
+      // The same application twice on one asset: only the environment tells the two places apart.
+      await call(client, "create_application", { name: "Shop", businessDomain: "Test" });
+      await call(client, "create_asset", { name: "shared-host", assetType: "Server" });
+      const [{ created: place }] = [await call(client, "create_application_asset", { application: "Shop", asset: "shared-host" }), await call(client, "create_application_asset", { application: "Shop", asset: "shared-host", environment: "Staging" })];
+      const places = (await remove("assets", "shared-host", false)).alsoDeleted["application-assets"];
+      assert.deepEqual([places.count, places.records.sort()], [2, ["Shop → shared-host", "Shop → shared-host (Staging)"]]);
+      assert.equal((await remove("application-assets", place.id, false)).record.name, "Shop → shared-host");
+      await remove("applications", "Shop");
+      await remove("assets", "shared-host");
+    });
+
     it("applies the same validation as the REST API", async () => {
       await assert.rejects(call(client, "create_application", { name: "SAP ECC 6.0", businessDomain: "Finance" }), /already exists/);
       await assert.rejects(call(client, "create_application", { name: "X" }), /businessDomain/);
@@ -376,6 +444,47 @@ describe("MCP server", () => {
       assert.deepEqual([(await call(client, "apply_connection", { connection: "Main Coolify", dryRun: false })).applied], [false]);
     });
 
+    it("compares calls with interfaces, and lets people decide", async () => {
+      const db = await getDb();
+      const { id: traces } = await createConnection(db, { kind: "grafana", name: "Traces", url: "http://127.0.0.1:9", token: TOKEN });
+      const base = { facts: {}, technologies: [], unresolved: [], runsOn: [] };
+      const hosts = ["crm.example.com", "db.example.org", "new.example.org"];
+      await readConnection(db, traces, async () => ({
+        items: [...["price-engine", "archive-job"].map((name) => ({ ...base, kind: "telemetry" as const, externalId: `service:${name}`, name })), ...hosts.map((name) => ({ ...base, kind: "host" as const, externalId: `host:${name}`, name }))],
+        flows: [...hosts.map((name, i) => ["price-engine", name, 10 * (i + 1)] as const), ["archive-job", "db.example.org", 1] as const].map(([from, to, calls]) => ({ from: `service:${from}`, to: `host:${to}`, evidence: "traces" as const, calls })),
+        problems: [],
+      }));
+      await createRecord(db, "application", { name: "Price Archive", businessDomain: "Finance" }, SYSTEM);
+      await createRecord(db, "asset", { name: "Price Archive", assetType: "Cloud Account" }, SYSTEM);
+      await createRecord(db, "asset", { name: "Archive database", assetType: "Cloud Account" }, SYSTEM);
+      const decide = (decisions: Json[]) => call(client, "decide_connection_items", { connection: "Traces", decisions });
+      await assert.rejects(decide([{ item: "crm.example.com", decision: "linked", record: "price archive" }]), /name of an application and of an IT asset\. Use the id/);
+      await assert.rejects(decide([{ item: "crm.example.com", decision: "linked", record: "Nobody" }]), /No application found/);
+      await decide([{ item: "price-engine", decision: "linked", record: "Price Engine" }, { item: "db.example.org", decision: "linked", record: "archive database" }, { item: "crm.example.com", decision: "linked", create: { name: "Price CRM", businessDomain: "Finance" } }]);
+
+      const found = await call(client, "compare_data_flows", { limit: 1 });
+      assert.deepEqual([found.undocumented.total, found.undocumented.returned, found.undocumented.nextOffset], [2, 1, 1]);
+      const { undocumented, unknown, unknownCallers, interfaces } = await call(client, "compare_data_flows");
+      assert.deepEqual(undocumented.items.map((c: Json) => [c.from, c.to, c.toIs, c.callsWithin24Hours, c.evidence]), [
+        ["Price Engine", "Archive database", "IT asset", 20, ["traces: price-engine calls db.example.org"]],
+        ["Price Engine", "Price CRM", "application", 10, ["traces: price-engine calls crm.example.com"]],
+      ]);
+      assert.deepEqual(unknown.items.map((u: Json) => [u.address, u.calledBy, u.connection]), [["new.example.org", ["Price Engine"], "Traces"]]);
+      assert.deepEqual(unknownCallers.items.map((u: Json) => [u.name, u.connection]), [["archive-job", "Traces"]]);
+      assert.equal(interfaces.seen, 0);
+      const [toDatabase, toCrm] = undocumented.items.map((c: Json) => c.flowId);
+      await assert.rejects(call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: crypto.randomUUID(), decision: "add" }] }), /There is no such call/);
+      const decided = await call(client, "decide_data_flows", { decisions: [{ flowId: toDatabase, decision: "ignore" }, { flowId: toCrm, decision: "add", protocol: "REST" }] });
+      assert.deepEqual([decided.decided, decided.added.map((a: Json) => a.name), decided.undocumented, decided.ignored], [2, ["Price Engine to Price CRM"], 0, 1]);
+      for (const { connection, itemId } of [...unknown.items, ...unknownCallers.items]) await call(client, "decide_connection_items", { connection, decisions: [{ item: itemId, decision: "ignored" }] });
+      const now = await call(client, "compare_data_flows");
+      assert.deepEqual([now.unknown.total, now.unknownCallers.total], [0, 0]);
+      assert.deepEqual([now.interfaces.seen, now.ignored.items[0].flowId], [1, toDatabase]);
+      await call(client, "create_interface", { name: "Prices", sourceApplication: "Price Engine", targetApplication: "Price Archive" });
+      assert.deepEqual((await call(client, "compare_data_flows")).notSeen.items.map((i: Json) => [i.name, i.source, i.target]), [["Prices", "Price Engine", "Price Archive"]]);
+      await deleteConnection(db, traces);
+    });
+
     it("explains what cannot be found, and offers no way to a token", async () => {
       await assert.rejects(call(client, "read_connection", { connection: "Coolify" }), /No connection found for "Coolify"\. Did you mean: Main Coolify/);
       const decide = (decision: Json) => call(client, "decide_connection_items", { connection: id, decisions: [decision] });
@@ -394,7 +503,7 @@ describe("MCP server", () => {
   describe("resources, prompts and completion", () => {
     it("reads records, the dashboard, the guide and CSV exports", async () => {
       const { resources } = await client.listResources();
-      assert.equal(resources.length, 2 + 30 + 12, "guide, dashboard, applications, initiatives");
+      assert.equal(resources.length, 2 + 31 + 12, "guide, dashboard, applications, initiatives");
       const listed = resources.find((r) => r.name === "SAP ECC 6.0")!;
       const text = async (uri: string) => ((await client.readResource({ uri })).contents[0] as { text: string }).text;
       assert.equal(JSON.parse(await text(listed.uri)).name, "SAP ECC 6.0");
@@ -502,10 +611,10 @@ describe("MCP server", () => {
       process.env.MCP_READ_TOKEN = "ro";
       process.env.BASIC_AUTH_PASSWORD = "pw";
       const read = await toolNames(await post(bearer("ro")));
-      assert.equal(read.length, 16);
+      assert.equal(read.length, 18);
       assert.ok(read.every((name) => /^(get|list|search|compare|analyze)/.test(name)));
-      assert.equal((await toolNames(await post(bearer("rw")))).length, 46);
-      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 46);
+      assert.equal((await toolNames(await post(bearer("rw")))).length, 54);
+      assert.equal((await toolNames(await post(basic("admin", "pw")))).length, 54);
 
       const reader = await connect({ headers: bearer("ro") });
       assert.match(reader.getInstructions() ?? "", /read-only/);

@@ -41,6 +41,8 @@ const SAMPLES: [ResourceKey, (ids: Record<string, string>) => Row, Row][] = [
   ["applicationAsset", (ids) => ({ applicationId: ids.application, assetId: ids.asset }), { role: "Database server" }],
   ["applicationCapability", (ids) => ({ applicationId: ids.application, capabilityId: ids.capability }), { supportLevel: "Partial" }],
   ["applicationCost", (ids) => ({ applicationId: ids.application, category: "Licence", annualAmount: 1200 }), { annualAmount: 1500 }],
+  ["dataObject", (ids) => ({ name: "Customer", personalData: true, leadingApplicationId: ids.application }), { classification: "Confidential" }],
+  ["interfaceDataObject", (ids) => ({ interfaceId: ids.interface, dataObjectId: ids.dataObject }), { direction: "Both ways" }],
   ["initiative", () => ({ name: "CRM renewal", strategy: "Replace" }), { status: "In Progress" }],
   ["initiativeItem", (ids) => ({ initiativeId: ids.initiative, kind: "Application", sourceApplicationId: ids.application }), { notes: "Pilot first" }],
   ["initiativePhase", (ids) => ({ initiativeId: ids.initiative, name: "Pilot" }), { status: "Completed" }],
@@ -104,6 +106,14 @@ describe("REST API", () => {
       const res = await call(RESOURCES[key].slug, "POST", { body: sample });
       assert.equal(res.status, 409, `${key}: ${res.text}`);
     }
+    // One entry for each environment; the message has to say so, because the form shows it.
+    const link = { applicationId: ids.application, assetId: ids.asset, environment: "Staging" };
+    const added = await call("application-assets", "POST", { body: link });
+    assert.equal(added.status, 201);
+    const again = await call("application-assets", "POST", { body: link });
+    assert.equal(again.status, 409);
+    assert.match(again.json.error, /already linked to this IT asset in this environment/);
+    await call("application-assets/[id]", "DELETE", { params: { id: added.json.id } });
   });
 
   it("filters lists and searches by name", async () => {

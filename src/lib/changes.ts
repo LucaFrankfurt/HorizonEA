@@ -1,9 +1,9 @@
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import { nounOf } from "./api/nouns";
 import { RESOURCES, type ResourceKey } from "./api/resources";
 import type { Principal } from "./auth/principal";
 import type { Database } from "./db/client";
-import { auditLog } from "./db/schema";
+import { auditLog, interfaces } from "./db/schema";
 import { announceDataChange, emitDataChange, type DataChange } from "./events";
 import { fieldLabel } from "./history-labels";
 import { techLabel } from "./risk";
@@ -72,6 +72,28 @@ interface ChangeOptions {
   exclusive?: boolean;
 }
 
+/**
+ * What listeners hear about. A link between an interface and a data object only
+ * names those two, but the applications at both ends show it as well. When the
+ * interface itself went with it, its own entry names them.
+ */
+async function feedOf(tx: Database, changes: (Change | RepositoryChange)[]): Promise<DataChange> {
+  if (changes.some((change) => change.key === null)) return null;
+  const records = changes as Change[];
+  const interfaceIds = ({ key, before, after }: Change) => (key === "interfaceDataObject" ? [before, after].flatMap((row) => (row ? [String(row.interfaceId)] : [])) : []);
+  const wanted = [...new Set(records.flatMap(interfaceIds))];
+  const ends = new Map<string, string[]>();
+  for (let i = 0; i < wanted.length; i += 500) {
+    const rows = await tx.select({ id: interfaces.id, source: interfaces.sourceApplicationId, target: interfaces.targetApplicationId }).from(interfaces).where(inArray(interfaces.id, wanted.slice(i, i + 500)));
+    for (const { id, source, target } of rows) ends.set(id, [source, target]);
+  }
+  return records.map((change) => {
+    const { key, before, after } = change;
+    const applicationIds = [...new Set(interfaceIds(change).flatMap((id) => ends.get(id) ?? []))];
+    return { key, id: String((after ?? before)!.id), before, after, ...(applicationIds.length ? { applicationIds } : {}) };
+  });
+}
+
 /** Webhook payloads name at most this many records; `total` always carries the real number. */
 const MAX_WEBHOOK_RECORDS = 200;
 
@@ -89,10 +111,7 @@ export async function withChanges<T>(
   { exclusive = false }: ChangeOptions = {},
 ): Promise<T> {
   const changes: (Change | RepositoryChange)[] = [];
-  const feed = (): DataChange =>
-    changes.some((c) => c.key === null)
-      ? null
-      : (changes as Change[]).map(({ key, before, after }) => ({ key, id: String((after ?? before)!.id), before, after }));
+  let feed: DataChange = [];
   const result = await db.transaction(async (transaction) => {
     const tx = transaction as unknown as Database;
     await tx.execute(sql.raw(`select pg_advisory_xact_lock${exclusive ? "" : "_shared"}(${CHANGE_LOCK})`));
@@ -137,12 +156,13 @@ export async function withChanges<T>(
             },
       ),
     });
-    await announceDataChange(tx, feed());
+    feed = await feedOf(tx, changes);
+    await announceDataChange(tx, feed);
     return value;
   });
 
   if (changes.length) {
-    emitDataChange(feed());
+    emitDataChange(feed);
     wakeWebhooks();
   }
   return result;

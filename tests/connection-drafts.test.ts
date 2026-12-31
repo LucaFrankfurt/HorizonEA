@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { draftsOf, isChange, newDraft, rebased, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
+import { draftsOf, isChange, linkable, newDraft, rebased, toDecisions, type Draft, type Drafts, type Records } from "../src/lib/connections/drafts";
 import type { ItemView } from "../src/lib/connections/store";
 
 const item = (id: string, more: Partial<ItemView> = {}): ItemView => ({
@@ -14,7 +14,7 @@ const decide = (items: ItemView[], drafts: Drafts) => toDecisions(items, drafts,
 
 describe("drafts of decisions", () => {
   it("start with what is known about the item", () => {
-    assert.equal(newDraft(item("a", { suggestion: { id: "app-1", name: "Shop" } }), "link").record, "Shop");
+    assert.equal(newDraft(item("a", { suggestion: shop }), "link").record, "Shop");
     assert.equal(newDraft(item("a", { decision: "linked", record: shop }), "link").record, "Shop");
     const uuid = "k900sw0c4okg8wgcs0s4w8oo";
     assert.equal(newDraft(item(uuid, { name: `acme/shop:main-${uuid}` }), "create").name, "shop");
@@ -39,6 +39,15 @@ describe("drafts of decisions", () => {
       { itemId: "c", decision: "linked", recordId: "asset-1", previous: undecided },
       { itemId: "d", decision: "ignored", previous: undecided },
     ]);
+  });
+
+  it("link an address to an application or an IT asset, and tell the two apart when they have one name", () => {
+    assert.deepEqual(linkable("host", records).map((r) => r.name), ["Shop", "shop", "CRM", "Shop (IT asset)"]);
+    const host = (id: string, more: Partial<ItemView> = {}) => item(id, { kind: "host", ...more });
+    const items = [host("a"), host("b"), host("c", { suggestion: { collection: "asset", id: "asset-1", name: "Shop" } })];
+    const { decisions } = decide(items, { a: draft("link", { record: "Shop" }), b: draft("link", { record: "shop (it asset)" }), c: newDraft(items[2], "link") });
+    assert.deepEqual(decisions.map((d) => d.recordId), ["app-1", "asset-1", "asset-1"], "what was suggested is what is saved");
+    assert.deepEqual(["api.pay.example", "10.0.0.5:80", "shop-db"].map((name) => newDraft(host(name), "create").name), ["Pay", "10.0.0.5:80", "shop-db"]);
   });
 
   it("let several items share an application that does not exist yet", () => {

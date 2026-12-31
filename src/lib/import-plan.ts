@@ -2,6 +2,8 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { IMPORT_ORDER, REFERENCES, RESOURCES, type Reference, type ResourceKey } from "./api/resources";
 import { changedFields, recordName } from "./changes";
+import type { Asset } from "./db/schema";
+import { environmentOfLink, keptEnvironment, type FoundIn, type PlaceEntry } from "./runtime";
 import { crossRules, parsePartial, zodIssues, type Issues } from "./validation";
 
 /**
@@ -79,13 +81,19 @@ export const hasUniqueKey = (key: ResourceKey) => getTableConfig(RESOURCES[key].
 /** The natural key of a stored or validated record. */
 export const naturalKey = (key: ResourceKey, row: Row) => RESOURCES[key].naturalKey.map((field) => row[field] ?? "").join("\0");
 
-/** The natural key of unvalidated input; null when a part is missing or invalid. */
+/** A record with its natural key spelled out, so that two that say the same in different words are one: a link without an environment is about that of its asset, or about where a connection has found the application. */
+type Meaning = (row: Row) => Row;
+const entryOf = (row: Row) => ({ ...row, environment: row.environment ?? null, role: text(row.role) }) as PlaceEntry;
+const meaningIn = (key: ResourceKey, assets: Map<string, Asset>, found: FoundIn): Meaning =>
+  key === "applicationAsset" ? (row) => ({ ...row, environment: environmentOfLink(entryOf(row), assets.get(String(row.assetId)), found) }) : (row) => row;
+
+/** Unvalidated input with the fields of its natural key as they would be stored; null when a part is missing or invalid. */
 function inputKeyReader(key: ResourceKey) {
   const { schema, naturalKey: fields } = RESOURCES[key];
   const keySchema = schema.pick(Object.fromEntries(fields.map((field) => [field, true])) as never);
-  return (input: Row) => {
+  return (input: Row): Row | null => {
     const parsed = keySchema.safeParse(input);
-    return parsed.success ? naturalKey(key, parsed.data as Row) : null;
+    return parsed.success ? { ...input, ...(parsed.data as Row) } : null;
   };
 }
 
@@ -173,17 +181,53 @@ function resolveReference(entry: Entry, { field, label, target }: Reference, rec
   return null;
 }
 
+/** Names of natural key fields for people, e.g. "application and asset". */
+const listOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB").format(fields.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field));
+
+/**
+ * Finds the only record that rows without the column of the `optionalKey` can
+ * mean, and fills it in. Not when another row of the file already stands for it.
+ */
+function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: Map<string, Entry>, meantBy: (row: Row) => string): Map<Entry, Row> {
+  const { naturalKey: fields, optionalKey } = RESOURCES[key];
+  const incomplete = optionalKey ? entries.filter((entry) => !entry.stored && !(optionalKey in entry.input)) : [];
+  const completed = new Map<Entry, Row>();
+  if (!optionalKey || !incomplete.length) return completed;
+  const rest = fields.filter((field) => field !== optionalKey);
+  const restOf = (row: Row) => fold(rest.map((field) => row[field] ?? "").join("\0"));
+  const keyOf = inputKeyReader(key);
+  const named = new Set<string>();
+  for (const { input } of entries) {
+    const row = optionalKey in input && keyOf(input);
+    if (row) named.add(meantBy(row));
+  }
+  const similar = groupBy(stored.filter((row) => !taken.has(String(row.id)) && !named.has(meantBy(row))), restOf);
+  for (const entry of incomplete) {
+    const { input, issues } = entry;
+    const candidates = similar.get(restOf(input)) ?? [];
+    if (candidates.length === 1) {
+      input[optionalKey] = candidates[0][optionalKey];
+      completed.set(entry, candidates[0]);
+    }
+    // One that has nothing there either is what the row says.
+    else if (candidates.length && candidates.every((row) => row[optionalKey])) issues._ = `${candidates.length} existing records have the same ${listOf(key, rest)}; add the ${optionalKey} or the id of the one to change`;
+  }
+  return completed;
+}
+
 /**
  * Finds the stored record each row stands for: by id, then by natural key
- * without regard to letter case. Rows with an id choose first, wherever they
- * are in the file. Reports rows that stand for the same record.
+ * without regard to letter case, or else by what the key means. Rows with an id
+ * choose first, wherever they are in the file. Reports rows that stand for the
+ * same record.
  */
-function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[]) {
-  const fields = RESOURCES[key].naturalKey.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field);
-  const fieldList = new Intl.ListFormat("en-GB").format(fields);
+function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[], meaning: Meaning) {
+  const fields = RESOURCES[key].naturalKey;
+  const fieldList = listOf(key, fields);
   const issueField = fields.includes("name") ? "name" : "_";
   const storedById = new Map(stored.map((row) => [String(row.id), row]));
-  const storedByKey = groupBy(stored, (row) => fold(naturalKey(key, row)));
+  const meantBy = (row: Row) => fold(naturalKey(key, meaning(row)));
+  const [storedByKey, storedByMeaning] = [groupBy(stored, (row) => naturalKey(key, row)), groupBy(stored, meantBy)];
   const keyOf = inputKeyReader(key);
   const taken = new Map<string, Entry>();
 
@@ -195,22 +239,34 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[]) {
     entry.stored = storedById.get(entry.fileId);
     entry.id = entry.fileId;
   }
+  const completed = completeKeys(key, entries, stored, taken, meantBy);
+  /** The records a row without an id can stand for. The same words are not enough: the link of a connection leaves the environment empty as well, and can mean another one. */
+  const candidatesFor = (entry: Entry, input: Row) => {
+    const only = completed.get(entry);
+    if (only) return [only];
+    const same = storedByKey.get(naturalKey(key, input))?.filter((row) => meantBy(row) === meantBy(input));
+    return same?.length ? same : (storedByMeaning.get(meantBy(input)) ?? []);
+  };
 
-  const keys = new Map<Entry, string>();
-  const byKey = new Map<string, Entry>();
+  const keyed = new Map<Entry, Row>();
+  const byMeaning = new Map<string, Entry>();
   for (const entry of entries) {
     if (entry.issues.id) continue;
-    const exact = keyOf({ ...entry.stored, ...entry.input });
-    if (exact !== null) {
-      keys.set(entry, exact);
-      const twin = byKey.get(fold(exact));
-      if (!twin) byKey.set(fold(exact), entry);
+    const input = keyOf({ ...entry.stored, ...entry.input });
+    if (input) {
+      const free = entry.stored ? [entry.stored] : candidatesFor(entry, input).filter((row) => !taken.has(String(row.id)));
+      const row = { ...(free.length === 1 && free[0]), ...input };
+      if (key === "applicationAsset") {
+        if (free.length === 1) row.environment = entry.input.environment = keptEnvironment(entryOf(free[0]), entryOf(row), (link) => entryOf(meaning(link)).environment);
+        // Only one entry can leave the environment empty. Next to another one it has to be named.
+        if (storedByKey.get(naturalKey(key, { ...row, environment: null }))?.some((other) => other !== free[0])) row.environment = entry.input.environment = entryOf(meaning(row)).environment;
+      }
+      keyed.set(entry, row);
+      const twin = byMeaning.get(meantBy(row));
+      if (!twin) byMeaning.set(meantBy(row), entry);
       // Only ids can tell two such rows apart.
       else if (!entry.fileId || !twin.fileId) entry.issues[issueField] ??= `Same ${fieldList} as row ${twin.row}`;
-      if (!entry.stored && !entry.issues[issueField]) {
-        const similar = storedByKey.get(fold(exact)) ?? [];
-        const same = similar.filter((row) => naturalKey(key, row) === exact);
-        const free = (same.length ? same : similar).filter((row) => !taken.has(String(row.id)));
+      if (!entry.issues[issueField]) {
         if (free.length > 1) entry.issues[issueField] = `${free.length} existing records have the same ${fieldList}; add the id of the one to change`;
         else entry.stored = free[0];
       }
@@ -222,10 +278,21 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[]) {
   const untouched = stored.filter((row) => !taken.has(String(row.id)));
   if (hasUniqueKey(key)) {
     const holders = new Map<string, Entry | null>(untouched.map((row) => [naturalKey(key, row), null]));
-    for (const [entry, exact] of keys) {
+    const held = new Set(untouched.map((row) => naturalKey(key, meaning(row))));
+    const firsts = new Map<string, { entry: Entry; arrives: boolean }>();
+    for (const [entry, row] of keyed) {
+      const exact = naturalKey(key, row);
       const holder = holders.get(exact);
-      if (holder === undefined) holders.set(exact, entry);
-      else entry.issues[issueField] ??= holder ? `Same ${fieldList} as row ${holder.row}` : `Another record with the same ${fieldList} already exists`;
+      const meant = naturalKey(key, meaning(row));
+      // Two records that already mean the same may stay; none is moved or added next to another one.
+      const arrives = !entry.stored || naturalKey(key, meaning(entry.stored)) !== meant;
+      if (holder) entry.issues[issueField] ??= `Same ${fieldList} as row ${holder.row}`;
+      else if (holder === null || (arrives && held.has(meant))) entry.issues[issueField] ??= `Another record with the same ${fieldList} already exists`;
+      else holders.set(exact, entry);
+      // The same goes for two rows, but both of a snapshot come back.
+      const first = firsts.get(meant);
+      if (!first) firsts.set(meant, { entry, arrives });
+      else if ((arrives || first.arrives) && (entry.stored || first.entry.stored)) entry.issues[issueField] ??= `Same ${fieldList} as row ${first.entry.row}`;
     }
   }
   return untouched;
@@ -294,9 +361,11 @@ function reportLoops({ field, label }: Reference, entries: Entry[], untouched: R
   }
 }
 
-export function planImport(file: ImportFile, stored: Collections, options: { restoreTimes: boolean }): ImportPlan {
+export function planImport(file: ImportFile, stored: Collections, options: { restoreTimes: boolean; found: FoundIn }): ImportPlan {
   const plan: ImportPlan = { collections: [], summary: {}, errors: [...file.errors], warnings: [...file.warnings] };
   const targets = new Map<ResourceKey, Target>();
+  /** As they are after the import. */
+  const assets = new Map<string, Asset>();
 
   for (const key of IMPORT_ORDER) {
     const { slug } = RESOURCES[key];
@@ -316,12 +385,13 @@ export function planImport(file: ImportFile, stored: Collections, options: { res
     };
 
     resolve(references.filter((r) => r.target !== key));
-    const untouched = matchEntries(key, entries, stored[key] ?? []);
+    const untouched = matchEntries(key, entries, stored[key] ?? [], meaningIn(key, assets, options.found));
     targets.set(key, new Target(key, untouched, entries));
     // Rows of the same collection may come in any order, so they are linked once all of them are known.
     const own = references.filter((r) => r.target === key);
     resolve(own);
     for (const entry of entries) validateEntry(key, entry, options.restoreTimes);
+    if (key === "asset") for (const row of [...untouched, ...entries.flatMap(({ after }): Row[] => (after ? [after] : []))]) assets.set(String(row.id), row as Asset);
     for (const reference of own) reportLoops(reference, entries, untouched, targets.get(key)!.names);
 
     for (const { row, issues } of all) if (Object.keys(issues).length) plan.errors.push({ resource: slug, row, issues });

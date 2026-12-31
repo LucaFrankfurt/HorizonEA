@@ -9,9 +9,11 @@ import {
   applicationTechnologySchema,
   assetSchema,
   capabilitySchema,
+  dataObjectSchema,
   initiativeItemSchema,
   initiativePhaseSchema,
   initiativeSchema,
+  interfaceDataObjectSchema,
   interfaceSchema,
   technologySchema,
 } from "../validation";
@@ -28,6 +30,8 @@ export interface ResourceDef {
   orderBy: PgColumn[];
   /** Natural key used to match rows during CSV/JSON import when no id is given. Same columns as the unique index, if the table has one. */
   naturalKey: string[];
+  /** Part of the natural key that files written before it existed do not have. A row without it means the only record that agrees with the rest of the key. */
+  optionalKey?: string;
 }
 
 export type ResourceKey =
@@ -42,7 +46,9 @@ export type ResourceKey =
   | "initiativePhase"
   | "capability"
   | "applicationCapability"
-  | "applicationCost";
+  | "applicationCost"
+  | "dataObject"
+  | "interfaceDataObject";
 
 export const RESOURCES: Record<ResourceKey, ResourceDef> = {
   application: {
@@ -97,7 +103,8 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     table: s.applicationAssets,
     schema: applicationAssetSchema,
     orderBy: [s.applicationAssets.createdAt],
-    naturalKey: ["applicationId", "assetId"],
+    naturalKey: ["applicationId", "assetId", "environment"],
+    optionalKey: "environment",
   },
   initiative: {
     key: "initiative",
@@ -153,6 +160,24 @@ export const RESOURCES: Record<ResourceKey, ResourceDef> = {
     orderBy: [s.applicationCosts.applicationId, s.applicationCosts.category, s.applicationCosts.validFrom],
     naturalKey: ["applicationId", "category", "validFrom"],
   },
+  dataObject: {
+    key: "dataObject",
+    slug: "data-objects",
+    label: "Data objects",
+    table: s.dataObjects,
+    schema: dataObjectSchema,
+    orderBy: [s.dataObjects.name],
+    naturalKey: ["name"],
+  },
+  interfaceDataObject: {
+    key: "interfaceDataObject",
+    slug: "interface-data-objects",
+    label: "Interface ↔ Data object",
+    table: s.interfaceDataObjects,
+    schema: interfaceDataObjectSchema,
+    orderBy: [s.interfaceDataObjects.createdAt],
+    naturalKey: ["interfaceId", "dataObjectId"],
+  },
 };
 
 /** Insert order respecting foreign keys (reverse for deletes). */
@@ -162,6 +187,8 @@ export const IMPORT_ORDER: ResourceKey[] = [
   "application",
   "capability",
   "interface",
+  "dataObject",
+  "interfaceDataObject",
   "applicationTechnology",
   "applicationAsset",
   "applicationCapability",
@@ -187,9 +214,11 @@ const unlink = (field: string, target: ResourceKey): Reference => ({ ...cascade(
 /** Every link between collections. Must match the foreign keys in `../db/schema`. */
 export const REFERENCES: Partial<Record<ResourceKey, Reference[]>> = {
   asset: [unlink("operatingSystemId", "technology")],
-  interface: [cascade("sourceApplicationId", "application"), cascade("targetApplicationId", "application")],
+  interface: [cascade("sourceApplicationId", "application"), cascade("targetApplicationId", "application"), unlink("viaApplicationId", "application")],
   applicationTechnology: [cascade("applicationId", "application"), cascade("technologyId", "technology")],
-  applicationAsset: [cascade("applicationId", "application"), cascade("assetId", "asset")],
+  applicationAsset: [cascade("applicationId", "application"), cascade("assetId", "asset"), unlink("entryApplicationId", "application")],
+  dataObject: [unlink("leadingApplicationId", "application")],
+  interfaceDataObject: [cascade("interfaceId", "interface"), cascade("dataObjectId", "dataObject")],
   initiativeItem: [
     cascade("initiativeId", "initiative"),
     cascade("sourceApplicationId", "application"),

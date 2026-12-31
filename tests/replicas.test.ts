@@ -146,9 +146,17 @@ describe("change notifications between replicas", { skip: programs ? false : "ne
 
     const erp = await b.call("create", "application", { name: "ERP", businessDomain: "Finance" });
     await heardByBoth("ERP");
-    await b.call("create", "interface", { name: "Orders", sourceApplicationId: crm.id, targetApplicationId: erp.id });
+    const orders = await b.call("create", "interface", { name: "Orders", sourceApplicationId: crm.id, targetApplicationId: erp.id });
     const flow = await heardByBoth("Orders");
     assert.deepEqual([flow.listChanged, flow.uris.includes(uri(crm.id)), flow.uris.includes(uri(erp.id))], [false, true, true], "both ends of the interface");
+    const order = await a.call("create", "dataObject", { name: "Order" });
+    await heardByBoth("Order");
+    await a.call("create", "interfaceDataObject", { interfaceId: orders.id, dataObjectId: order.id });
+    const linked = await heardByBoth("the data object of an interface");
+    assert.ok([crm, erp].every(({ id }) => linked.uris.includes(uri(id))), "the link names neither of them, but both show it");
+    await b.call("delete", "dataObject", order.id);
+    const unlinked = await heardByBoth("the data object is gone");
+    assert.ok([crm, erp].every(({ id }) => unlinked.uris.includes(uri(id))));
 
     await b.call("update", "application", crm.id, { owner: "Ana" });
     assert.equal((await heardByBoth("owner")).listChanged, false);

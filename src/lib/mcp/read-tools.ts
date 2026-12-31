@@ -2,15 +2,17 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ApiError } from "../api/records";
 import { capabilityPath, capabilityTree, flatten } from "../capabilities";
+import { loadComparison, loadDeployments } from "../data/flows";
 import { buildDashboard, eolGapFinder, eolInUse, listEolEntries } from "../data/dashboard";
 import type { LoadedModel } from "../data/portfolio";
 import { addMonths } from "../dates";
-import type { Application, Asset, Initiative, Technology } from "../db/schema";
+import { connections, type Application, type Asset, type Initiative, type Interface, type Technology } from "../db/schema";
 import { interfaceDelta } from "../delta";
 import {
   ARCHITECTURE_STATES,
   ASSET_TYPES,
   CRITICALITIES,
+  DATA_CLASSIFICATIONS,
   ENVIRONMENTS,
   HOSTING_MODELS,
   INITIATIVE_STATUSES,
@@ -21,17 +23,20 @@ import {
   TECH_CATEGORIES,
 } from "../domain";
 import { planText } from "../eol-plan";
-import { IMPACT_STARTS, impactReport, LANDSCAPES } from "../impact";
+import { IMPACT_STARTS, impactReport, LANDSCAPES, withFoundEnvironments } from "../impact";
 import { eolStatus, SEVERITY_ORDER } from "../risk";
-import { guarded, loadContextModel, result, type McpContext } from "./context";
+import { guarded, loadContextDeployments, loadContextModel, result, type McpContext } from "./context";
 import { findRecord, labelOf, rowsOf } from "./lookup";
 import {
   applicationDetail,
   applicationSummary,
   assetDetail,
   assetSummary,
+  dataObjectSummary,
+  holdersIn,
   initiativeDetail,
   initiativeSummary,
+  interfaceDetail,
   interfaceView,
   isOverdue,
   initiativesFor,
@@ -94,13 +99,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "search",
     {
       title: "Search",
-      description: "Finds applications, technologies, assets, interfaces and initiatives by text when you do not know which collection a term belongs to.",
+      description: "Finds applications, technologies, assets, interfaces, data objects and initiatives by text when you do not know which collection a term belongs to.",
       inputSchema: z.strictObject({ query: z.string().trim().min(1).max(MAX_QUERY).describe("Words that must all appear in the record"), limit: page.limit, offset: page.offset }),
       annotations,
     },
     guarded(async ({ query: text, limit, offset }) => {
       const m = await model();
-      const hits = (["application", "technology", "asset", "initiative", "interface"] as const).flatMap((key) =>
+      const hits = (["application", "technology", "asset", "initiative", "interface", "dataObject"] as const).flatMap((key) =>
         rowsOf(m, key)
           .filter((row) => matchesText(text, labelOf(key, row), row.description, row.owner, row.vendor, row.businessDomain, row.location, row.notes, row.dataFlow, row.protocol, row.riskNotes))
           .map((row) => ({ type: key, id: row.id, name: labelOf(key, row), description: row.description ?? row.notes ?? row.dataFlow ?? null })),
@@ -155,13 +160,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces, run cost lines and initiatives, with the ids of all linked records. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces with their data objects, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, furtherLinkIds = more links about the same place, of which only one is needed, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
     guarded(async ({ application }) => {
       const m = await model();
-      return result(applicationDetail(m, findRecord(m, "application", application) as unknown as Application));
+      return result(applicationDetail(m, findRecord(m, "application", application) as unknown as Application, await loadContextDeployments(ctx, m)));
     }),
   );
 
@@ -225,6 +230,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     },
     guarded(async (args) => {
       const m = await model();
+      const deployments = await loadContextDeployments(ctx, m);
       const rows = m.assets
         .filter(
           (a) =>
@@ -233,7 +239,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
             equals(args.environment, a.environment) &&
             equals(args.eolStatus, eolStatus(a.eolDate, m.today)),
         )
-        .map((a) => assetSummary(m, a));
+        .map((a) => assetSummary(m, a, deployments));
       return result(paginate(rows, args));
     }),
   );
@@ -242,13 +248,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_asset",
     {
       title: "Get IT asset",
-      description: "One IT asset with its platform, end of support and the applications that run on it.",
+      description: "One IT asset with its platform, end of support and the applications that run on it, once per environment, with their addresses. source = connection (found by itself) or entered. applicationCount includes what a connection has found.",
       inputSchema: z.strictObject({ asset: z.string().min(1).describe("Asset name or id") }),
       annotations,
     },
     guarded(async ({ asset }) => {
       const m = await model();
-      return result(assetDetail(m, findRecord(m, "asset", asset) as unknown as Asset));
+      return result(assetDetail(m, findRecord(m, "asset", asset) as unknown as Asset, await loadContextDeployments(ctx, m)));
     }),
   );
 
@@ -256,7 +262,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "list_interfaces",
     {
       title: "List interfaces",
-      description: "Interfaces (data flows) between applications. Filter by application to see everything connected to it.",
+      description: "Interfaces (data flows) between applications. Filter by application to see everything connected to it. get_interface adds the data objects, how it runs and whether it was seen.",
       inputSchema: z.strictObject({
         query,
         application: z.string().optional().describe("Name or id; matches the source or the target"),
@@ -278,6 +284,53 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
             equals(args.architectureState, i.architectureState),
         )
         .map((i) => interfaceView(m, i));
+      return result(paginate(rows, args));
+    }),
+  );
+
+  server.registerTool(
+    "get_interface",
+    {
+      title: "Get interface",
+      description:
+        "One interface with the three views on it. dataObjects: which business information it carries and which way (for a Synchronous API the source calls, but often gets the data from the target). paths: where it runs per environment, worked out from connections and links to IT assets; certain = false means that nothing says which place answers, because the called application runs in several there, or none is known in that environment and architectureState; a way that is certain in one state only is listed once for each; external = a SaaS. observed: seen = calls were recorded within the last 30 days, configured = only an address is set, not seen = the caller is watched but the call did not show up within the last 30 days (a hint and no proof), not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt can be older than 30 days: it is the last recorded call. When it is null although evidence lists calls, these are on a part of the way through viaApplication that other interfaces share. undecidedAddresses are called by the same application, but nobody has said what answers there: while there are any, one of them may be this interface. observed.evidence[].foundIn names the environment variables that hold the address; only editors get it. linkId is what update_interface_data_object and delete_record need.",
+      inputSchema: z.strictObject({ interface: z.string().min(1).describe("Interface name or id; use the id when several share a name") }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const db = await ctx.getDb();
+      const iface = findRecord(m, "interface", args.interface) as unknown as Interface;
+      const names = new Map((await db.select({ id: connections.id, name: connections.name }).from(connections)).map(({ id, name }) => [id, name]));
+      return result(interfaceDetail(m, iface, await loadDeployments(m, db), (await loadComparison(m, ctx.principal, db)).interfaces.get(iface.id)!, names));
+    }),
+  );
+
+  server.registerTool(
+    "list_data_objects",
+    {
+      title: "List data objects",
+      description:
+        "Business information such as Customer or Invoice with its classification and who has it. leadingApplication holds the copy that counts; leadingApplicationInState = false means that none is recorded or that it does not exist in the chosen landscape. sends and receives: the applications that send it and those that get it. externalRecipients: applications with the hosting model SaaS that get it or pass it on. interfaces: which ones carry it; get_interface tells the details. Use it to answer where personal or confidential data goes.",
+      inputSchema: z.strictObject({
+        query,
+        classification: z.enum(DATA_CLASSIFICATIONS).optional(),
+        personalData: z.boolean().optional(),
+        application: z.string().optional().describe("Name or id; only what this application leads, sends or receives"),
+        external: z.boolean().optional().describe("true = only what goes to a SaaS, false = only what does not"),
+        state: z.enum(["as-is", "to-be"]).default("as-is").describe("Interfaces of the current or of the target landscape"),
+        ...page,
+      }),
+      annotations,
+    },
+    guarded(async (args) => {
+      const m = await model();
+      const appId = args.application ? findRecord(m, "application", args.application).id : undefined;
+      const rows = m.dataObjects
+        .filter((o) => matchesText(args.query, o.name, o.description, o.owner) && equals(args.classification, o.classification) && equals(args.personalData, o.personalData))
+        .filter((o) => appId === undefined || holdersIn(m, o, args.state).some((h) => h.applicationId === appId))
+        .map((o) => dataObjectSummary(m, o, args.state))
+        .filter((o) => equals(args.external, o.externalRecipients.length > 0));
       return result(paginate(rows, args));
     }),
   );
@@ -417,7 +470,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Impact analysis",
       description:
-        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms and hosting links on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
+        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
       inputSchema: z.strictObject({
         application: start.describe("Application name or id"),
         asset: start.describe("Asset name or id"),
@@ -431,7 +484,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
       const [type, ...others] = IMPACT_STARTS.filter((key) => args[key]);
       if (!type || others.length) throw new ApiError(422, "Give exactly one of application, asset and technology");
       const m = await model();
-      const { affected, ...report } = impactReport(m, { type, id: String(findRecord(m, type, args[type]!).id) }, args.architectureState);
+      const { affected, ...report } = impactReport(withFoundEnvironments(m, await loadContextDeployments(ctx, m)), { type, id: String(findRecord(m, type, args[type]!).id) }, args.architectureState);
       return result({ ...report, ...paginate(affected, args) });
     }),
   );

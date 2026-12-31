@@ -1,3 +1,5 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
 import { expect, expectAccessible, test } from "./fixtures";
 
@@ -80,6 +82,60 @@ test("an admin adds a viewer, who can read but not change anything", async ({ pa
   await viewer.goto("/applications");
   await expect(viewer.getByRole("heading", { name: "Sign in to HorizonEA" })).toBeVisible();
   await context.close();
+});
+
+test("the names of environment variables are for editors", async ({ page, browser }) => {
+  // A small Coolify with one application that is set up to call another system.
+  const answers: Record<string, unknown> = {
+    "/applications": [{ uuid: "a1", name: "e2e-caller", build_pack: "dockerimage", status: "running" }],
+    "/applications/a1/envs": [{ key: "E2E_PARTNER_URL", value: "https://api.partner.example", real_value: "https://api.partner.example", is_preview: false }],
+  };
+  const coolify = http.createServer((req, res) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answers[req.url!.replace("/api/v1", "")] ?? [])));
+  await new Promise<void>((resolve) => void coolify.listen(0, "127.0.0.1", resolve));
+  try {
+    await page.goto("/interfaces");
+    await signIn(page, ADMIN);
+    await expect(page.getByRole("heading", { level: 1, name: "Data flows" })).toBeVisible();
+    const api = async (method: "post" | "put", path: string, data?: object) => {
+      const response = await page.request[method](`/api/${path}`, { data, headers: { origin: new URL(page.url()).origin } });
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    };
+    const { id } = await api("post", "connections", { kind: "coolify", name: "E2E Coolify", url: `http://127.0.0.1:${(coolify.address() as AddressInfo).port}`, token: "1|fake", readAddresses: true });
+    const { items } = (await api("post", `connections/${id}/read`)) as { items: { id: string; name: string }[] };
+    await api("put", `connections/${id}/items`, { decisions: items.map((item) => ({ itemId: item.id, decision: "linked", create: { name: `E2E ${item.name}`, businessDomain: "Test" } })) });
+    const { undocumented } = await (await page.request.get(`/api/connections/${id}/flows`)).json();
+    const { added } = await api("post", `connections/${id}/flows`, { decisions: [{ flowId: undocumented[0].id, decision: "add" }] });
+    await api("post", "users", { name: "Vic Viewer", email: "vic@example.com", role: "viewer", password: VIEWER.password });
+
+    const path = `/interfaces/${added[0].id}`;
+    await page.goto(path);
+    await expect(page.getByText("set in E2E_PARTNER_URL")).toBeVisible();
+    const context = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    const viewer = await context.newPage();
+    await viewer.goto(path);
+    await signIn(viewer, { ...VIEWER, email: "vic@example.com" });
+    await expect(viewer.getByText("Configured").first()).toBeVisible();
+    // Neither on the page nor in the data behind it.
+    for (const headers of [{}, { RSC: "1" }]) {
+      const body = await (await viewer.request.get(path, { headers: headers as Record<string, string> })).text();
+      expect(body).toContain("api.partner.example");
+      expect(body).not.toContain("E2E_PARTNER_URL");
+    }
+
+    // About an interface of which nothing is known, a viewer reads no advice that only editors can follow, and finds no link to a closed page.
+    const [source, target] = [await api("post", "applications", { name: "E2E Till", businessDomain: "Test" }), await api("post", "applications", { name: "E2E Printer", businessDomain: "Test" })];
+    const empty = await api("post", "interfaces", { name: "E2E receipts", sourceApplicationId: source.id, targetApplicationId: target.id, dataFlow: "Receipts" });
+    await viewer.goto(`/interfaces/${empty.id}`);
+    for (const text of ["No data objects yet. In words it says: Receipts.", "Nobody has said yet where E2E Till and E2E Printer run.", "Nothing that could have seen it is connected."]) await expect(viewer.getByText(text, { exact: true })).toBeVisible();
+    const advice = { name: /suggestions|Settings/ };
+    await expect(viewer.locator("main").getByRole("link", advice)).toHaveCount(0);
+    await page.goto(`/interfaces/${empty.id}`);
+    await expect(page.locator("main").getByRole("link", advice)).toHaveCount(3);
+    await context.close();
+  } finally {
+    coolify.close();
+  }
 });
 
 test("an API token works for scripts and MCP until it is revoked", async ({ page, request }) => {

@@ -1,6 +1,7 @@
 import { nounOf } from "../api/nouns";
+import { findDependents, type Dependent } from "../api/dependents";
 import { ApiError, type Row } from "../api/records";
-import { REFERENCES, RESOURCES, type Reference, type ResourceKey } from "../api/resources";
+import { REFERENCES, RESOURCES, type ResourceKey } from "../api/resources";
 import type { LoadedModel } from "../data/portfolio";
 import { techLabel } from "../risk";
 import type { Technology } from "../db/schema";
@@ -22,6 +23,8 @@ export function rowsOf(model: LoadedModel, key: ResourceKey): Row[] {
     capability: model.capabilities,
     applicationCapability: model.applicationCapabilities,
     applicationCost: model.applicationCosts,
+    dataObject: model.dataObjects,
+    interfaceDataObject: model.interfaceDataObjects,
   };
   return rows[key] as Row[];
 }
@@ -31,7 +34,7 @@ export const labelOf = (key: ResourceKey, row: Row) =>
   key === "technology" ? techLabel(row as unknown as Technology) : String(row.name ?? row.id);
 
 const fold = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
-const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost"];
+const NAMELESS: ResourceKey[] = ["applicationTechnology", "applicationAsset", "initiativeItem", "applicationCapability", "applicationCost", "interfaceDataObject"];
 
 /**
  * Finds one record by id or by its exact, case-insensitive name. Technologies
@@ -80,17 +83,15 @@ export function resolveReferences(model: LoadedModel, key: ResourceKey, input: R
   return out;
 }
 
-/** Everything that disappears or loses its reference when the database cascades this delete. */
-export function dependentsOf(model: LoadedModel, key: ResourceKey, id: string) {
-  const deleted: Partial<Record<ResourceKey, Row[]>> = {};
-  const unlinked: Partial<Record<ResourceKey, Row[]>> = {};
-  for (const [child, references] of Object.entries(REFERENCES) as [ResourceKey, Reference[]][]) {
-    for (const { field, target, onDelete } of references) {
-      if (target !== key) continue;
-      const group = onDelete === "cascade" ? deleted : unlinked;
-      const rows = rowsOf(model, child).filter((row) => row[field] === id && !group[child]?.includes(row));
-      if (rows.length) group[child] = [...(group[child] ?? []), ...rows];
-    }
-  }
-  return { deleted, unlinked };
+/** Everything that disappears or loses its reference when the database cascades this delete, by collection. */
+export async function dependentsOf(model: LoadedModel, key: ResourceKey, id: string) {
+  const { deleted, unlinked } = await findDependents(key, id, (child, references) =>
+    rowsOf(model, child).filter((row) => references.some(({ field, ids }) => ids.has(String(row[field])))),
+  );
+  const group = (records: Dependent[]) => {
+    const groups: Partial<Record<ResourceKey, Row[]>> = {};
+    for (const record of records) (groups[record.key] ??= []).push(record.row);
+    return groups;
+  };
+  return { deleted: group(deleted), unlinked: group(unlinked) };
 }

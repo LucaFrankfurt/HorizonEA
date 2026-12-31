@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { IMPORT_ORDER, RESOURCES } from "../api/resources";
 import { DELTA_META } from "../delta";
-import { STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
+import { CLASSIFICATION_DESCRIPTIONS, STANDARDIZATION_DESCRIPTIONS, STRATEGY_DESCRIPTIONS } from "../domain";
 import { CRITICALITY_FACTOR, EOL_STATUS_META, SEVERITY_WEIGHT } from "../risk";
 import { createSchema } from "./schemas";
 
@@ -31,7 +31,7 @@ export function dataModelGuide(): string {
   return [
     "# HorizonEA data model",
     "",
-    "HorizonEA documents an application landscape, the technologies and IT assets it runs on, and the initiatives that move it from the current state (As-Is) to the target state (To-Be).",
+    "HorizonEA documents an application landscape, the data that flows between the applications, the technologies and IT assets they run on, and the initiatives that move all of it from the current state (As-Is) to the target state (To-Be).",
     "",
     "## Collections",
     "",
@@ -48,7 +48,23 @@ export function dataModelGuide(): string {
     "",
     "## Impact",
     "",
-    "analyze_impact follows who depends on whom over any number of steps. The caller of a Synchronous API depends on the called application. For every other integration pattern the receiver depends on the sender; with a Database Integration the owner of the database may depend on the reader as well. A bidirectional interface makes both sides depend on each other. Applications depend on their technologies and on the assets they run on, assets on their platform. The As-Is and the To-Be landscape are analysed separately, and retired applications are left out.",
+    "analyze_impact follows who depends on whom over any number of steps. The caller of a Synchronous API depends on the called application. For every other integration pattern the receiver depends on the sender; with a Database Integration the owner of the database may depend on the reader as well. A bidirectional interface makes both sides depend on each other. Losing the application an interface is passed on by (viaApplication) breaks it for whoever depends on it. Applications depend on their technologies, on the assets they run on and on the application in front of them (entryApplication); assets depend on their platform. Losing an asset is certain to affect an application only when it runs there in production, and losing the entry application only when every place in production is reached through it. The environment is that of the link, or of the asset; a link that a connection has added counts for the environments the application was found in. Links with the state As-Is or To-Be count only in that landscape. The As-Is and the To-Be landscape are analysed separately, and retired applications are left out.",
+    "",
+    "## Where applications run",
+    "",
+    "It is derived, not entered: a connection finds servers, environments and addresses by itself. Create an application-asset link only for what no connection knows, one per environment: leave out environment when it is that of the asset (naming it is the same, and a second link is refused), and record a planned move as two links, As-Is for the old place and To-Be for the new one. When such a link names a place that a connection knows as well, it adds to it and the connection leaves it alone. Imports match a link by application, asset and environment; without the environment field, the only link between the two is meant. An asset with the role Database or Storage, or of the type Storage, only keeps data, and a network device only passes calls on: interfaces lead to the other places of the application.",
+    "",
+    "## Data flows",
+    "",
+    "An interface is one record with three views, all returned by get_interface:",
+    "",
+    "- **What flows** (`dataObjects`): the data objects linked to it, each with a direction of its own, because source and target of a Synchronous API are caller and called, not the way of the data.",
+    "- **How it runs** (`paths`): the way it takes in each environment, worked out from where its two ends run.",
+    "- **What was seen** (`observed`): seen = a call was recorded within the last 30 days; configured = an address for it is set, but no call was recorded in that time; not seen = the caller sends traces, and none of that time shows this call; not checked = nothing that could have seen it is connected, or it is only planned. lastSeenAt names the last recorded call, also an older one. Not seen is a hint and no proof: a call may be rare or leave no trace, so it is no reason on its own to delete an interface.",
+    "",
+    "A data object is business information such as Customer or Invoice, not a table or a file. Reuse an existing one instead of adding a variant of its name. list_data_objects says who holds it. Applications with the hosting model SaaS count as outside and are named as externalRecipients. Classifications:",
+    "",
+    ...list(CLASSIFICATION_DESCRIPTIONS),
     "",
     "## Delta",
     "",
@@ -62,7 +78,9 @@ export function dataModelGuide(): string {
     "",
     "## Connections",
     "",
-    "A connection reads from Coolify or GitHub which servers, applications and technologies exist. read_connection lists what was found, decide_connection_items says which record each item is, apply_connection updates the linked records. Applying never deletes a record or overwrites entered values: it adds technologies and links, fills in empty support dates, moves a server to a newer version of the same operating system, and removes only links it has added itself. Several items can belong to one application. An automatic connection is read every day and applies what follows by itself, decisions within the hour. An admin sets connections up in the app.",
+    "A connection reads from Coolify, GitHub or Grafana which servers, applications and technologies exist. read_connection lists what was found, decide_connection_items says which record each item is, apply_connection updates the linked records. Applying never deletes a record or overwrites entered values: it adds technologies and links, fills in empty support dates, moves a server to a newer version of the same operating system, and removes only links it has added itself. Several items can belong to one application. An automatic connection is read every day and applies what follows by itself, decisions within the hour. An admin sets connections up in the app.",
+    "",
+    "Grafana (traces in Tempo) and, on request, Coolify (addresses in environment variables) also tell who calls whom. The items are then services that send traces (telemetry) and called addresses (host). A host is linked to the application or IT asset that answers there; a new record for it is a SaaS application. compare_data_flows counts the interfaces by what was seen of them and lists the calls between linked records that nobody has documented; decide_data_flows adds these or ignores them. Nothing of this happens by itself.",
     "",
     "## Migration strategies",
     "",

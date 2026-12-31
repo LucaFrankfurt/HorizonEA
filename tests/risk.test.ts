@@ -109,12 +109,18 @@ describe("assessPortfolio", () => {
       applications: [app("a1")],
       technologies: [tech("os", { category: "Operating System", standardizationStatus: "Prohibited" })],
       assets: [asset("srv", { operatingSystemId: "os", eolDate: "2027-03-01" })],
-      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, revision: 1, createdAt: ts, updatedAt: ts }],
+      applicationAssets: [{ id: "x", applicationId: "a1", assetId: "srv", role: null, environment: null, address: null, entryApplicationId: null, architectureState: "Both", revision: 1, createdAt: ts, updatedAt: ts }],
     });
     const risk = assessPortfolio(m, TODAY).get("a1")!;
     assert.equal(risk.level, "critical");
     assert.ok(risk.findings.some((f) => f.kind === "asset" && f.message.includes("end of support")));
     assert.equal(highRiskDependencies(m, assessPortfolio(m, TODAY)).length, 1);
+
+    const [link] = m.applicationAssets;
+    const score = (...links: Partial<typeof link>[]) => assessPortfolio({ ...m, applicationAssets: links.map((more, i) => ({ ...link, id: `x${i}`, ...more })) }, TODAY).get("a1")!.score;
+    assert.equal(score({}, { environment: "Staging" }), risk.score, "a second environment on the same asset is no second risk");
+    assert.equal(score({ architectureState: "To-Be" }), 0, "a planned move is no risk of today");
+    assert.equal(score({ architectureState: "As-Is" }), risk.score);
   });
 
   it("applies governance rules for phase-out and overdue applications", () => {

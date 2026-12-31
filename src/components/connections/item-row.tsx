@@ -58,7 +58,7 @@ export function ItemRow({ item, today, changed, children }: { item: ItemView; to
           {(item.kind === "application" || item.kind === "service" || item.kind === "database") && <Badge dot={false}>{ITEM_LABELS[item.kind]}</Badge>}
           {item.missingSince && (
             <Badge tone="amber" title={`Since ${formatTimestamp(item.missingSince)}`}>
-              No longer at the source
+              {item.kind === "host" ? "No longer called" : item.kind === "telemetry" ? "Sends no traces any more" : "No longer at the source"}
             </Badge>
           )}
         </div>
