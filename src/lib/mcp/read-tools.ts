@@ -23,7 +23,7 @@ import {
 import { planText } from "../eol-plan";
 import { IMPACT_STARTS, impactReport, LANDSCAPES } from "../impact";
 import { eolStatus, SEVERITY_ORDER } from "../risk";
-import { guarded, loadContextModel, result, type McpContext } from "./context";
+import { guarded, loadContextDeployments, loadContextModel, result, type McpContext } from "./context";
 import { findRecord, labelOf, rowsOf } from "./lookup";
 import {
   applicationDetail,
@@ -155,13 +155,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_application",
     {
       title: "Get application",
-      description: "Everything about one application: risk findings, technology stack, assets, interfaces, run cost lines and initiatives, with the ids of all linked records. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
+      description: "Everything about one application: risk findings, technology stack, assets, interfaces, run cost lines and initiatives, with the ids of all linked records. assets lists where it runs, once per environment: source = connection (found by itself) or entered, linkId = null when only a connection knows it, entryApplication = what stands in front of it, architectureState To-Be = planned. interfaces[].partnerRunsOn says where the other end runs in the same environments. initiatives[].via tells whether an initiative maps the application itself or replaces a technology it uses. runCosts.annualTotal counts the cost lines valid today; null means that none is recorded.",
       inputSchema: z.strictObject({ application: z.string().min(1).describe("Application name or id") }),
       annotations,
     },
     guarded(async ({ application }) => {
       const m = await model();
-      return result(applicationDetail(m, findRecord(m, "application", application) as unknown as Application));
+      return result(applicationDetail(m, findRecord(m, "application", application) as unknown as Application, await loadContextDeployments(ctx, m)));
     }),
   );
 
@@ -242,13 +242,13 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     "get_asset",
     {
       title: "Get IT asset",
-      description: "One IT asset with its platform, end of support and the applications that run on it.",
+      description: "One IT asset with its platform, end of support and the applications that run on it, once per environment, with their addresses. source = connection (found by itself) or entered.",
       inputSchema: z.strictObject({ asset: z.string().min(1).describe("Asset name or id") }),
       annotations,
     },
     guarded(async ({ asset }) => {
       const m = await model();
-      return result(assetDetail(m, findRecord(m, "asset", asset) as unknown as Asset));
+      return result(assetDetail(m, findRecord(m, "asset", asset) as unknown as Asset, await loadContextDeployments(ctx, m)));
     }),
   );
 
@@ -417,7 +417,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Impact analysis",
       description:
-        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms and hosting links on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
+        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. Give exactly one of application, asset and technology.",
       inputSchema: z.strictObject({
         application: start.describe("Application name or id"),
         asset: start.describe("Asset name or id"),

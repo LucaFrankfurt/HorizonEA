@@ -17,7 +17,7 @@ export default async function AssetsPage() {
       platform: os ? techLabel(os) : null,
       platformEol: os ? eolStatus(os.eolDate, model.today, os.extendedSupportEndDate) : null,
       hardwareEol: eolStatus(a.eolDate, model.today),
-      hosted: model.applicationAssets.filter((l) => l.assetId === a.id).length,
+      hosted: new Set(model.applicationAssets.filter((l) => l.assetId === a.id).map((l) => l.applicationId)).size,
     };
   });
   const locations = [...new Set(model.assets.map((a) => a.location).filter(Boolean) as string[])].sort();

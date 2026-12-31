@@ -173,14 +173,38 @@ function resolveReference(entry: Entry, { field, label, target }: Reference, rec
   return null;
 }
 
+/** Names of natural key fields for people, e.g. "application and asset". */
+const listOf = (key: ResourceKey, fields: string[]) => new Intl.ListFormat("en-GB").format(fields.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field));
+
+/**
+ * Fills in the `optionalKey` of rows that do not have the column, from the only
+ * record they can mean. Not when another row of the file already stands for it.
+ */
+function completeKeys(key: ResourceKey, entries: Entry[], stored: Row[], taken: Map<string, Entry>) {
+  const { naturalKey: fields, optionalKey } = RESOURCES[key];
+  const incomplete = optionalKey ? entries.filter((entry) => !entry.stored && !(optionalKey in entry.input)) : [];
+  if (!optionalKey || !incomplete.length) return;
+  const rest = fields.filter((field) => field !== optionalKey);
+  const restOf = (row: Row) => fold(rest.map((field) => row[field] ?? "").join("\0"));
+  const keyOf = inputKeyReader(key);
+  const named = new Set(entries.flatMap((entry) => (optionalKey in entry.input && keyOf(entry.input)) || []));
+  const similar = groupBy(stored.filter((row) => !taken.has(String(row.id)) && !named.has(naturalKey(key, row))), restOf);
+  for (const { input, issues } of incomplete) {
+    const candidates = similar.get(restOf(input)) ?? [];
+    if (candidates.length === 1) input[optionalKey] = candidates[0][optionalKey];
+    // One that has nothing there either is what the row says.
+    else if (candidates.length && candidates.every((row) => row[optionalKey])) issues._ = `${candidates.length} existing records have the same ${listOf(key, rest)}; add the ${optionalKey} or the id of the one to change`;
+  }
+}
+
 /**
  * Finds the stored record each row stands for: by id, then by natural key
  * without regard to letter case. Rows with an id choose first, wherever they
  * are in the file. Reports rows that stand for the same record.
  */
 function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[]) {
-  const fields = RESOURCES[key].naturalKey.map((field) => REFERENCES[key]?.find((r) => r.field === field)?.label ?? field);
-  const fieldList = new Intl.ListFormat("en-GB").format(fields);
+  const fields = RESOURCES[key].naturalKey;
+  const fieldList = listOf(key, fields);
   const issueField = fields.includes("name") ? "name" : "_";
   const storedById = new Map(stored.map((row) => [String(row.id), row]));
   const storedByKey = groupBy(stored, (row) => fold(naturalKey(key, row)));
@@ -195,6 +219,7 @@ function matchEntries(key: ResourceKey, entries: Entry[], stored: Row[]) {
     entry.stored = storedById.get(entry.fileId);
     entry.id = entry.fileId;
   }
+  completeKeys(key, entries, stored, taken);
 
   const keys = new Map<Entry, string>();
   const byKey = new Map<string, Entry>();

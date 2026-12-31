@@ -16,7 +16,7 @@ import { impactInView, type AffectedApplication, type ImpactStep, type Landscape
 const PREVIEW = 8;
 
 export const PossibleBadge = () => (
-  <Badge tone="gray" title="A step on the path only may be a dependency, e.g. a shared database or an asset outside production">
+  <Badge tone="gray" title="A step on the path only may be a dependency, e.g. a shared database, an asset outside production, or a gateway that is not in front of every place">
     Possibly
   </Badge>
 );
@@ -27,6 +27,7 @@ export const stepsAway = (distance: number) => (distance === 1 ? "Directly affec
 function reason({ via, name }: ImpactStep) {
   if (via === "platform") return null;
   if (via === "interface") return name;
+  if (via === "entry") return "is reached through it";
   return `${via === "usage" ? "uses" : "runs on"} it${name ? ` (${name})` : ""}`;
 }
 

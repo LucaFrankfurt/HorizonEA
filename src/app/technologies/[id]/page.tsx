@@ -44,7 +44,7 @@ export default async function TechnologyDetailPage({ params }: Props) {
   const hosts = model.assets.filter((a) => a.operatingSystemId === tech.id);
   const hostedApps = new Map<string, string[]>();
   for (const l of model.applicationAssets) {
-    if (hosts.some((h) => h.id === l.assetId)) hostedApps.set(l.assetId, [...(hostedApps.get(l.assetId) ?? []), l.applicationId]);
+    if (hosts.some((h) => h.id === l.assetId)) hostedApps.set(l.assetId, [...new Set([...(hostedApps.get(l.assetId) ?? []), l.applicationId])]);
   }
   const initiativeById = new Map(model.initiatives.map((i) => [i.id, i]));
   const techById = new Map(model.technologies.map((t) => [t.id, t]));

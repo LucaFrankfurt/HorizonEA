@@ -626,6 +626,69 @@ describe("connections", () => {
       assert.deepEqual((await records("applicationTechnology")).map((l) => l.usage), ["Storefront, see the manual"]);
     });
 
+    describe("links between applications and servers that somebody has entered", () => {
+      /** Shop and host are linked to what the source has; `links` are there already. */
+      const setUp = async (...links: Json[]) => {
+        const id = await add();
+        const [shop, host] = [await app("Shop"), await asset("host")];
+        for (const link of links) await createRecord(db, "applicationAsset", { applicationId: shop, assetId: host, ...link }, ana);
+        show(server("s", "host"), item("a", "shop", { runsOn: ["s"] }), item("z", "z"));
+        await read(id);
+        await linkTo(id, { a: shop, s: host });
+        return { id, shop, host };
+      };
+      const gone = async (id: string) => {
+        show(server("s", "host"), item("z", "z"));
+        await read(id);
+      };
+      const stored = async () => (await records("applicationAsset")).map(({ environment, address, role, revision }) => ({ environment, address, role, revision }));
+
+      it("count as existing, whatever environment or address they have", async () => {
+        const entered = [{ environment: "Staging", address: "https://shop.example.com" }, { environment: "Prod", role: "Web" }];
+        const { id } = await setUp(...entered);
+        const before = await stored();
+        assert.deepEqual([await apply(id), await stored()], [[], before], "none is added next to them");
+        await gone(id);
+        assert.deepEqual([await apply(id), await stored()], [[], before], "and none is removed or changed");
+      });
+
+      it("do not make the connection drop its own", async () => {
+        const { id, shop, host } = await setUp();
+        assert.deepEqual(await apply(id), ["Shop runs on host"]);
+        await createRecord(db, "applicationAsset", { applicationId: shop, assetId: host, environment: "Staging", address: "staging.example.com" }, ana);
+        assert.deepEqual([await apply(id), (await stored()).length], [[], 2]);
+        await gone(id);
+        assert.deepEqual([await apply(id), (await stored()).map((l) => l.environment)], [["Shop no longer runs on host"], ["Staging"]]);
+      });
+
+      it("become somebody's own when details are entered", async () => {
+        const { id } = await setUp();
+        await apply(id);
+        const [link] = await records("applicationAsset");
+        await updateRecord(db, "applicationAsset", link.id, { entryApplicationId: await app("Edge CDN") }, ana);
+        await gone(id);
+        assert.deepEqual([await apply(id), (await stored()).length], [[], 1]);
+      });
+
+      it("are pointed out when the planned place is in use already", async () => {
+        const { id } = await setUp({ architectureState: "To-Be" });
+        const { plan } = await connectionDetails(db, id);
+        assert.deepEqual([plan.changes, plan.notes.map((note) => note.text)], [[], ["Shop is recorded on host as planned (To-Be), but the source reports that it already runs there"]]);
+        await updateRecord(db, "applicationAsset", (await records("applicationAsset"))[0].id, { architectureState: "Both" }, ana);
+        assert.deepEqual((await connectionDetails(db, id)).plan.notes, []);
+      });
+
+      it("say when only a database runs there", async () => {
+        const id = await add();
+        const [shop, host] = [await app("Shop"), await asset("host")];
+        show(server("s", "host"), item("d", "shop-db", { kind: "database", facts: { Project: "Shop / production" }, runsOn: ["s"] }));
+        await read(id);
+        await linkTo(id, { d: shop, s: host });
+        await apply(id);
+        assert.deepEqual((await stored()).map((l) => l.role), ["Runs here as a database (production)"]);
+      });
+    });
+
     it("keeps a link until the last item that justifies it is gone", async () => {
       const id = await add();
       const [shop, host] = [await app("Shop"), await asset("host")];

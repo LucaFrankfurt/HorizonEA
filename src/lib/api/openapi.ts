@@ -746,7 +746,7 @@ const SCHEMAS: Record<string, JsonSchema> = {
         certain: { type: "boolean", description: "false when a step on the path only may be a dependency" },
         path: listOf(
           object({
-            via: { ...named(["interface", "usage", "platform", "hosting"]), description: "An interface, the use of a technology, an asset that runs on a technology, or an application that runs on an asset" },
+            via: { ...named(["interface", "usage", "platform", "hosting", "entry"]), description: "An interface, the use of a technology, an asset that runs on a technology, an application that runs on an asset, or an application that is reached through the one in front of it" },
             id: { ...uuid, description: "Id of the interface, link or asset" },
             name: { type: ["string", "null"] },
             integrationPattern: { type: ["string", "null"], description: "For an interface" },

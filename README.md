@@ -25,7 +25,7 @@
 - [npm scripts](#npm-scripts)
 - [Domain model](#domain-model)
 - [How risk, EOL and delta are calculated](#how-risk-eol-and-delta-are-calculated)
-- [Planning tools](#planning-tools): EOL dates, impact, completing an initiative, capabilities, run costs
+- [Planning tools](#planning-tools): EOL dates, impact, where an application runs, completing an initiative, capabilities, run costs
 - [Change history and webhooks](#change-history-and-webhooks)
 - [Connections](#connections) to Coolify and GitHub
 - [Import & export](#import--export)
@@ -41,7 +41,7 @@
 | **Executive dashboard** | KPI tiles (active applications, EOL warnings in the next 6 / 12 months, active & blocked initiatives, high-risk dependencies), **Risk Radar** (rings = severity, sectors = business domain, dot size = criticality), top risks, upcoming EOL dates and those **without a timely plan**, run costs, As-Is → To-Be delta and portfolio distributions. Every figure opens the matching list. |
 | **As-Is / To-Be / Delta switcher** | Global toggle in the header. Tables, interface lists, the capability map and the landscape map show the current state, the target state, or a diff that highlights systems and interfaces being **introduced**, **modified** or **decommissioned**. |
 | **Search and views** | **Ctrl/Cmd+K** finds records of every type and runs frequent commands. Filters, sorting and the architecture state are part of the address: send a link, or save the view under a name for everyone. |
-| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, deployments, interfaces (inbound/outbound), impact, capabilities, run costs, related initiatives and change history – all editable in place. |
+| **Applications** | Portfolio table with search, filters, sorting and computed risk; detail pages with risk findings, technology stack, [where it runs](#where-an-application-runs), interfaces (inbound/outbound), impact, capabilities, run costs, related initiatives and change history – all editable in place. |
 | **Technologies & EOL** | Technology catalog with vendor lifecycle dates and standardization status (*Approved → Containment → Sunset → Prohibited*), plus a **Gantt-style lifecycle timeline** for technologies, applications and assets with warning thresholds (amber within 6 months, red past EOL, hatched extended support / use past end of support). Dates can be [looked up at endoflife.date](#eol-dates). |
 | **IT Assets** | Servers, clusters, cloud accounts, network & storage – with environment, location, OS/platform (linked to the catalog, so assets inherit OS EOL risk) and hardware end of support. |
 | **Landscape map** | React Flow dependency graph with auto-layout (data-flow or domain lanes), filters (domain, criticality, lifecycle, high risk), colouring by domain / risk / lifecycle / criticality, optional technology and asset layers, neighbourhood or [impact](#impact-analysis) highlighting and a details panel. |
@@ -467,7 +467,29 @@ The dashboard lists every end of life within 12 months **without a timely plan**
 | Asynchronous Messaging, Event Streaming, File Transfer, ETL / Batch | sender → receiver | the receiver |
 | Database Integration | owner → reader | the reader; the owner *possibly* |
 
-Bidirectional interfaces make both sides depend on each other. As-Is and To-Be are analysed separately, retired applications are left out, and losing an asset outside production is only a *possible* effect. If you entered synchronous APIs as provider → consumer, swap source and target.
+Bidirectional interfaces make both sides depend on each other. Besides its interfaces an application needs:
+
+| What goes away | The application is affected |
+| --- | --- |
+| A technology it uses | yes |
+| An IT asset it runs on | yes if it runs there in production, otherwise *possibly* |
+| An application in front of it, such as a CDN | yes if every place in production is reached through it, otherwise *possibly* |
+| A message broker or gateway that passes an interface on | like the interface: whoever depends on it |
+
+The environment is the one entered for the application on that asset, or else that of the asset. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
+
+### Where an application runs
+
+The card **How it runs** on an application lists, for each environment, the servers with their location, the addresses, what stands in front of them, and where the other end of each interface runs. The page of an IT asset shows the same from the other side. With a [connection to Coolify](#connections) this fills itself. Enter only what no connection knows, with **Link IT asset** or the pencil next to a place:
+
+| Field | When to fill it in |
+| --- | --- |
+| Environment | When it differs from that of the IT asset, e.g. a staging copy on a production server. One entry for each environment |
+| Address | When no connection finds it, e.g. `https://shop.example.com` or `db.internal:5432`. No passwords |
+| In front of it | When a CDN or gateway takes the calls from outside first |
+| Architecture state | For a planned move: *As-Is* for the old place, *To-Be* for the new one |
+
+On an interface, **Passed on by** names a message broker or gateway in between. The two real ends stay source and target.
 
 ### Completing an initiative
 
@@ -571,7 +593,7 @@ With **Read every day and apply the changes** the server reads the source once a
 | Changes by itself | Stays with you |
 | --- | --- |
 | Adds technologies that are missing in the catalog, with their dates | Which item is which application or server |
-| Links applications to the technologies they use and the servers they run on | Dates, names and links that somebody has entered. Only empty fields of a technology are filled in |
+| Links applications to the technologies they use and the servers they run on | Dates, names and links that somebody has entered. Only empty fields of a technology are filled in, and next to an entry about where an application runs no second one is added |
 | Updates the operating system of a server when the source reports a newer version of it, e.g. Ubuntu 22.04 → 24.04 | Any other difference in the operating system. It is only pointed out |
 | Removes links it has added itself when the source no longer confirms them | Records. A connection never deletes one, also not when you delete the connection |
 
@@ -589,7 +611,7 @@ A link that you delete although the source still confirms it comes back with the
 - **JSON snapshot** (`GET /api/export`): `{ "format": "horizon-ea", "version": 1, "exportedAt": "…", "data": { "applications": [...], "technologies": [...], … } }` – re-importable as a backup (`replace` mode restores it exactly). It holds the architecture records, not users, tokens, webhooks, connections or the change history; use `pg_dump` for those.
 - **CSV per collection** (`GET /api/export/:collection?format=csv`): one row per record with `id` columns **and** readable reference columns, e.g. `sourceApplicationId, sourceApplication`.
 - **Import** (`POST /api/import`, or the Import / Export page), up to 20 MB as a file or JSON body:
-  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
+  - `merge` (default) – rows are matched by `id`, then by natural key without regard to letter case: name (technologies: name and version; interfaces: name, source and target; links and initiative items: the records they connect; application and IT asset: also the environment, and a file without that column means the only link between the two; run costs: application, category and start). Matches are updated (columns missing from the file are left untouched, an empty cell in an optional text or date column clears the value), others created. Importing the same file twice changes nothing.
   - `replace` – deletes all data first, then imports; a snapshot is restored including its created and updated times. Needs the role `admin`, `ALLOW_REPLACE_IMPORT` and `confirmDelete=<number of records that get deleted>`. A dry run reports this number as `deletes`; the page asks for confirmation.
   - References may be given as ids **or** readable names (`sourceApplication=SAP ECC 6.0`, `technology=PostgreSQL 17`); enum values are matched case-insensitively (`tier1`, `on premises`); dates accept `YYYY-MM-DD` and `DD.MM.YYYY`.
   - **All-or-nothing**: if any row has a problem nothing is written and the response (HTTP 422) lists every problem per row. CSV rows are numbered as in a spreadsheet, with the header in row 1. Use `dryRun=true` to validate only: it finds everything the import would run into.

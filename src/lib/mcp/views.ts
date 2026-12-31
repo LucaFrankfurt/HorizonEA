@@ -8,6 +8,8 @@ import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, Initiative, Interface, Technology } from "../db/schema";
 import { interfaceDelta, TRANSFORMING_STRATEGIES } from "../delta";
 import { eolStatus, techLabel } from "../risk";
+import type { Deployment } from "../runtime";
+import { placesOn, runtimeOf, type Place } from "../runtime-view";
 import { applicationCostView, initiativeCostView, portfolioCostView } from "./cost-views";
 import { labelOf, rowsOf } from "./lookup";
 
@@ -73,11 +75,23 @@ export function applicationSummary(model: LoadedModel, app: Application) {
   };
 }
 
-export function applicationDetail(model: LoadedModel, app: Application) {
+/** Where an application runs, for either end of the link. `linkId` is null for what only a connection knows. */
+const placeView = ({ environment, role, addresses, proxy, entry, state, found }: Place) => ({
+  environment,
+  role,
+  addresses,
+  proxy,
+  entryApplication: entry?.name ?? null,
+  architectureState: state,
+  source: found ? "connection" : "entered",
+});
+
+export function applicationDetail(model: LoadedModel, app: Application, deployments: Deployment[]) {
   const technologies = byId(model.technologies);
   const assets = byId(model.assets);
   const applications = byId(model.applications);
   const risk = model.risks.get(app.id);
+  const runtime = runtimeOf(model, deployments, app.id);
   return {
     ...recordView(model, "application", app),
     delta: model.deltas.get(app.id),
@@ -106,12 +120,17 @@ export function applicationDetail(model: LoadedModel, app: Application) {
           standardizationStatus: tech.standardizationStatus,
         };
       }),
-    assets: model.applicationAssets
-      .filter((link) => link.applicationId === app.id)
-      .map((link) => {
-        const asset = assets.get(link.assetId)!;
-        return { linkId: link.id, id: asset.id, name: asset.name, assetType: asset.assetType, environment: asset.environment, role: link.role, eolDate: asset.eolDate };
-      }),
+    assets: runtime
+      .flatMap((r) => r.places)
+      .map((place) => ({
+        linkId: place.linkId,
+        id: place.asset?.id ?? null,
+        name: place.asset?.name ?? null,
+        assetType: place.asset?.assetType ?? null,
+        location: place.asset?.location ?? null,
+        eolDate: assets.get(place.asset?.id ?? "")?.eolDate ?? null,
+        ...placeView(place),
+      })),
     capabilities: model.applicationCapabilities
       .filter((link) => link.applicationId === app.id)
       .map((link) => ({
@@ -135,8 +154,14 @@ export function applicationDetail(model: LoadedModel, app: Application) {
           dataFlow: i.dataFlow,
           protocol: i.protocol,
           integrationPattern: i.integrationPattern,
+          viaApplication: applications.get(i.viaApplicationId ?? "")?.name ?? null,
           direction: i.direction,
           architectureState: i.architectureState,
+          partnerRunsOn: runtime.flatMap(({ environment, otherEnds }) =>
+            otherEnds
+              .filter((end) => end.interfaceId === i.id)
+              .flatMap((end) => end.places.map(({ asset, addresses, state }) => ({ environment, asset: asset?.name ?? null, addresses, architectureState: state }))),
+          ),
         };
       }),
     runCosts: applicationCostView(model, app),
@@ -228,21 +253,19 @@ export function assetSummary(model: LoadedModel, asset: Asset) {
     operatingSystemEolStatus: platform ? technologyEol(platform, model.today) : null,
     eolDate: asset.eolDate,
     eolStatus: eolStatus(asset.eolDate, model.today),
-    applicationCount: model.applicationAssets.filter((l) => l.assetId === asset.id).length,
+    applicationCount: new Set(model.applicationAssets.filter((l) => l.assetId === asset.id).map((l) => l.applicationId)).size,
   };
 }
 
-export function assetDetail(model: LoadedModel, asset: Asset) {
+export function assetDetail(model: LoadedModel, asset: Asset, deployments: Deployment[]) {
   const applications = byId(model.applications);
   return {
     ...recordView(model, "asset", asset),
     ...assetSummary(model, asset),
-    applications: model.applicationAssets
-      .filter((link) => link.assetId === asset.id)
-      .map((link) => {
-        const app = applications.get(link.applicationId)!;
-        return { linkId: link.id, id: app.id, name: app.name, criticality: app.criticality, lifecycleStatus: app.lifecycleStatus, role: link.role };
-      }),
+    applications: placesOn(model, deployments, asset.id).map((place) => {
+      const app = applications.get(place.application.id)!;
+      return { linkId: place.linkId, id: app.id, name: app.name, criticality: app.criticality, lifecycleStatus: app.lifecycleStatus, ...placeView(place) };
+    }),
   };
 }
 

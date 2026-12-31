@@ -3,6 +3,7 @@ import type { ViewMode } from "./delta";
 import type { ArchitectureState, IntegrationPattern } from "./domain";
 import type { LoadedModel } from "./data/portfolio";
 import { techLabel } from "./risk";
+import { FOUND_ROLE, keepsData } from "./runtime";
 
 /**
  * "What breaks if this goes away?" – follows the dependencies from an
@@ -22,11 +23,23 @@ import { techLabel } from "./risk";
  * | Database Integration   | owner → reader       | The reader. The owner only may: both work on the same  |
  * |                        |                      | database, but what the reader does there is not known. |
  *
- * A bidirectional interface makes both sides depend on each other.
+ * A bidirectional interface makes both sides depend on each other. An
+ * application the data is passed on by, e.g. a message broker, breaks the
+ * interface for whoever depends on it.
  *
- * An application depends on its technologies and on the assets it runs on, and
- * an asset on its platform. Losing an asset outside production only may affect
- * the application.
+ * What an application needs besides its interfaces:
+ *
+ * | Goes away                   | The application is affected                              |
+ * | --------------------------- | -------------------------------------------------------- |
+ * | A technology it uses        | Yes                                                      |
+ * | An asset it runs on         | Yes, if it runs there in production; otherwise possibly. |
+ * |                             | The environment is that of the link, or of the asset.    |
+ * | An application in front of  | Yes, if every place in production is reached through it; |
+ * | it, e.g. a CDN              | otherwise possibly. Places that only keep data are left  |
+ * |                             | out: nobody calls them from outside.                     |
+ *
+ * An asset depends on its platform. A link of the current or of the target
+ * landscape only counts there.
  */
 type Dependence = "yes" | "maybe" | "no";
 
@@ -50,8 +63,8 @@ export interface ImpactStart {
 }
 
 export interface ImpactStep {
-  /** interface; usage of a technology; platform of an asset; hosting of an application on an asset. */
-  via: "interface" | "usage" | "platform" | "hosting";
+  /** interface; usage of a technology; platform of an asset; hosting of an application on an asset; entry to an application through the one in front of it. */
+  via: "interface" | "usage" | "platform" | "hosting" | "entry";
   /** Interface, link or asset behind the step. */
   id: string;
   /** Name of the interface, or what the technology or asset is used for. */
@@ -74,10 +87,10 @@ interface ImpactApplication {
 /** The part of the portfolio the analysis reads. */
 export interface ImpactModel {
   applications: ImpactApplication[];
-  interfaces: Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "integrationPattern" | "direction" | "architectureState">[];
+  interfaces: Pick<Interface, "id" | "name" | "sourceApplicationId" | "targetApplicationId" | "viaApplicationId" | "integrationPattern" | "direction" | "architectureState">[];
   assets?: Pick<Asset, "id" | "name" | "environment" | "operatingSystemId">[];
   applicationTechnologies?: Pick<ApplicationTechnology, "id" | "applicationId" | "technologyId" | "usage">[];
-  applicationAssets?: Pick<ApplicationAsset, "id" | "applicationId" | "assetId" | "role">[];
+  applicationAssets?: Pick<ApplicationAsset, "id" | "applicationId" | "assetId" | "role" | "environment" | "entryApplicationId" | "architectureState">[];
 }
 
 export interface AffectedApplication extends Omit<ImpactApplication, "architectureState"> {
@@ -110,14 +123,17 @@ function dependencySteps(model: ImpactModel, start: ImpactStart, landscape: Land
   );
   const assets = new Map((model.assets ?? []).map((a) => [a.id, a]));
 
-  for (const { id, name, sourceApplicationId, targetApplicationId, integrationPattern, direction, architectureState } of model.interfaces) {
+  for (const { id, name, sourceApplicationId, targetApplicationId, viaApplicationId, integrationPattern, direction, architectureState } of model.interfaces) {
     const source = running.get(sourceApplicationId);
     const target = running.get(targetApplicationId);
     if (!source || !target || !existsIn(architectureState, landscape)) continue;
     const depends = direction === "Bidirectional" ? { source: "yes", target: "yes" } : DEPENDENCE[integrationPattern];
     const step = { via: "interface" as const, id, name, integrationPattern };
-    if (depends.source !== "no") add(target, { ...step, certain: depends.source === "yes", to: source });
-    if (depends.target !== "no") add(source, { ...step, certain: depends.target === "yes", to: target });
+    const between = running.get(viaApplicationId ?? "");
+    for (const [end, other, dependence] of [[source, target, depends.source], [target, source, depends.target]] as const) {
+      if (dependence === "no") continue;
+      for (const from of between ? [other, between] : [other]) add(from, { ...step, certain: dependence === "yes", to: end });
+    }
   }
   for (const { id, applicationId, technologyId, usage } of model.applicationTechnologies ?? []) {
     const to = running.get(applicationId);
@@ -126,9 +142,21 @@ function dependencySteps(model: ImpactModel, start: ImpactStart, landscape: Land
   for (const { id, name, operatingSystemId } of assets.values()) {
     if (operatingSystemId) add({ type: "technology", id: operatingSystemId }, { via: "platform", id, name: null, integrationPattern: null, certain: true, to: { type: "asset", id, name } });
   }
-  for (const { id, applicationId, assetId, role } of model.applicationAssets ?? []) {
-    const to = running.get(applicationId);
-    if (to) add({ type: "asset", id: assetId }, { via: "hosting", id, name: role, integrationPattern: null, certain: assets.get(assetId)?.environment === "Prod", to });
+
+  const places = (model.applicationAssets ?? [])
+    .filter((link) => running.has(link.applicationId) && existsIn(link.architectureState, landscape))
+    .map((link) => ({ ...link, inProduction: (link.environment ?? assets.get(link.assetId)?.environment) === "Prod" }));
+  for (const { id, applicationId, assetId, role, inProduction } of places) {
+    add({ type: "asset", id: assetId }, { via: "hosting", id, name: role?.startsWith(FOUND_ROLE) ? null : role, integrationPattern: null, certain: inProduction, to: running.get(applicationId)! });
+  }
+  /** Where calls from outside arrive in production, by application. */
+  const reached = new Map<string, typeof places>();
+  for (const place of places) if (place.inProduction && !keepsData(place)) reached.set(place.applicationId, [...(reached.get(place.applicationId) ?? []), place]);
+  for (const { id, applicationId, entryApplicationId } of places) {
+    const entry = running.get(entryApplicationId ?? "");
+    const production = reached.get(applicationId) ?? [];
+    const certain = production.length > 0 && production.every((place) => place.entryApplicationId === entryApplicationId);
+    if (entry) add(entry, { via: "entry", id, name: null, integrationPattern: null, certain, to: running.get(applicationId)! });
   }
   return steps;
 }

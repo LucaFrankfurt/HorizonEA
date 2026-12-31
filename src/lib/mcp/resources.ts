@@ -5,7 +5,8 @@ import type { LoadedModel } from "../data/portfolio";
 import type { Application, Asset, Initiative, Technology } from "../db/schema";
 import type { DataChange, RecordChange } from "../events";
 import { exportRows, resourceBySlug, toCsv } from "../import-export";
-import { loadContextModel, type McpContext } from "./context";
+import type { Deployment } from "../runtime";
+import { loadContextDeployments, loadContextModel, type McpContext } from "./context";
 import { dataModelGuide } from "./guide";
 import { findRecord, labelOf, nounOf, rowsOf } from "./lookup";
 import { applicationDetail, assetDetail, initiativeDetail, portfolioSummary, technologyDetail } from "./views";
@@ -13,10 +14,10 @@ import { applicationDetail, assetDetail, initiativeDetail, portfolioSummary, tec
 export const DASHBOARD_URI = "horizon://dashboard";
 
 /** Collections whose records are addressable resources. */
-const DETAILS: Partial<Record<ResourceKey, (model: LoadedModel, row: Row) => Record<string, unknown>>> = {
-  application: (m, row) => applicationDetail(m, row as unknown as Application),
+const DETAILS: Partial<Record<ResourceKey, (model: LoadedModel, row: Row, deployments: Deployment[]) => Record<string, unknown>>> = {
+  application: (m, row, deployments) => applicationDetail(m, row as unknown as Application, deployments),
   technology: (m, row) => technologyDetail(m, row as unknown as Technology),
-  asset: (m, row) => assetDetail(m, row as unknown as Asset),
+  asset: (m, row, deployments) => assetDetail(m, row as unknown as Asset, deployments),
   initiative: (m, row) => initiativeDetail(m, row as unknown as Initiative),
 };
 export const RECORD_RESOURCES = Object.keys(DETAILS) as ResourceKey[];
@@ -96,7 +97,7 @@ export function registerResources(server: McpServer, ctx: McpContext) {
       (uri, { record }) =>
         read(uri, async () => {
           const m = await model();
-          return json(uri, DETAILS[key]!(m, findRecord(m, key, decode(record))));
+          return json(uri, DETAILS[key]!(m, findRecord(m, key, decode(record)), await loadContextDeployments(ctx, m)));
         }),
     );
   }

@@ -30,9 +30,11 @@ export interface Deployment {
   proxy: string | null;
   /** Found by a connection. Otherwise somebody has entered it. */
   found: boolean;
+  /** The entry of an application on an asset that belongs to it, if there is one. */
+  linkId?: string;
 }
 
-/** An interface in one environment. An end without a deployment, such as a SaaS, is null. */
+/** An interface in one environment. An end without a deployment there, such as a SaaS, is null. */
 export interface RuntimePath {
   interfaceId: string;
   environment: Environment;
@@ -40,89 +42,153 @@ export interface RuntimePath {
   /** Application that passes the data on. */
   viaApplicationId: string | null;
   to: Deployment | null;
-  /** False when the target runs in several places and nothing says which one answers. */
+  /** The landscape in which the interface and both places exist. */
+  state: ArchitectureState;
+  /** False when nothing says which place answers: it runs in several there, or only in other environments. */
   certain: boolean;
 }
 
 export type RuntimeItem = Pick<LoadedItem, "connectionId" | "kind" | "externalId" | "name" | "snapshot" | "decision" | "recordId" | "missingSince">;
 
-/** "Shop / staging" or "db-dev-1"; everything that does not say so is taken for production. */
+/**
+ * "Shop / staging" or "db-dev-1"; everything that does not say so is taken for
+ * production. Coolify calls the first environment of every project "production",
+ * so the name of the item counts as well, but not that of the project: "Dev tools / production".
+ */
 export function environmentOf({ name, snapshot }: Pick<ConnectionItem, "name" | "snapshot">): Environment {
-  const words = `${name} ${snapshot.facts.Project ?? ""}`.toLowerCase().split(/[^a-z]+/);
-  if (words.some((word) => ["dev", "development"].includes(word))) return "Dev";
-  return words.some((word) => ["staging", "stage", "test", "testing"].includes(word)) ? "Staging" : "Prod";
+  for (const text of [snapshot.facts.Project?.split(" / ").at(-1) ?? "", name]) {
+    const words = text.toLowerCase().split(/[^a-z]+/);
+    if (words.some((word) => ["dev", "development"].includes(word))) return "Dev";
+    if (words.some((word) => ["staging", "stage", "test", "testing"].includes(word))) return "Staging";
+  }
+  return "Prod";
 }
 
 const RUNS: ReadonlySet<string> = new Set(["application", "service", "database"]);
 const listed = (text: string | undefined) => text?.split(", ").filter(Boolean) ?? [];
-const unique = (values: string[]) => [...new Set(values)];
+const unique = <T>(values: T[]) => [...new Set(values)];
+const bare = (address: string) => address.toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/\/$/, "");
+/** "https://shop.example.com/" and "shop.example.com" are the same address; the first one is kept. */
+const uniqueAddresses = (addresses: string[]) => addresses.filter((address, i) => addresses.findIndex((other) => bare(other) === bare(address)) === i);
 
-/** What the connections have found, completed by what people have entered. */
+/** Role of the links a connection adds. It says nothing about a place that the place itself does not. */
+export const FOUND_ROLE = "Runs here";
+
+/** An asset that only keeps data does not answer calls to the application, and does not make them. */
+export const keepsData = ({ role }: { role: string | null }) => /data ?base|datenbank|storage|speicher|\bdb\b/i.test(role ?? "");
+
+/** What the connections have found, completed by what people have entered. Each place appears once. */
 export function deploymentsOf(model: Pick<PortfolioModel, "assets" | "applicationAssets">, items: RuntimeItem[]): Deployment[] {
   const present = items.filter((item) => item.decision === "linked" && item.recordId && !item.missingSince);
   const servers = new Map(present.filter((item) => item.kind === "server").map((item) => [`${item.connectionId} ${item.externalId}`, item]));
+  const proxies = new Map([...servers.values()].flatMap(({ recordId, snapshot }) => (snapshot.facts.Proxy ? [[recordId!, snapshot.facts.Proxy] as const] : [])));
 
-  const found = new Map<string, Deployment>();
+  /** The places of an application on an asset. */
+  const places = new Map<string, Deployment[]>();
+  const placesAt = (applicationId: string, assetId: string | null) => {
+    const key = `${applicationId} ${assetId}`;
+    if (!places.has(key)) places.set(key, []);
+    return places.get(key)!;
+  };
+  const newPlace = (applicationId: string, assetId: string | null, environment: Environment, found: boolean): Deployment => {
+    const place: Deployment = { applicationId, assetId, environment, state: "Both", role: null, addresses: [], entryApplicationId: null, proxy: proxies.get(assetId ?? "") ?? null, found };
+    placesAt(applicationId, assetId).push(place);
+    return place;
+  };
+
   for (const item of present) {
     if (!RUNS.has(item.kind)) continue;
     const environment = environmentOf(item);
     for (const uuid of item.snapshot.runsOn.length ? item.snapshot.runsOn : [""]) {
-      const server = servers.get(`${item.connectionId} ${uuid}`);
-      const key = `${item.recordId} ${server?.recordId} ${environment}`;
-      const known = found.get(key);
-      found.set(key, {
-        applicationId: item.recordId!,
-        assetId: server?.recordId ?? null,
-        environment,
-        state: "Both",
-        role: null,
-        addresses: unique([...(known?.addresses ?? []), ...listed(item.snapshot.facts.Domains)]),
-        entryApplicationId: null,
-        proxy: server?.snapshot.facts.Proxy ?? null,
-        found: true,
-      });
+      const assetId = servers.get(`${item.connectionId} ${uuid}`)?.recordId ?? null;
+      const known = placesAt(item.recordId!, assetId).find((d) => d.environment === environment);
+      const place = known ?? newPlace(item.recordId!, assetId, environment, true);
+      // Next to its database the application itself may run there.
+      place.role = item.kind === "database" && (!known || known.role) ? "Database" : null;
+      place.addresses = uniqueAddresses([...place.addresses, ...listed(item.snapshot.facts.Domains)]);
     }
   }
 
   const assets = new Map(model.assets.map((asset) => [asset.id, asset]));
-  const entered: Deployment[] = [];
-  for (const { applicationId, assetId, environment, role, address, entryApplicationId, architectureState } of model.applicationAssets) {
-    const same = [...found.values()].filter((d) => d.applicationId === applicationId && d.assetId === assetId && (!environment || d.environment === environment));
-    // An entry about a place the connection knows as well only adds what the connection cannot know.
-    for (const deployment of same) {
-      deployment.role ??= role;
-      deployment.entryApplicationId ??= entryApplicationId;
-      deployment.state = architectureState;
-      if (address) deployment.addresses = unique([address, ...deployment.addresses]);
+  // The entry that names its environment knows more about it than one that stands for the whole asset.
+  const links = model.applicationAssets
+    .map((link) => ({ ...link, entered: link.environment, environment: link.environment ?? assets.get(link.assetId)?.environment ?? "Prod" }))
+    .sort((a, b) => Number(!a.entered) - Number(!b.entered));
+
+  /** The connection knows the application, but not its server yet. The only entry that fits says which one it is. */
+  const takeUnplaced = (link: (typeof links)[number]) => {
+    const unplaced = placesAt(link.applicationId, null);
+    const index = unplaced.findIndex((d) => d.environment === link.environment && keepsData(d) === keepsData(link));
+    const fits = (other: typeof link) => other.applicationId === link.applicationId && other.environment === link.environment && other.architectureState !== "To-Be" && keepsData(other) === keepsData(link);
+    if (index < 0 || links.filter(fits).length !== 1 || !fits(link)) return;
+    const [place] = unplaced.splice(index, 1);
+    placesAt(link.applicationId, link.assetId).push(Object.assign(place, { assetId: link.assetId, proxy: proxies.get(link.assetId) ?? null }));
+    return place;
+  };
+
+  for (const link of links) {
+    const { applicationId, assetId, environment, entered, role, architectureState } = link;
+    const here = placesAt(applicationId, assetId);
+    let described = here.filter((d) => d.environment === environment);
+    // Without an environment of its own it stands for the application on that asset, in whatever environments the connection has found it.
+    if (!described.length && !entered && here.some((d) => d.found)) described = here.filter((d) => d.found && !d.linkId);
+    else if (!described.length) described = [takeUnplaced(link) ?? newPlace(applicationId, assetId, environment, false)];
+    for (const place of described) {
+      const first = !place.linkId;
+      // What runs there already is more than planned, even if nobody has said so yet.
+      if (first) place.state = place.found && architectureState === "To-Be" ? "Both" : architectureState;
+      const said = place.found && role?.startsWith(FOUND_ROLE) ? null : role;
+      // A role that does not say so must not hide that only the database was found there.
+      if (said && (first || !place.role)) place.role = place.role && !keepsData(link) ? `${place.role}, ${said}` : said;
+      place.entryApplicationId ??= link.entryApplicationId;
+      place.addresses = uniqueAddresses([...(link.address ? [link.address] : []), ...place.addresses]);
+      place.linkId ??= link.id;
     }
-    if (same.length) continue;
-    entered.push({ applicationId, assetId, environment: environment ?? assets.get(assetId)?.environment ?? "Prod", state: architectureState, role, addresses: address ? [address] : [], entryApplicationId, proxy: null, found: false });
   }
-  return [...found.values(), ...entered];
+  return [...places.values()].flat();
 }
 
-/** An asset that only keeps data does not answer calls to the application, and does not make them. */
-const keepsData = ({ role }: Deployment) => /data ?base|datenbank|storage|speicher|\bdb\b/i.test(role ?? "");
-
-/** Every interface as it runs, once for each environment in which one of its ends does. */
+/**
+ * Every interface as it runs, once for each environment in which one of its ends
+ * does. The current and the target landscape are worked out on their own, so a
+ * planned move never makes the present place uncertain.
+ */
 export function pathsOf(model: Pick<PortfolioModel, "interfaces">, deployments: Deployment[]): RuntimePath[] {
   const byApplication = new Map<string, Deployment[]>();
-  for (const deployment of deployments) byApplication.set(deployment.applicationId, [...(byApplication.get(deployment.applicationId) ?? []), deployment]);
+  for (const deployment of deployments) {
+    const known = byApplication.get(deployment.applicationId);
+    if (known) known.push(deployment);
+    else byApplication.set(deployment.applicationId, [deployment]);
+  }
+  const placesOf = (applicationId: string) => byApplication.get(applicationId) ?? [];
 
-  const placesOf = (applicationId: string, environment: Environment, store: boolean) => {
-    const there = (byApplication.get(applicationId) ?? []).filter((d) => d.environment === environment);
-    const fitting = there.filter((d) => keepsData(d) === store);
-    return fitting.length ? fitting : there;
-  };
-  return model.interfaces.flatMap(({ id: interfaceId, sourceApplicationId, targetApplicationId, viaApplicationId, integrationPattern }) => {
-    const ends = [...(byApplication.get(sourceApplicationId) ?? []), ...(byApplication.get(targetApplicationId) ?? [])];
-    return unique(ends.map((d) => d.environment)).flatMap((name) => {
-      const environment = name as Environment;
-      const from = placesOf(sourceApplicationId, environment, integrationPattern === "Database Integration");
-      const to = placesOf(targetApplicationId, environment, false);
-      return (from.length ? from : [null]).flatMap((a) =>
-        (to.length ? to : [null]).map((b): RuntimePath => ({ interfaceId, environment, from: a, viaApplicationId, to: b, certain: to.length <= 1 })),
-      );
+  return model.interfaces.flatMap(({ id: interfaceId, sourceApplicationId, targetApplicationId, viaApplicationId, integrationPattern, architectureState }) => {
+    // The reader calls the database of the owner. Everywhere else the source calls or sends.
+    const readsDatabase = integrationPattern === "Database Integration";
+    const answering = readsDatabase ? sourceApplicationId : targetApplicationId;
+    return unique([...placesOf(sourceApplicationId), ...placesOf(targetApplicationId)].map((d) => d.environment)).flatMap((environment) => {
+      const paths = new Map<string, RuntimePath>();
+      for (const landscape of ["As-Is", "To-Be"] as const) {
+        const exists = (state: ArchitectureState) => state === "Both" || state === landscape;
+        const ends = (applicationId: string, store: boolean): (Deployment | null)[] => {
+          const there = placesOf(applicationId).filter((d) => d.environment === environment && exists(d.state));
+          const fitting = there.filter((d) => keepsData(d) === store);
+          return fitting.length ? fitting : there.length ? there : [null];
+        };
+        const from = ends(sourceApplicationId, readsDatabase);
+        const to = ends(targetApplicationId, false);
+        if (!exists(architectureState) || (!from[0] && !to[0])) continue;
+        const [place, ...others] = readsDatabase ? from : to;
+        const certain = !others.length && (!!place || !placesOf(answering).length);
+        for (const a of from) {
+          for (const b of to) {
+            const key = [a, b].map((d) => (d ? `on ${d.assetId}` : "")).join(" ");
+            const known = paths.get(key);
+            paths.set(key, { interfaceId, environment, from: a, viaApplicationId, to: b, state: known ? "Both" : landscape, certain: certain && (known?.certain ?? true) });
+          }
+        }
+      }
+      return [...paths.values()];
     });
   });
 }

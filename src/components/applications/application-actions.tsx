@@ -3,7 +3,7 @@
 import { Link2, Pencil, Plus } from "lucide-react";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { EntityFormDialog, type Option } from "@/components/forms/entity-form";
-import { appAssetFields, applicationFields, appTechFields, interfaceFields } from "@/components/forms/fields";
+import { applicationFields, appTechFields, interfaceFields } from "@/components/forms/fields";
 import { Button } from "@/components/ui/button";
 import type { Application, Interface } from "@/lib/db/schema";
 
@@ -47,24 +47,6 @@ export function AddTechnologyLink({ applicationId, technologies }: { application
       endpoint="/api/application-technologies"
       extra={{ applicationId }}
       submitLabel="Add technology"
-    />
-  );
-}
-
-export function AddAssetLink({ applicationId, assets }: { applicationId: string; assets: Option[] }) {
-  return (
-    <EntityFormDialog
-      trigger={
-        <Button variant="ghost" size="sm">
-          <Plus /> Add
-        </Button>
-      }
-      title="Add deployment"
-      description="Record an IT asset this application is deployed on or hosted by."
-      fields={appAssetFields(assets)}
-      endpoint="/api/application-assets"
-      extra={{ applicationId }}
-      submitLabel="Add deployment"
     />
   );
 }

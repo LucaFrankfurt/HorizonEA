@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { addMonths, daysBetween, formatDate, normalizeDate, relativeFromToday } from "../src/lib/dates";
 import { applicationDelta, interfaceDelta, modifiedApplicationIds, visibleInMode } from "../src/lib/delta";
-import { applicationSchema, crossRules, initiativeSchema, interfaceSchema, parsePartial, technologySchema } from "../src/lib/validation";
+import { applicationAssetSchema, applicationSchema, crossRules, initiativeSchema, interfaceSchema, parsePartial, technologySchema } from "../src/lib/validation";
 
 describe("dates", () => {
   it("adds months and clamps to the end of the month", () => {
@@ -71,8 +71,25 @@ describe("validation", () => {
     const id = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
     const iface = interfaceSchema.parse({ name: "loop", sourceApplicationId: id, targetApplicationId: id });
     assert.ok(crossRules.interface(iface).targetApplicationId);
+    const between = (viaApplicationId: string) => Object.keys(crossRules.interface({ sourceApplicationId: "a", targetApplicationId: "b", viaApplicationId }));
+    assert.deepEqual([between("a"), between("b"), between("c")], [["viaApplicationId"], ["viaApplicationId"], []], "what passes the data on is neither end");
+    assert.deepEqual(Object.keys(crossRules.applicationAsset({ applicationId: "a", entryApplicationId: "a" })), ["entryApplicationId"]);
     assert.ok(crossRules.initiativeItem({ kind: "Application" }).sourceApplicationId);
     assert.ok(crossRules.initiativeItem({ kind: "Technology", sourceApplicationId: id, sourceTechnologyId: id }).kind);
+  });
+});
+
+describe("where an application runs", () => {
+  const id = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+  const link = (more: object) => applicationAssetSchema.safeParse({ applicationId: id, assetId: id, ...more });
+
+  it("takes the environment of the asset unless another one is chosen", () => {
+    assert.deepEqual([undefined, null, "", "staging"].map((environment) => link({ environment }).data?.environment), [null, null, null, "Staging"]);
+    assert.match(link({ environment: "Moon" }).error!.issues[0].message, /Prod, Staging, Dev/);
+  });
+  it("takes addresses with and without a scheme, but no access data", () => {
+    for (const address of ["https://shop.example.com", "db.internal:5432", "10.0.0.5", "shop.example.com/api"]) assert.equal(link({ address }).data?.address, address);
+    for (const address of ["see the wiki", "https://ana:secret@shop.example.com", "ana:secret@db.internal:5432"]) assert.equal(link({ address }).success, false, address);
   });
 });
 

@@ -1,18 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AddHostedApplication, AssetHeaderActions } from "@/components/assets/asset-actions";
+import { AssetHeaderActions } from "@/components/assets/asset-actions";
 import { CriticalityBadge, EolBadge, LifecycleBadge, RiskBadge, StandardBadge } from "@/components/badges";
-import { DeleteButton } from "@/components/forms/delete-button";
+import { AddHostedApplication, PlaceActions } from "@/components/deployments/deployment-actions";
+import { PlaceRoute, placeSource, PlaceState } from "@/components/deployments/place-facts";
 import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate, relativeFromToday } from "@/lib/dates";
+import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, platformOptions } from "@/lib/data/options";
 import { impactByLandscape } from "@/lib/impact";
+import { ENVIRONMENTS } from "@/lib/domain";
 import { assessAsset, eolStatus, techLabel } from "@/lib/risk";
+import { placesOn } from "@/lib/runtime-view";
 import { SeverityIcon } from "@/components/badges";
 
 type Props = { params: Promise<{ id: string }> };
@@ -32,8 +36,10 @@ export default async function AssetDetailPage({ params }: Props) {
   const os = asset.operatingSystemId ? model.technologies.find((t) => t.id === asset.operatingSystemId) : undefined;
   const findings = assessAsset(asset, os, today);
   const appsById = new Map(model.applications.map((a) => [a.id, a]));
-  const hosted = model.applicationAssets.filter((l) => l.assetId === asset.id).map((l) => ({ link: l, app: appsById.get(l.applicationId)! }));
-  const hostedIds = new Set(hosted.map((h) => h.app.id));
+  const hosted = placesOn(model, await loadDeployments(model), asset.id);
+  const proxy = hosted.find((place) => place.proxy)?.proxy;
+  const linkById = new Map(model.applicationAssets.map((l) => [l.id, l]));
+  const appOpts = applicationOptions(model.applications);
   const locations = [...new Set(model.assets.map((a) => a.location).filter(Boolean) as string[])].sort();
   const owners = [...new Set(model.assets.map((a) => a.owner).filter(Boolean) as string[])].sort();
   const hw = eolStatus(asset.eolDate, today);
@@ -53,6 +59,7 @@ export default async function AssetDetailPage({ params }: Props) {
         "—"
       ),
     ],
+    ...(proxy ? [["Reverse proxy", proxy] as [string, React.ReactNode]] : []),
     [
       "Hardware end of support",
       <span key="eol">
@@ -116,32 +123,45 @@ export default async function AssetDetailPage({ params }: Props) {
           </Card>
           <Card>
             <CardHeader className="flex-row items-center justify-between">
-              <CardTitle>Hosted applications ({hosted.length})</CardTitle>
-              <AddHostedApplication
-                assetId={asset.id}
-                applications={applicationOptions(model.applications.filter((a) => !hostedIds.has(a.id)))}
-              />
+              <CardTitle>Hosted applications ({new Set(hosted.map((place) => place.application.id)).size})</CardTitle>
+              <AddHostedApplication assetId={asset.id} applications={appOpts} />
             </CardHeader>
             <CardContent>
               {hosted.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No applications are deployed on this asset.</p>
               ) : (
-                <ul className="divide-y">
-                  {hosted.map(({ link, app }) => (
-                    <li key={link.id} className="flex flex-wrap items-center gap-2 py-2">
-                      <div className="min-w-0 flex-1">
-                        <Link href={`/applications/${app.id}`} className="text-sm font-medium hover:text-primary hover:underline">
-                          {app.name}
-                        </Link>
-                        <p className="text-xs text-muted-foreground">{link.role ?? app.businessDomain}</p>
-                      </div>
-                      <CriticalityBadge value={app.criticality} />
-                      <LifecycleBadge value={app.lifecycleStatus} />
-                      <RiskBadge level={model.risks.get(app.id)!.level} />
-                      <DeleteButton url={`/api/application-assets/${link.id}`} name={`deployment of ${app.name}`} compact />
-                    </li>
-                  ))}
-                </ul>
+                <div className="flex flex-col gap-4">
+                  {ENVIRONMENTS.map((environment) => ({ environment, places: hosted.filter((place) => place.environment === environment) }))
+                    .filter(({ places }) => places.length > 0)
+                    .map(({ environment, places }) => (
+                      <section key={environment} aria-label={environment}>
+                        <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{environment}</h4>
+                        <ul className="divide-y rounded-lg border">
+                          {places.map((place) => {
+                            const app = appsById.get(place.application.id)!;
+                            return (
+                              <li key={app.id} className="flex items-start gap-2 px-3 py-2.5">
+                                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <Link href={`/applications/${app.id}`} className="text-sm font-medium hover:text-primary hover:underline">
+                                      {app.name}
+                                    </Link>
+                                    <PlaceState state={place.state} />
+                                    <CriticalityBadge value={app.criticality} />
+                                    <LifecycleBadge value={app.lifecycleStatus} />
+                                    <RiskBadge level={model.risks.get(app.id)!.level} />
+                                  </span>
+                                  <PlaceRoute place={place} />
+                                  <p className="text-xs text-muted-foreground">{[place.role ?? app.businessDomain, placeSource(place)].join(" · ")}</p>
+                                </div>
+                                <PlaceActions place={place} link={linkById.get(place.linkId ?? "")} applications={appOpts} />
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ))}
+                </div>
               )}
             </CardContent>
           </Card>

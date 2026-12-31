@@ -31,7 +31,7 @@ import { useUrlFlag, useUrlState } from "@/components/url-state";
 import type { Interface } from "@/lib/db/schema";
 import { DELTA_META, interfaceDelta, visibleInMode, type DeltaStatus } from "@/lib/delta";
 import { CRITICALITIES, LIFECYCLE_STATUSES, type ArchitectureState, type IntegrationPattern } from "@/lib/domain";
-import { analyzeImpact, impactInView } from "@/lib/impact";
+import { analyzeImpact, impactInView, type ImpactModel } from "@/lib/impact";
 import { EOL_STATUS_META, RISK_META, type EolStatus, type RiskLevel } from "@/lib/risk";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +56,7 @@ export interface MapInterface {
   name: string;
   source: string;
   target: string;
+  via: string | null;
   protocol: string | null;
   pattern: IntegrationPattern;
   direction: Interface["direction"];
@@ -82,6 +83,8 @@ export interface LandscapeData {
   assets: MapAsset[];
   appTech: [string, string][];
   appAssets: [string, string][];
+  /** Where the applications run that have another one in front of them, for the impact analysis. */
+  entries: NonNullable<ImpactModel["applicationAssets"]>;
   domains: string[]; // ordered by size – drives the fixed categorical colour order
 }
 
@@ -287,8 +290,8 @@ function MapInner({ data }: { data: LandscapeData }) {
   // Over the whole landscape: what the filters hide still passes an outage on.
   const impact = useMemo(() => {
     if (!showImpact || selection?.type !== "app") return null;
-    const interfaces = data.interfaces.map((i) => ({ ...i, sourceApplicationId: i.source, targetApplicationId: i.target, integrationPattern: i.pattern, architectureState: i.state }));
-    return impactInView(mode, (landscape) => analyzeImpact({ applications: data.apps, interfaces }, { type: "application", id: selection.id }, landscape));
+    const interfaces = data.interfaces.map((i) => ({ ...i, sourceApplicationId: i.source, targetApplicationId: i.target, viaApplicationId: i.via, integrationPattern: i.pattern, architectureState: i.state }));
+    return impactInView(mode, (landscape) => analyzeImpact({ applications: data.apps, interfaces, applicationAssets: data.entries }, { type: "application", id: selection.id }, landscape));
   }, [showImpact, selection, data, mode]);
 
   const colorFor = (app: MapApp) => {
