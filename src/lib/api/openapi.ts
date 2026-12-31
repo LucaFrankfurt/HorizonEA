@@ -226,6 +226,41 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       errors: [409, 415, 422],
     },
   },
+  "/api/data-objects/{id}/flow": {
+    post: {
+      tag: RESOURCES.flow.label,
+      summary: "Create a flow from the way of a data object",
+      description: "All or nothing. Adds one step for every interface that carries the data object, from its leading application to everyone who gets it, as a start to put in order. 422 when no interface carries it.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson({
+        type: "object",
+        properties: {
+          name: text("Unique name of the flow"),
+          description: { type: ["string", "null"] },
+          trigger: { type: ["string", "null"], description: "What starts it" },
+          owner: { type: ["string", "null"] },
+          state: text("Only the interfaces of this landscape; all by default", { enum: ["As-Is", "To-Be"] }),
+        },
+        required: ["name"],
+      }),
+      status: 201,
+      returns: asJson(ref("Flow")),
+      errors: [404, 409, 415, 422],
+    },
+  },
+  "/api/flows/{id}/order": {
+    post: {
+      tag: RESOURCES.flowStep.label,
+      summary: "Put the steps of a flow in order",
+      description: "All or nothing. Name every step of the flow exactly once; steps in the same inner list happen at the same time. Their positions become 1, 2, 3 and so on. 409 when these are not the steps the flow has.",
+      role: "editor",
+      path: { id: uuid },
+      body: asJson(object({ steps: { ...listOf({ ...listOf(uuid), minItems: 1 }), description: 'Ids of the steps, e.g. [["a"], ["b", "c"], ["d"]]' } })),
+      returns: asJson(listOf(ref("FlowStep"))),
+      errors: [404, 409, 415, 422],
+    },
+  },
   "/api/impact": {
     get: {
       tag: "Analysis",

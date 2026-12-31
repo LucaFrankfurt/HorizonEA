@@ -24,6 +24,7 @@ import { EolPlanNote } from "@/components/eol-plan";
 import { RuntimeCard, type AssetFacts } from "@/components/deployments/runtime-card";
 import { RuntimeHint } from "@/components/deployments/runtime-hint";
 import { CapabilityCard } from "@/components/capabilities/capability-card";
+import { FlowsThrough } from "@/components/flows/flows-through";
 import { DeleteButton } from "@/components/forms/delete-button";
 import { RecordHistory } from "@/components/history/record-history";
 import { ImpactCard } from "@/components/impact/impact-card";
@@ -34,6 +35,7 @@ import { formatDate, relativeFromToday } from "@/lib/dates";
 import { loadDeployments } from "@/lib/data/flows";
 import { loadModel } from "@/lib/data/model";
 import { applicationOptions, assetOptions, technologyOptions } from "@/lib/data/options";
+import { flowsThrough } from "@/lib/flows";
 import { impactByLandscape, withFoundEnvironments } from "@/lib/impact";
 import { eolStatus, techLabel } from "@/lib/risk";
 import { runtimeOf } from "@/lib/runtime-view";
@@ -88,8 +90,11 @@ export default async function ApplicationDetailPage({ params }: Props) {
     .map((i) => {
       const outbound = i.sourceApplicationId === app.id;
       const partnerId = outbound ? i.targetApplicationId : i.sourceApplicationId;
-      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown", viaName: appsById.get(i.viaApplicationId ?? "")?.name ?? null, objects: carried.get(i.id) ?? [] };
+      const steps = model.flowSteps.filter((step) => step.interfaceId === i.id).length;
+      return { ...i, outbound, partnerId, partnerName: appsById.get(partnerId)?.name ?? "Unknown", viaName: appsById.get(i.viaApplicationId ?? "")?.name ?? null, objects: carried.get(i.id) ?? [], steps };
     });
+  // Steps over an interface it only passes on stay when it is deleted.
+  const lostSteps = interfaces.reduce((sum, i) => sum + i.steps, 0) + model.flowSteps.filter((step) => step.applicationId === app.id).length;
   const initiativeById = new Map(model.initiatives.map((i) => [i.id, i]));
   const transformations = model.initiativeItems
     .filter((item) => item.sourceApplicationId === app.id || item.targetApplicationId === app.id)
@@ -107,7 +112,7 @@ export default async function ApplicationDetailPage({ params }: Props) {
         breadcrumb={{ href: "/applications", label: "Applications" }}
         title={app.name}
         description={app.description}
-        actions={<ApplicationHeaderActions app={app} domains={domains} />}
+        actions={<ApplicationHeaderActions app={app} domains={domains} steps={lostSteps} />}
       >
         <div className="flex flex-wrap gap-1.5">
           <CriticalityBadge value={app.criticality} />
@@ -187,6 +192,8 @@ export default async function ApplicationDetailPage({ params }: Props) {
               <InterfaceList rows={interfaces} applications={appOpts} />
             </CardContent>
           </Card>
+
+          <FlowsThrough parts={flowsThrough(model, { applicationId: app.id })} noun="application" />
 
           {runtime.length > 0 ? (
             <RuntimeCard
