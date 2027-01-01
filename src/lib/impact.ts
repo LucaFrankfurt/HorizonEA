@@ -43,8 +43,17 @@ import { callable, foundIn, isFoundLink, servesOf, type Deployment } from "./run
  * An asset depends on its platform. A link of the current or of the target
  * landscape only counts there.
  *
- * A named flow stops when one of its steps needs the start itself or an affected
- * application: at either end, in between, or because it happens in there.
+ * A step of a named flow needs the applications at either end, the one in
+ * between, and the one it happens in. What that says about the flow:
+ *
+ * | A step needs                                            | The flow is affected |
+ * | ------------------------------------------------------- | -------------------- |
+ * | The application that goes away                          | Yes: it stops.       |
+ * | An application that goes down with the technology it    | Yes: it stops.       |
+ * | uses or the asset it runs on in production              |                      |
+ * | Another affected application, e.g. one that calls what  | Possibly: it goes on |
+ * | goes away, or is reached through it, and every one that | with the rest.       |
+ * | itself only possibly is affected                        |                      |
  */
 type Dependence = "yes" | "maybe" | "no";
 
@@ -109,15 +118,15 @@ export interface AffectedApplication extends Omit<ImpactApplication, "architectu
   path: ImpactStep[];
 }
 
-/** A named flow that stops. */
+/** A named flow that stops, or may. */
 export interface AffectedFlow {
   id: string;
   name: string;
-  /** False when the step only may stop. */
+  /** True when a step needs the start itself or what goes down with it; false when one only needs an application that is affected otherwise. */
   certain: boolean;
-  /** The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start. */
+  /** The step that says best why: one that stops if there is any, else one that needs an application which surely is affected, and of those the one nearest to the start. */
   step: { id: string; number: string; name: string };
-  /** What that step needs: the start itself, or an application that is affected. */
+  /** What that step needs. */
   application: { id: string; name: string };
 }
 
@@ -220,40 +229,53 @@ export function analyzeImpact(model: ImpactModel, start: ImpactStart, landscape:
 
 const byCertainty = (a: AffectedFlow, b: AffectedFlow) => Number(b.certain) - Number(a.certain) || a.name.localeCompare(b.name);
 
-/** The named flows that stop with what `affected` lists, those that stop for certain first. */
+/** Steps that take an application down altogether. Over an interface, or behind another application, it only loses a part of what it does. */
+const TAKES_DOWN: ImpactStep["via"][] = ["usage", "platform", "hosting"];
+
+/** The named flows that stop, then those that only need something in `affected`. */
 export function analyzeFlows(model: ImpactModel, start: ImpactStart, landscape: Landscape, affected: AffectedApplication[]): AffectedFlow[] {
   const here = modelIn({ ...model, flowSteps: model.flowSteps ?? [] }, landscape === "To-Be" ? "to-be" : "as-is");
   const names = new Map(here.applications.map((a) => [a.id, a.name]));
-  const gone = new Map(affected.map(({ id, certain, distance }) => [id, { certain, distance }]));
-  if (start.type === "application" && names.has(start.id)) gone.set(start.id, { certain: true, distance: 0 });
-  if (!gone.size) return [];
+  const needs = new Map(affected.map(({ id, certain, distance }) => [id, { down: false, certain, distance }]));
+  if (start.type === "application") {
+    if (names.has(start.id)) needs.set(start.id, { down: true, certain: true, distance: 0 });
+  } else {
+    const takesDown = [...dependencySteps(model, start, landscape)].map(([from, steps]) => [from, steps.filter((step) => step.certain && TAKES_DOWN.includes(step.via))] as const);
+    for (const path of shortestPaths(new Map(takesDown), keyOf(start)).values()) {
+      const to = path.at(-1)?.to;
+      if (to?.type === "application") needs.set(to.id, { down: true, certain: true, distance: path.length });
+    }
+  }
+  if (!needs.size) return [];
   return (model.flows ?? [])
     .flatMap(({ id, name }): AffectedFlow[] => {
       const [hit] = stagesOf(here, id)
         .stages.flat()
-        .flatMap(({ step, number, from, via, to }) => [from, via, to].flatMap((needed) => (needed && gone.has(needed) ? [{ step, number, needed, ...gone.get(needed)! }] : [])))
-        .sort((a, b) => Number(b.certain) - Number(a.certain) || a.distance - b.distance);
+        .flatMap(({ step, number, from, via, to }) => [from, via, to].flatMap((needed) => (needed && needs.has(needed) ? [{ step, number, needed, ...needs.get(needed)! }] : [])))
+        .sort((a, b) => Number(b.down) - Number(a.down) || Number(b.certain) - Number(a.certain) || a.distance - b.distance);
       if (!hit) return [];
-      const { step, number, needed, certain } = hit;
-      return [{ id, name, certain, step: { id: step.id, number, name: step.name }, application: { id: needed, name: names.get(needed)! } }];
+      const { step, number, needed, down } = hit;
+      return [{ id, name, certain: down, step: { id: step.id, number, name: step.name }, application: { id: needed, name: names.get(needed)! } }];
     })
     .sort(byCertainty);
 }
 
 /** What the current view shows. The delta view covers both landscapes and names the ones in which something is affected. */
-function inView<T extends { id: string }>(mode: ViewMode, analyze: (landscape: Landscape) => T[]): (T & { state: ArchitectureState })[] {
+function inView<T>(mode: ViewMode, analyze: (landscape: Landscape) => T[], idOf: (row: T) => string): (T & { state: ArchitectureState })[] {
   if (mode !== "delta") {
     const state = mode === "to-be" ? "To-Be" : "As-Is";
     return analyze(state).map((row) => ({ ...row, state }));
   }
-  const target = new Map(analyze("To-Be").map((row) => [row.id, row]));
-  const rows = analyze("As-Is").map((row) => ({ ...row, state: target.delete(row.id) ? ("Both" as const) : ("As-Is" as const) }));
+  const target = new Map(analyze("To-Be").map((row) => [idOf(row), row]));
+  const rows = analyze("As-Is").map((row) => ({ ...row, state: target.delete(idOf(row)) ? ("Both" as const) : ("As-Is" as const) }));
   return [...rows, ...[...target.values()].map((row) => ({ ...row, state: "To-Be" as const }))];
 }
 
 export type ImpactRow = AffectedApplication & { state: ArchitectureState };
-export const impactInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedApplication[]): ImpactRow[] => inView(mode, analyze).sort(byUrgency);
-export const flowsInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedFlow[]) => inView(mode, analyze).sort(byCertainty);
+export const impactInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedApplication[]): ImpactRow[] => inView(mode, analyze, (row) => row.id).sort(byUrgency);
+export type FlowRow = AffectedFlow & { state: ArchitectureState };
+/** A flow that stops in one state and only may in the other is there twice. */
+export const flowsInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedFlow[]): FlowRow[] => inView(mode, analyze, (row) => `${row.id} ${row.certain}`).sort(byCertainty);
 
 export interface Impact {
   affected: AffectedApplication[];

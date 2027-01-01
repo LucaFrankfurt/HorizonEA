@@ -610,7 +610,7 @@ Bidirectional interfaces make both sides depend on each other. Besides its inter
 | An application in front of it, such as a CDN | yes if every place in production is reached through it, otherwise *possibly* |
 | A message broker or gateway that passes an interface on | like the interface: whoever depends on it |
 
-**Flows that stop** names the [flows](#flows) with a step that needs what goes away, or an application that is affected by it, and says which step that is. When the application only *possibly* is affected, so is the flow. The REST answer and `analyze_impact` have them as `flows`.
+**Flows that stop** names the [flows](#flows) with a step that needs the application that goes away, or one that goes down with the technology it uses or the asset it runs on in production, and says which step that is. **Flows that may be affected** only need an application that is affected in another way, for example because it calls the one that goes away: without the mail service the shop cannot send mails, but it still takes payments. Flows that need an application which itself only *possibly* is affected are there as well. The REST answer and `analyze_impact` have both as `flows`, the second kind with `certain: false`.
 
 The environment is the one entered for the application on that asset, or else that of the asset. For a link that a connection has added, it is the one in which the application was found there. As-Is and To-Be are analysed separately, so a planned move only counts in To-Be. Retired applications are left out. If you entered synchronous APIs as provider → consumer, swap source and target.
 

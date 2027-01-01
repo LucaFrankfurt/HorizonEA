@@ -266,7 +266,7 @@ export const ENDPOINTS: Record<string, Partial<Record<Method, Endpoint>>> = {
       tag: "Analysis",
       summary: "What is affected when something goes away",
       description:
-        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones. `flows` names the flows that stop because one of their steps needs the start or an affected application.",
+        "Follows the dependencies from one application, asset or technology over any number of steps. Give exactly one of the three ids. The nearest applications come first, then the most critical ones. `flows` names the flows that stop because one of their steps needs the application that goes away, or one that goes down with its technology or with its asset in production. After them come those that only need an application that is affected in another way, or may be (`certain` = false).",
       role: "viewer",
       query: {
         applicationId: { ...uuid, description: "Start at this application" },
@@ -879,12 +879,12 @@ const SCHEMAS: Record<string, JsonSchema> = {
         object({
           id: uuid,
           name: { type: "string" },
-          certain: { type: "boolean", description: "false when the step only may stop" },
-          step: object({ id: uuid, number: { type: "string", description: "`3`, or `3a` and `3b` for steps at the same time" }, name: { type: "string" } }, "The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start"),
-          application: object({ id: uuid, name: { type: "string" } }, "What the step needs: the start itself, or an application that is affected"),
+          certain: { type: "boolean", description: "true when the step needs the application that goes away, or one that goes down with its technology or with its asset in production; false when it only needs an application that is affected in another way, or may be, so that the flow may go on" },
+          step: object({ id: uuid, number: { type: "string", description: "`3`, or `3a` and `3b` for steps at the same time" }, name: { type: "string" } }, "The step that says best why: one that stops if there is any, else one that needs an application which surely is affected, and of those the one nearest to the start"),
+          application: object({ id: uuid, name: { type: "string" } }, "What the step needs: the start itself, or an application that goes down with it or is affected"),
         }),
       ),
-      description: "Flows that stop, those that stop for certain first",
+      description: "Flows that stop, then those that only may be affected",
     },
     total: { type: "integer", description: "Number of affected applications" },
     affected: listOf(
