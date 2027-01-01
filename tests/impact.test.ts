@@ -239,6 +239,8 @@ describe("impact analysis", () => {
       const behind = { ...model, assets: PROD_AND_DEV, applicationAssets: [runs("Shop", "prod", { entryApplicationId: "Cdn" })] };
       assert.deepEqual(affected(behind, app("Cdn")), ["Shop1"], "certain, as nobody reaches it from outside");
       assert.deepEqual(stopped(behind, app("Cdn")), ["new domain? 1 Shop-Domains: Shop", "order? 1 Shop-Pay: Shop", "remind? 1 Shop-Mail: Shop"], "but what it does by itself goes on");
+      const hosted = { ...behind, applicationAssets: [runs("Cdn", "prod"), runs("Shop", "dev", { environment: "Prod", entryApplicationId: "Cdn" })] };
+      assert.deepEqual(stopped(hosted, { type: "asset", id: "prod" }), ["new domain? 1 Shop-Domains: Shop", "order? 1 Shop-Pay: Shop", "remind? 1 Shop-Mail: Shop"], "the same when the one in front goes down with its server");
     });
 
     it("name the step that is nearest to what goes away when none needs that itself", () => {
@@ -270,6 +272,8 @@ describe("impact analysis", () => {
       const all = ["close the month 1 Books: Books", "order 2 Shop-Stock: Stock", "pay? 1 Shop: Shop"];
       assert.deepEqual(stopped(model, { type: "asset", id: "prod" }), all);
       assert.deepEqual(stopped(model, { type: "technology", id: "linux" }), all, "also through the platform of the asset");
+      const order = flow({ ...model, applications: [...model.applications, ...landscape([], { Early: {} }).applications], interfaces: [...model.interfaces, { ...model.interfaces[0], id: "early", name: "Early-Stock", sourceApplicationId: "Early" }] }, "two steps", ["Early", "Books"]);
+      assert.deepEqual(stopped(order, { type: "technology", id: "linux" }).at(-2), "two steps 2 Books: Books", "both are two steps away, but only the books go down");
       // As far away over the interface as through the platform: it runs there as well, so it goes down.
       const both = { ...model, applicationAssets: [...model.applicationAssets!, runs("Shop", "prod")] };
       assert.deepEqual(stopped(both, { type: "technology", id: "linux" }), ["close the month 1 Books: Books", "order 2 Shop-Stock: Stock", "pay 1 Shop: Shop"]);

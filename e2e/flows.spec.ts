@@ -338,6 +338,19 @@ test("the impact analysis names the flows that stop, and leads to them", async (
   await expect(page.getByRole("heading", { name: "Goods to the customer", level: 1 })).toBeVisible();
 });
 
+test("many flows that stop do not hide those that only may be affected, and are counted on their own", async ({ page, request }) => {
+  const hub = (await rows(request, "applications")).find((a) => a.name === "Integration Hub (BizTalk)")!.id;
+  const added = [];
+  for (let i = 1; i <= 9; i++) added.push(await flowWith(request, `E2E stop ${i}`, [{ name: "E2E pass on", applicationId: hub }]));
+  await page.goto(`/applications/${hub}?mode=as-is`);
+  const stop = page.getByText("Flows that stop").locator("..");
+  await expect(stop.getByRole("listitem")).toHaveCount(8);
+  await expect(page.getByText("Flows that may be affected").locator("..").getByRole("listitem")).toHaveCount(2);
+  await stop.getByRole("button", { name: "Show all 10 flows that stop" }).click();
+  await expect(stop.getByRole("listitem")).toHaveCount(10);
+  for (const flowId of added) await request.delete(`/api/flows/${flowId}`);
+});
+
 test("in the delta view a planned step and the one it replaces are not at the same time, and have numbers of their own", async ({ page, request }) => {
   await page.goto(`/applications/${(await rows(request, "applications")).find((a) => a.name === "SAP ECC 6.0")!.id}`);
   const stop = page.getByText("Flows that stop").locator("..").getByRole("listitem").filter({ hasText: "Invoice to payment" });

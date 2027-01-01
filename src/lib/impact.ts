@@ -52,7 +52,8 @@ import { callable, foundIn, isFoundLink, servesOf, type Deployment } from "./run
  * | An application that goes down with the technology it    | Yes: it stops.       |
  * | uses or the asset it runs on in production              |                      |
  * | Another affected application, e.g. one that calls what  | Possibly: it goes on |
- * | goes away, or is reached through it                     | with the rest.       |
+ * | goes away, or is reached through it, and every one that | with the rest.       |
+ * | itself only possibly is affected                        |                      |
  */
 type Dependence = "yes" | "maybe" | "no";
 
@@ -123,7 +124,7 @@ export interface AffectedFlow {
   name: string;
   /** True when a step needs the start itself or what goes down with it; false when one only needs an application that is affected otherwise. */
   certain: boolean;
-  /** The step that says best why: one that stops for certain if there is any, and of those the one nearest to the start. */
+  /** The step that says best why: one that stops if there is any, else one that needs an application which surely is affected, and of those the one nearest to the start. */
   step: { id: string; number: string; name: string };
   /** What that step needs. */
   application: { id: string; name: string };
@@ -272,8 +273,9 @@ function inView<T>(mode: ViewMode, analyze: (landscape: Landscape) => T[], idOf:
 
 export type ImpactRow = AffectedApplication & { state: ArchitectureState };
 export const impactInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedApplication[]): ImpactRow[] => inView(mode, analyze, (row) => row.id).sort(byUrgency);
+export type FlowRow = AffectedFlow & { state: ArchitectureState };
 /** A flow that stops in one state and only may in the other is there twice. */
-export const flowsInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedFlow[]) => inView(mode, analyze, (row) => `${row.id} ${row.certain}`).sort(byCertainty);
+export const flowsInView = (mode: ViewMode, analyze: (landscape: Landscape) => AffectedFlow[]): FlowRow[] => inView(mode, analyze, (row) => `${row.id} ${row.certain}`).sort(byCertainty);
 
 export interface Impact {
   affected: AffectedApplication[];

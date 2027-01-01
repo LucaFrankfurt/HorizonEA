@@ -8,9 +8,9 @@ import { useViewMode } from "@/components/layout/view-mode";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { VIEW_MODES, visibleInMode } from "@/lib/delta";
+import { VIEW_MODES, visibleInMode, type ViewMode } from "@/lib/delta";
 import type { ArchitectureState } from "@/lib/domain";
-import { flowsInView, impactInView, type Impact, type ImpactStep, type Landscape } from "@/lib/impact";
+import { flowsInView, impactInView, type FlowRow, type Impact, type ImpactStep, type Landscape } from "@/lib/impact";
 
 /** Rows shown before "Show all". */
 const PREVIEW = 8;
@@ -66,6 +66,35 @@ function usePreview<T>(rows: T[], noun: string) {
 
 const HEADING = "mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground";
 
+/** With a preview of its own, so that the number on the button is that of the heading. */
+function FlowGroup({ title, hint, flows, mode }: { title: string; hint?: string; flows: FlowRow[]; mode: ViewMode }) {
+  const [shown, more] = usePreview(flows, title.replace("Flows", "flows"));
+  if (!flows.length) return null;
+  return (
+    <div>
+      <p className={HEADING}>{title}</p>
+      {hint && <p className="mb-1.5 text-xs text-muted-foreground">{hint}</p>}
+      <ul className="divide-y rounded-lg border">
+        {shown.map(({ id, name, step, application, state }) => (
+          <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+            <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+              <Link href={`/flows/${id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
+                {name}
+              </Link>
+              <span className="text-xs text-muted-foreground">
+                {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
+                {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
+              </span>
+            </span>
+            {mode === "delta" && <StateBadge value={state} />}
+          </li>
+        ))}
+      </ul>
+      {more && <div className="mt-4">{more}</div>}
+    </div>
+  );
+}
+
 /** Answers "what breaks if this goes away?" for the landscape chosen in the header. */
 export function ImpactCard({
   noun,
@@ -83,7 +112,6 @@ export function ImpactCard({
   const rows = impactInView(mode, (landscape) => impact[landscape].affected);
   const flows = flowsInView(mode, (landscape) => impact[landscape].flows);
   const [shown, moreRows] = usePreview(rows, "applications");
-  const [shownFlows, moreFlows] = usePreview(flows, "flows");
   const critical = rows.filter((row) => row.criticality === "Tier 1").length;
   const distances = [...new Set(shown.map((row) => row.distance))];
 
@@ -128,33 +156,8 @@ export function ImpactCard({
           </div>
         ))}
         {moreRows}
-        {[true, false].map((stops) => {
-          const group = shownFlows.filter((flow) => flow.certain === stops);
-          if (!group.length) return null;
-          return (
-            <div key={String(stops)}>
-              <p className={HEADING}>{stops ? "Flows that stop" : "Flows that may be affected"}</p>
-              {!stops && <p className="mb-1.5 text-xs text-muted-foreground">One of their steps needs an application that is affected. Nothing says whether it also needs what goes away.</p>}
-              <ul className="divide-y rounded-lg border">
-                {group.map(({ id, name, step, application, state }) => (
-                  <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
-                    <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
-                      <Link href={`/flows/${id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
-                        {name}
-                      </Link>
-                      <span className="text-xs text-muted-foreground">
-                        {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
-                        {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
-                      </span>
-                    </span>
-                    {mode === "delta" && <StateBadge value={state} />}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          );
-        })}
-        {moreFlows}
+        <FlowGroup title="Flows that stop" flows={flows.filter((flow) => flow.certain)} mode={mode} />
+        <FlowGroup title="Flows that may be affected" hint="They need an application that is affected, or may be. Whether they stop is not known." flows={flows.filter((flow) => !flow.certain)} mode={mode} />
       </CardContent>
     </Card>
   );
