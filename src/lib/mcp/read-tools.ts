@@ -525,7 +525,7 @@ export function registerReadTools(server: McpServer, ctx: McpContext) {
     {
       title: "Impact analysis",
       description:
-        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. flows: the flows that stop with it, certain ones first; step = the step that says best why, application = what this step needs. Give exactly one of application, asset and technology.",
+        "What breaks when an application, IT asset or technology goes away: every application that depends on it, directly or through others, nearest and most critical first. distance is the number of steps; path names the interfaces, platforms, hosting links and entry points (such as a CDN in front of an application) on the way. certain = false means that a step only may be a dependency. flows: certain = true are the flows that stop, because a step needs what goes away or an application that goes down with its technology or its asset in production; certain = false are those that only need an application that is affected in another way and may go on, so do not report them as stopped. step = the step that says best why, application = what this step needs. Give exactly one of application, asset and technology.",
       inputSchema: z.strictObject({
         application: start.describe("Application name or id"),
         asset: start.describe("Asset name or id"),

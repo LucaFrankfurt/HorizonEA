@@ -128,30 +128,32 @@ export function ImpactCard({
           </div>
         ))}
         {moreRows}
-        {flows.length > 0 && (
-          <div>
-            <p className={HEADING}>Flows that stop</p>
-            <ul className="divide-y rounded-lg border">
-              {shownFlows.map(({ id, name, certain, step, application, state }) => (
-                <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
-                  <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
-                    <Link href={`/flows/${id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
-                      {name}
-                    </Link>
-                    <span className="text-xs text-muted-foreground">
-                      {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
-                      {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
+        {[true, false].map((stops) => {
+          const group = shownFlows.filter((flow) => flow.certain === stops);
+          if (!group.length) return null;
+          return (
+            <div key={String(stops)}>
+              <p className={HEADING}>{stops ? "Flows that stop" : "Flows that may be affected"}</p>
+              {!stops && <p className="mb-1.5 text-xs text-muted-foreground">One of their steps needs an application that is affected. Nothing says whether it also needs what goes away.</p>}
+              <ul className="divide-y rounded-lg border">
+                {group.map(({ id, name, step, application, state }) => (
+                  <li key={id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                    <span className="flex min-w-0 flex-[1_1_16rem] flex-col gap-0.5">
+                      <Link href={`/flows/${id}`} className="w-fit max-w-full truncate text-sm font-medium hover:text-primary hover:underline">
+                        {name}
+                      </Link>
+                      <span className="text-xs text-muted-foreground">
+                        {/* The delta view of the flow counts the steps of both states, so the step has another number there. */}
+                        {mode === "delta" ? `“${step.name}”` : `Step ${step.number}, “${step.name}”,`} needs <span className="font-medium text-foreground">{application.name}</span>
+                      </span>
                     </span>
-                  </span>
-                  <span className="flex flex-wrap gap-1">
-                    {!certain && <PossibleBadge />}
                     {mode === "delta" && <StateBadge value={state} />}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
         {moreFlows}
       </CardContent>
     </Card>

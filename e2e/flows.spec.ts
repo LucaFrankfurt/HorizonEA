@@ -331,6 +331,9 @@ test("the pages of flows fit a phone", async ({ page, request }) => {
 test("the impact analysis names the flows that stop, and leads to them", async ({ page, request }) => {
   await page.goto(`/applications/${(await rows(request, "applications")).find((a) => a.name === "Integration Hub (BizTalk)")!.id}`);
   const stop = page.getByText("Flows that stop").locator("..");
+  await expect(stop.getByRole("listitem")).toHaveText([/^Goods to the customer.*needs Integration Hub \(BizTalk\)/]);
+  await expect(page.getByText("Flows that may be affected").locator("..").getByRole("listitem")).toHaveText([/^Invoice to payment.*needs SAP ECC 6\.0/, /^New employee starts.*needs SAP ECC 6\.0/]);
+  await expectAccessible(page);
   await stop.getByRole("link", { name: "Goods to the customer" }).click();
   await expect(page.getByRole("heading", { name: "Goods to the customer", level: 1 })).toBeVisible();
 });
